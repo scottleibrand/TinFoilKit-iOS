@@ -4,6 +4,7 @@ import ZIMArchive
 struct OfflineReadinessView: View {
     @ObservedObject var indexing: LibraryIndexing
     @ObservedObject var household: HouseholdStore
+    @ObservedObject private var offlineModel = OfflineModelStore.shared
     @AppStorage("askUsesOnDeviceModel") private var useModel = true
     @State private var availableBytes: Int64?
     @State private var map: Result<OfflineMap?, Error>?
@@ -67,6 +68,9 @@ struct OfflineReadinessView: View {
                 Button("Retry failed indexes") { indexing.retryFailedIndexes() }
             }
             LabeledContent("On-device answers", value: modelStatus)
+            if DownloadedLanguageModel.isSupported {
+                NavigationLink("Offline model", destination: OfflineModelDownloadView(store: offlineModel))
+            }
         }
     }
 
@@ -261,6 +265,9 @@ private struct OfflineHelpView: View {
             Section("Prepare your library") {
                 Text("In Library, open Content Packs to download what you need. You can also import a ZIM archive from Files.")
                 Text("Open an installed archive at any time. Ask searches articles as indexing progresses and opens matching PDFs at the cited page.")
+                if DownloadedLanguageModel.isSupported {
+                    Text("Open Offline model in Ask options to download Gemma for on-device answers and chat.")
+                }
             }
             Section("Prepare your map") {
                 Text("Open Map while connected and browse the areas and zoom levels you expect to use. Wait until the map reports the area is available offline.")

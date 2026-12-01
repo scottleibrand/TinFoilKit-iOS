@@ -9,13 +9,25 @@ settings:
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
 packages:
+  LiteRTLM:
+    url: https://github.com/google-ai-edge/LiteRT-LM.git
+    exactVersion: 0.20.0
   SwiftSoup:
     url: https://github.com/scinfu/SwiftSoup.git
     exactVersion: 2.14.4
+targetTemplates:
+  DownloadableModel:
+    sources:
+      - path: Resources/LiteRTLM-Notices.txt
+        buildPhase: resources
+    dependencies:
+      - package: LiteRTLM
+        product: LiteRTLM
 targets:
   TinfoilKit:
     type: application
     platform: iOS
+    templates: [DownloadableModel]
     sources:
       - Sources/TinfoilKit
       - path: Resources/PrivacyInfo.xcprivacy

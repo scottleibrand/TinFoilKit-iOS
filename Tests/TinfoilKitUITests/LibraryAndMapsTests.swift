@@ -97,6 +97,14 @@ final class LibraryAndMapsTests: XCTestCase {
                       app.descendants(matching: .any)["Message"].firstMatch.exists)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.navigationBars["Ask"].exists)
+        options.tap()
+        let model = app.buttons["Offline model"]
+        if model.exists {
+            model.tap()
+            XCTAssertTrue(app.navigationBars["Offline model"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Gemma 4 E2B"].exists)
+            app.buttons["Done"].tap()
+        }
     }
 
     func testInstallsBundledStarterAndOpensAnIndexedChapter() throws {

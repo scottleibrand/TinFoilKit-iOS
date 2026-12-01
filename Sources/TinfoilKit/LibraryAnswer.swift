@@ -1,36 +1,56 @@
 import Foundation
 import FoundationModels
 
+@MainActor
 enum LibraryAnswer {
-    static var isAvailable: Bool {
+    static let preferDownloadedModelKey = "preferDownloadedOfflineModel"
+
+    static var appleModelAvailable: Bool {
         if #available(iOS 26, *) { return SystemLanguageModel.default.isAvailable }
         return false
     }
 
+    static var downloadedModelURL: URL? {
+        DownloadedLanguageModel.isSupported ? OfflineModelStore.shared.installedURL : nil
+    }
+
+    static var isAvailable: Bool { appleModelAvailable || downloadedModelURL != nil }
+
+    private static var usesAppleModel: Bool {
+        appleModelAvailable && !(downloadedModelURL != nil && UserDefaults.standard.bool(forKey: preferDownloadedModelKey))
+    }
+
     static func suggestedQueries(for question: String) async throws -> [String] {
-        guard #available(iOS 26, *), isAvailable else { return [] }
-        let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: """
+        let instructions = """
             Provide up to three short keyword queries for an offline reference library.
             Choose specific names and technical terms that an encyclopedia or guide would use.
             Use the language of the question for the keywords.
             Return one search per line. Each search should have one to four words.
             Do not number the searches, explain them, or answer the question.
-            """)
-        let response = try await session.respond(
-            to: String(question.prefix(500)),
-            options: GenerationOptions(temperature: 0, maximumResponseTokens: 80)
-        )
-        return response.content.split(whereSeparator: \.isNewline).prefix(6).map { line in
+            """
+        let prompt = String(question.prefix(500))
+        let response: String
+        if #available(iOS 26, *), usesAppleModel {
+            let session = LanguageModelSession(model: .default, instructions: instructions)
+            response = try await session.respond(to: prompt, options: GenerationOptions(
+                temperature: 0, maximumResponseTokens: 80
+            )).content
+        } else if let model = downloadedModelURL {
+            response = try await DownloadedLanguageModel.shared.generate(model: model, instructions: instructions,
+                prompt: prompt, maximumResponseTokens: 80, temperature: 0)
+        } else {
+            return []
+        }
+        return response.split(whereSeparator: \.isNewline).prefix(6).map { line in
             line.replacingOccurrences(of: #"^\s*(?:[0-9]+[.)]|[-*•])\s*"#,
                                       with: "", options: .regularExpression)
         }
     }
 
-    @MainActor
     static func stream(
         question: String,
         sources: [SummarySource],
-        onUpdate: (String) -> Void
+        onUpdate: @escaping @MainActor (String) -> Void
     ) async throws -> String? {
         try await stream(
             question: question,
@@ -39,14 +59,12 @@ enum LibraryAnswer {
         )
     }
 
-    @MainActor
     static func stream(
         question: String,
         passages: [(title: String, excerpt: String)],
         householdNotes: String? = nil,
-        onUpdate: (String) -> Void
+        onUpdate: @escaping @MainActor (String) -> Void
     ) async throws -> String? {
-        guard #available(iOS 26, *), isAvailable else { throw AnswerError.unavailable }
         guard !passages.isEmpty else { return nil }
 
         let instructions = """
@@ -62,24 +80,35 @@ enum LibraryAnswer {
             """
         let contextInstruction = householdNotes == nil ? "" :
             "\nUse householdNotes only to tailor a supported answer. Cite only the numbered passages."
-        let session = LanguageModelSession(model: SystemLanguageModel.default,
-                                           instructions: instructions + contextInstruction)
         let prompt = try LibraryAnswerPrompt(question: question, passages: passages,
                                              householdNotes: householdNotes).encode()
         var answer = ""
         var published = ""
-        for try await update in session.streamResponse(
-            to: prompt,
-            options: GenerationOptions(temperature: 0.1, maximumResponseTokens: 650)
-        ) {
-            try Task.checkCancellation()
-            answer = update.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let accept: @MainActor @Sendable (String) -> Void = { text in
+            answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !insufficientEvidence.hasPrefix(answer), !answer.hasPrefix(insufficientEvidence),
                let citedPrefix = AnswerCitations.completedPrefix(in: answer, sourceCount: passages.count),
                citedPrefix != published {
                 published = citedPrefix
                 onUpdate(citedPrefix)
             }
+        }
+        if #available(iOS 26, *), usesAppleModel {
+            let session = LanguageModelSession(model: .default, instructions: instructions + contextInstruction)
+            for try await update in session.streamResponse(
+                to: prompt,
+                options: GenerationOptions(temperature: 0.1, maximumResponseTokens: 650)
+            ) {
+                try Task.checkCancellation()
+                accept(update.content)
+            }
+        } else if let model = downloadedModelURL {
+            let response = try await DownloadedLanguageModel.shared.generate(model: model,
+                instructions: instructions + contextInstruction, prompt: prompt,
+                maximumResponseTokens: 650, temperature: 0.1, onUpdate: accept)
+            accept(response)
+        } else {
+            throw AnswerError.unavailable
         }
         guard !answer.hasPrefix(insufficientEvidence),
               AnswerCitations.isComplete(answer, sourceCount: passages.count) else { return nil }

@@ -1,6 +1,21 @@
 import XCTest
 
 final class OfflineReadinessTests: XCTestCase {
+    func testDownloadedModelAnswersAndCitesTheSampleReference() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DOWNLOADED_MODEL"] == "1",
+                          "Requires a verified Gemma model staged on a dedicated simulator.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "YES", "-preferDownloadedOfflineModel", "YES"]
+        app.launch()
+        app.buttons["Offline readiness"].tap()
+        app.buttons["Run offline checks"].tap()
+        app.buttons["Try an on-device answer"].tap()
+        let result = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "On-device answer passed")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 180))
+    }
+
     func testHomeCoverageFindsInstalledRegionalPlaceAndRouteData() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["TINFOILKIT_HOME_READINESS_FIXTURE"] == "1",
                           "Requires a synthetic regional bundle and saved Home on the dedicated simulator.")

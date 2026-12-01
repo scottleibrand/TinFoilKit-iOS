@@ -5,17 +5,34 @@ import SwiftUI
 
 struct OfflineChatView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var offlineModel = OfflineModelStore.shared
+    @AppStorage(LibraryAnswer.preferDownloadedModelKey) private var preferDownloadedModel = false
+    @State private var showingModel = false
+
+    private var downloadedModel: URL? {
+        guard DownloadedLanguageModel.isSupported, preferDownloadedModel || !LibraryAnswer.appleModelAvailable else { return nil }
+        return offlineModel.installedURL
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if #available(iOS 26, *), LibraryAnswer.isAvailable {
-                    OfflineConversation()
+                if let downloadedModel {
+                    OfflineConversation(downloadedModel: downloadedModel).id(downloadedModel)
+                } else if LibraryAnswer.appleModelAvailable {
+                    OfflineConversation(downloadedModel: nil)
                 } else {
                     ContentUnavailableView {
                         Label("On-device model unavailable", systemImage: "bubble.left.and.bubble.right")
                     } description: {
-                        Text("Offline Chat needs Apple Intelligence on iOS 26 or later. You can still search saved references in Ask.")
+                        Text(DownloadedLanguageModel.isSupported
+                            ? "Download an offline model to chat without internet."
+                            : "Offline Chat needs an on-device model. You can still search saved references in Ask.")
+                    } actions: {
+                        if DownloadedLanguageModel.isSupported {
+                            Button("Get offline model") { showingModel = true }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
             }
@@ -24,16 +41,31 @@ struct OfflineChatView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             }
+            .sheet(isPresented: $showingModel) { OfflineModelSheet(store: offlineModel) }
         }
     }
 }
 
-@available(iOS 26, *)
+struct OfflineModelSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store: OfflineModelStore
+
+    var body: some View {
+        NavigationStack {
+            OfflineModelDownloadView(store: store)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
+        }
+    }
+}
+
 private struct OfflineConversation: View {
+    let downloadedModel: URL?
     @FocusState private var composing: Bool
     @State private var draft = ""
     @State private var messages: [Message] = []
-    @State private var session = OfflineConversation.makeSession()
+    @State private var appleReply: AppleReply?
     @State private var response: Task<Void, Never>?
     @State private var status: String?
     @State private var confirmingReset = false
@@ -43,9 +75,12 @@ private struct OfflineConversation: View {
     @State private var photo: OfflineChatPhoto?
 
     private static let maximumPromptLength = 1_500
+    private static let instructions = "Be clear and concise. Say when you’re uncertain. Give general help and avoid inventing sources."
+    private typealias AppleReply = @MainActor (String, CGImage?, (String) -> Void) async throws -> Void
     private var prompt: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var supportsPhotos: Bool {
+        guard downloadedModel == nil else { return false }
         #if compiler(>=6.4)
         if #available(iOS 27, *) { return SystemLanguageModel.default.capabilities.contains(.vision) }
         #endif
@@ -206,14 +241,26 @@ private struct OfflineConversation: View {
             response = nil
         }
         do {
-            let options = GenerationOptions(maximumResponseTokens: 500)
-            let stream = responseStream(to: prompt, photo: photo, options: options)
-            for try await update in stream {
-                try Task.checkCancellation()
-                messages[reply].text = update.content
+            if let downloadedModel {
+                let finishedTurns: [DownloadedLanguageModel.Turn] = messages[..<(reply - 1)].indices.dropFirst().compactMap { index in
+                    let previous = messages[index - 1]
+                    let current = messages[index]
+                    guard previous.isUser, !current.isUser, current.isComplete else { return nil }
+                    return DownloadedLanguageModel.Turn(question: previous.text, reply: current.text)
+                }
+                messages[reply].text = try await DownloadedLanguageModel.shared.generate(model: downloadedModel,
+                    instructions: Self.instructions, prompt: prompt, history: finishedTurns,
+                    maximumResponseTokens: 500, temperature: 0.6) { text in
+                        messages[reply].text = text
+                    }
+            } else if #available(iOS 26, *) {
+                let replyFromApple = appleReply ?? Self.makeAppleReply()
+                appleReply = replyFromApple
+                try await replyFromApple(prompt, photo) { messages[reply].text = $0 }
             }
             try Task.checkCancellation()
             if messages[reply].text.isEmpty { status = "The model returned an empty reply." }
+            messages[reply].isComplete = !messages[reply].text.isEmpty
         } catch is CancellationError {
             status = "Reply stopped."
         } catch {
@@ -228,7 +275,8 @@ private struct OfflineConversation: View {
         }
     }
 
-    private func responseStream(to prompt: String, photo: CGImage?, options: GenerationOptions)
+    @available(iOS 26, *)
+    private static func responseStream(session: LanguageModelSession, to prompt: String, photo: CGImage?, options: GenerationOptions)
         -> LanguageModelSession.ResponseStream<String> {
         #if compiler(>=6.4)
         if #available(iOS 27, *), let photo {
@@ -243,7 +291,7 @@ private struct OfflineConversation: View {
 
     private func reset() {
         guard response == nil else { return }
-        session = Self.makeSession()
+        appleReply = nil
         messages.removeAll()
         draft = ""
         photo = nil
@@ -253,9 +301,16 @@ private struct OfflineConversation: View {
         contextFull = false
     }
 
-    private static func makeSession() -> LanguageModelSession {
-        LanguageModelSession(model: SystemLanguageModel.default,
-                             instructions: "Be clear and concise. Say when you’re uncertain. Give general help and avoid inventing sources.")
+    @available(iOS 26, *)
+    private static func makeAppleReply() -> AppleReply {
+        let session = LanguageModelSession(model: .default, instructions: instructions)
+        return { prompt, photo, update in
+            for try await part in responseStream(session: session, to: prompt, photo: photo,
+                                                options: GenerationOptions(maximumResponseTokens: 500)) {
+                try Task.checkCancellation()
+                update(part.content)
+            }
+        }
     }
 
     private static func contextExceeded(_ error: Error) -> Bool {
@@ -263,7 +318,7 @@ private struct OfflineConversation: View {
         if #available(iOS 27, *), let error = error as? LanguageModelError,
            case .contextSizeExceeded = error { return true }
         #endif
-        if let error = error as? LanguageModelSession.GenerationError,
+        if #available(iOS 26, *), let error = error as? LanguageModelSession.GenerationError,
            case .exceededContextWindowSize = error { return true }
         return false
     }
@@ -273,6 +328,7 @@ private struct OfflineConversation: View {
         let isUser: Bool
         var text: String
         var photo: CGImage? = nil
+        var isComplete = false
     }
 
     private struct PhotoRequest {
