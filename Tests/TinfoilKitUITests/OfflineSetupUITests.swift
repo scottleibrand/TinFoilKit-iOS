@@ -1,0 +1,199 @@
+import XCTest
+
+final class OfflineSetupUITests: XCTestCase {
+    private struct RegionFixture: Decodable {
+        let url: String
+        let sha256: String
+        let downloadByteCount: Int64
+
+        var arguments: [String] {
+            [
+                "-regionalCatalogFixtureURL", url,
+                "-regionalCatalogFixtureSHA256", sha256,
+                "-regionalCatalogFixtureBytes", String(downloadByteCount)
+            ]
+        }
+    }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testBooksAndRegionCanBeReviewedIndependentlyBeforeStartingDownloads() throws {
+        #if !DEBUG || !targetEnvironment(simulator)
+        throw XCTSkip("Run the guided selection test on a dedicated Debug simulator.")
+        #else
+        let fixture = RegionFixture(
+            url: "https://127.0.0.1:9/bundle/manifest.json",
+            sha256: String(repeating: "0", count: 64),
+            downloadByteCount: 4_000_000
+        )
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments + fixture.arguments + [
+            "-packProgressFixtureURL", "https://127.0.0.1:9/sample.zim"
+        ]
+        app.launch()
+        openSetup(in: app)
+
+        let start = app.buttons["setup-start"]
+        let books = app.switches["setup-books"]
+        let size = app.descendants(matching: .any)["setup-download-size"].firstMatch
+        setOptionalModel(false, in: app)
+        set(false, on: books)
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        XCTAssertTrue(size.exists)
+        XCTAssertFalse(start.isEnabled)
+        let emptyEstimate = description(of: size)
+
+        set(true, on: books)
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertNotEqual(description(of: size), emptyEstimate)
+        XCTAssertFalse(app.buttons["active-downloads-banner"].exists)
+
+        set(false, on: books)
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertEqual(description(of: size), emptyEstimate)
+        selectRegion("Synthetic region", in: app)
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertEqual(books.value as? String, "0")
+        XCTAssertTrue(description(of: size).contains(fixture.downloadByteCount.formatted(.byteCount(style: .file))))
+        XCTAssertFalse(app.buttons["setup-resume-region"].exists)
+        XCTAssertFalse(app.buttons["active-downloads-banner"].exists)
+
+        selectRegion("No region", in: app)
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertEqual(description(of: size), emptyEstimate)
+
+        let model = app.switches["setup-model"]
+        if model.exists, model.isEnabled {
+            set(true, on: model)
+            XCTAssertTrue(start.isEnabled)
+            XCTAssertEqual(books.value as? String, "0")
+            XCTAssertNotEqual(description(of: size), emptyEstimate)
+            XCTAssertFalse(app.buttons["active-downloads-banner"].exists)
+            set(false, on: model)
+            XCTAssertFalse(start.isEnabled)
+        }
+        #endif
+    }
+
+    func testGuidedRegionalDownloadResumesAfterRelaunchAndOpensInMap() throws {
+        guard let configuration = ProcessInfo.processInfo.environment["TINFOILKIT_REGIONAL_CATALOG_FIXTURE"] else {
+            throw XCTSkip("Pass the local HTTPS configuration in TEST_RUNNER_TINFOILKIT_REGIONAL_CATALOG_FIXTURE.")
+        }
+        let fixture = try JSONDecoder().decode(RegionFixture.self, from: Data(configuration.utf8))
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments + fixture.arguments
+        app.launch()
+        openSetup(in: app)
+        if app.switches["setup-books"].exists, app.switches["setup-books"].isEnabled {
+            set(false, on: app.switches["setup-books"])
+        }
+        setOptionalModel(false, in: app)
+        selectRegion("Synthetic region", in: app)
+
+        let start = app.buttons["setup-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        let resume = app.buttons["setup-resume-region"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 30), "The fixture interrupts the first place-data transfer.")
+
+        app.terminate()
+        app.launch()
+        openSetup(in: app)
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        resume.tap()
+
+        let status = app.descendants(matching: .any)["setup-region-status"].firstMatch
+        let installed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND (label CONTAINS[c] %@ OR value CONTAINS[c] %@)",
+                                   "Installed", "Installed"), object: status
+        )
+        wait(for: [installed], timeout: 25)
+        app.navigationBars["Offline setup"].buttons["Done"].tap()
+
+        app.tabBars.buttons["Map"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        let credit = app.descendants(matching: .any)["Tinfoil Kit synthetic basemap fixture"].firstMatch
+        XCTAssertTrue(credit.waitForExistence(timeout: 15), "Map should show the bundle installed in setup.")
+
+        app.buttons["Import map data"].tap()
+        app.buttons["Installed regional bundles"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic region"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Remove regional bundle"].tap()
+        app.buttons["Remove Synthetic region"].tap()
+        XCTAssertTrue(app.staticTexts["Synthetic region"].firstMatch.waitForNonExistence(timeout: 5))
+    }
+
+    func testEssentialsStartFromSetupAndCanBePausedAfterDismissal() throws {
+        guard let fixture = ProcessInfo.processInfo.environment["TFK_PACK_PROGRESS_FIXTURE_URL"] else {
+            throw XCTSkip("Start the slow HTTPS pack fixture on a dedicated simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments + ["-packProgressFixtureURL", fixture]
+        app.launch()
+        openSetup(in: app)
+        set(true, on: app.switches["setup-books"])
+        setOptionalModel(false, in: app)
+
+        let start = app.buttons["setup-start"]
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        app.navigationBars["Offline setup"].buttons["Done"].tap()
+        let banner = app.buttons["active-downloads-banner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertEqual(banner.label, "Download test archive")
+        banner.tap()
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(app.buttons["pack-download-download-test-1"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+    }
+
+    private var launchArguments: [String] {
+        ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
+    }
+
+    private func openSetup(in app: XCUIApplication) {
+        let readiness = app.buttons["Offline readiness"]
+        XCTAssertTrue(readiness.waitForExistence(timeout: 10))
+        readiness.tap()
+        let setup = app.buttons["Set up offline"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 8))
+        setup.tap()
+        XCTAssertTrue(app.navigationBars["Offline setup"].waitForExistence(timeout: 8))
+    }
+
+    private func setOptionalModel(_ enabled: Bool, in app: XCUIApplication) {
+        let model = app.switches["setup-model"]
+        if model.exists, model.isEnabled { set(enabled, on: model) }
+    }
+
+    private func set(_ enabled: Bool, on control: XCUIElement) {
+        XCTAssertTrue(control.waitForExistence(timeout: 8))
+        let value = enabled ? "1" : "0"
+        if control.value as? String != value {
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        XCTAssertEqual(control.value as? String, value)
+    }
+
+    private func selectRegion(_ title: String, in app: XCUIApplication) {
+        let region = app.descendants(matching: .any)["setup-region"].firstMatch
+        XCTAssertTrue(region.waitForExistence(timeout: 8))
+        region.tap()
+        let option = app.buttons[title].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        option.tap()
+    }
+
+    private func description(of element: XCUIElement) -> String {
+        ([element.label, element.value as? String].compactMap { $0 } + element.staticTexts.allElementsBoundByIndex.map(\.label))
+            .joined(separator: " ")
+    }
+}

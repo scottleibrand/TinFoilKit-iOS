@@ -134,6 +134,12 @@ struct OfflineMapView: View {
                     } catch { errorMessage = error.localizedDescription }
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .offlineSetupRegionalBundleInstalled)) { _ in
+                Task {
+                    do { try await regionalBundlesChanged() }
+                    catch { errorMessage = error.localizedDescription }
+                }
+            }
     }
 
     private var navigation: some View {
