@@ -356,6 +356,9 @@ private struct LibraryView: View {
                         } else if archive.importOrigin == .nearby {
                             Text("Received from a nearby phone").font(.caption).foregroundStyle(.secondary)
                         }
+                        if indexing.searchModes[archive.id] == .titlesOnly {
+                            Text("Title search only").font(.caption).foregroundStyle(.secondary)
+                        }
                         if verifyingID == archive.id {
                             ProgressView("Verifying checksum").controlSize(.small)
                         }

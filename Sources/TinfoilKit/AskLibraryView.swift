@@ -131,6 +131,8 @@ struct AskLibraryView: View {
                         } else {
                             Text("Preparing library search.")
                         }
+                    } else if indexing.archives.allSatisfy({ indexing.searchModes[$0.id] == .titlesOnly }) {
+                        Text("The installed archives use title search. Build a full-text index in Library search storage to include their text in Ask.")
                     } else if !modelEnabled {
                         Text("Ask can highlight quotes from saved sources without the on-device model.")
                     }
