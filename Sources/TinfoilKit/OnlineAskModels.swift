@@ -56,6 +56,28 @@ struct OnlineAskSavedSource: Codable, Identifiable, Sendable {
     let resolvedURL: URL?
     let text: String?
     let note: String?
+    var publicWebCredit: NearbyPublicWebCredit? = nil
+
+    // Only the verified catalog can attach credit. Saved captures cannot assert it.
+    private enum CodingKeys: String, CodingKey { case citation, resolvedURL, text, note }
+
+    static let verifiedEditionMarker = " · Verified edition "
+
+    var verifiedReferenceOrigin: String? {
+        publicWebCredit.map { $0.publisher + Self.verifiedEditionMarker + $0.edition }
+    }
+
+    var referenceURLs: Set<URL> {
+        Set([id, resolvedURL].compactMap { $0 }.map(Self.referenceURL))
+    }
+
+    static func referenceURL(_ url: URL) -> URL {
+        if let cleaned = NearbySharedText.canonicalOnlinePublisherURL(url) { return cleaned }
+        // Preserve meaningful query parameters while ignoring a page's in-document position.
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.fragment = nil
+        return parts?.url ?? url
+    }
 }
 
 struct OnlineAskSavedAnswer: Codable, Identifiable, Sendable {
@@ -101,18 +123,37 @@ actor OnlineAskCache {
         }
     }
 
-    func searchWebSources(_ question: String) throws -> [OnlineAskSavedSource] {
+    func searchWebSources(_ question: String, verifiedSources: [OnlineAskSavedSource] = []) throws -> [OnlineAskSavedSource] {
         let terms = Self.words(question)
         guard !terms.isEmpty else { return [] }
-        return try webSources().compactMap { source -> (Int, OnlineAskSavedSource)? in
+        let saved: [OnlineAskSavedSource]
+        do {
+            saved = try webSources()
+        } catch where !verifiedSources.isEmpty && !Task.isCancelled {
+            saved = []
+        }
+        let ranked = try (verifiedSources + saved).compactMap { source -> (score: Int, source: OnlineAskSavedSource)? in
             try Task.checkCancellation()
             let titleMatches = terms.intersection(Self.words(source.citation.title)).count
             let bodyMatches = terms.intersection(Self.words(source.text ?? "")).count
             guard titleMatches + bodyMatches > 0 else { return nil }
             return (2 * titleMatches + bodyMatches, source)
         }.sorted { lhs, rhs in
-            lhs.0 == rhs.0 ? lhs.1.id.absoluteString < rhs.1.id.absoluteString : lhs.0 > rhs.0
-        }.prefix(4).map { $0.1 }
+            lhs.score == rhs.score ? lhs.source.id.absoluteString < rhs.source.id.absoluteString : lhs.score > rhs.score
+        }
+
+        // Pick the verified snapshot when several saved copies describe the same URL.
+        var seen: Set<URL> = []
+        var unique = Set<Int>()
+        for verified in [true, false] {
+            for (index, result) in ranked.enumerated() where (result.source.publicWebCredit != nil) == verified {
+                let urls = result.source.referenceURLs
+                guard seen.isDisjoint(with: urls) else { continue }
+                seen.formUnion(urls)
+                unique.insert(index)
+            }
+        }
+        return ranked.indices.filter(unique.contains).prefix(4).map { ranked[$0].source }
     }
 
     private func webSourceFile(_ url: URL) -> URL {

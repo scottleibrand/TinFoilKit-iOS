@@ -1,0 +1,55 @@
+Food Safety During Power Outages
+
+Source credit: U.S. Food and Drug Administration (FDA).
+Source title: Food and Water Safety During Power Outages and Floods.
+Source edition: FDA web reference reviewed December 1, 2026.
+https://www.fda.gov/food/buy-store-serve-safe-food/food-and-water-safety-during-power-outages-and-floods
+Supplemental FDA guidance: After a Storm or Flooding: Key Tips for Consumers About Food Safety.
+https://www.fda.gov/food/food-safety-during-emergencies/after-storm-or-flooding-key-tips-consumers-about-food-safety
+Use of this material does not imply endorsement of Tinfoil Kit by the FDA.
+
+FDA excerpt
+
+“You can’t rely on appearance or odor.”
+
+Tinfoil Kit’s offline notes on the FDA power-outage guidance
+
+Before an outage, put an appliance thermometer in each unit. Keep the refrigerator at or below 40°F (4°C) and the freezer at or below 0°F (−18°C). Have a cooler and ice or frozen gel packs ready.
+
+Keep both doors shut during an outage. An unopened refrigerator keeps food cold for about 4 hours. With the door closed, a full freezer holds its temperature for approximately 48 hours and a half-full freezer for approximately 24 hours.
+
+Check temperatures after the outage. You can cook or refreeze frozen food that still has ice crystals or that measures 40°F (4°C) or colder. Check individual packages if you lack a freezer thermometer.
+
+If the outage is expected to last more than 4 hours, use a cooler with ice to keep perishables at or below 40°F (4°C). Discard perishables that spent 2 hours or longer above 40°F, or that you cannot verify stayed cold through a longer outage. Examples include meat, poultry, seafood, milk, eggs, and leftovers.
+
+Discard perishable food held at room temperature for 2 hours or longer, or for 1 hour or longer if the outdoor temperature is above 90°F (32°C). Cooking does not reliably make food safe after unsafe storage.
+
+The full FDA reference covers floods. Check current local notices and the FDA reference when you can connect.
+
+Reuse notice
+
+The quoted FDA text is in the U.S. public domain under 17 U.S.C. § 105. FDA reuse policy:
+https://www.fda.gov/about-fda/about-website/website-policies
+The independently written Tinfoil Kit notes are covered by the MIT License below.
+
+MIT License
+
+Copyright (c) 2026 Scott Leibrand
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

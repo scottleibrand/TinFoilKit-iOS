@@ -28,6 +28,27 @@ final class AskEvidenceTests: XCTestCase {
                                          question: "Where are the batteries?").isEmpty)
     }
 
+    func testVerifiedEditionWinsOverAliasesAndKeepsPublisherCredit() throws {
+        let officialURL = try XCTUnwrap(URL(string: "https://example.org/power"))
+        let aliasedURL = try XCTUnwrap(URL(string: "https://example.org/power?utm_source=reference#battery"))
+        let personal = OnlineAskSavedSource(
+            citation: .init(url: aliasedURL, title: "Personal copy", excerpt: nil),
+            resolvedURL: nil, text: "Batteries are in a cabinet.", note: nil
+        )
+        let verified = OnlineAskSavedSource(
+            citation: .init(url: officialURL, title: "Verified guide", excerpt: nil),
+            resolvedURL: nil, text: "Keep batteries dry.", note: nil,
+            publicWebCredit: .init(publisher: "Reference Agency", edition: "2026", rights: "Public domain", origin: .nearby)
+        )
+        let evidence = AskEvidence.combine([], savedAnswers: [savedAnswer([personal])], savedWebSources: [personal, verified],
+                                           question: "Where are the batteries?")
+        XCTAssertEqual(evidence.map(\.excerpt), ["Keep batteries dry."])
+        XCTAssertEqual(evidence.map(\.origin), ["Reference Agency · Verified edition 2026"])
+        guard case .web(let reopened, _) = try XCTUnwrap(evidence.first) else { return XCTFail("Expected the verified page") }
+        XCTAssertEqual(reopened.id, officialURL)
+        XCTAssertEqual(reopened.publicWebCredit, verified.publicWebCredit)
+    }
+
     private func source(_ path: String, text: String?) -> OnlineAskSavedSource {
         OnlineAskSavedSource(citation: .init(
             url: URL(string: "https://example.invalid/\(path)")!,

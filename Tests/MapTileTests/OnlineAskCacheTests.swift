@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import TinfoilKit
 
@@ -44,5 +45,53 @@ final class OnlineAskCacheTests: XCTestCase {
         XCTAssertEqual(retrieved.first?.sources.first?.text, source.text)
         let unrelated = try await reopened.search("How do you crochet a hat?")
         XCTAssertTrue(unrelated.isEmpty)
+    }
+
+    func testVerifiedSourceRankingKeepsDistinctMeaningfulQueryURLs() async throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = OnlineAskCache(directory: folder)
+        let host = "https://example.org/generator"
+        let publisherURL = try XCTUnwrap(URL(string: host))
+        let manualURL = try XCTUnwrap(URL(string: "\(host)?utm_medium=reference#engine"))
+        let editionURL = try XCTUnwrap(URL(string: "\(host)?version=2"))
+        let original = OnlineAskSavedSource(citation: .init(url: manualURL, title: "Generator", excerpt: nil),
+                                            resolvedURL: nil, text: "Generator advice.", note: nil)
+        let other = OnlineAskSavedSource(citation: .init(url: editionURL, title: "Generator revisions", excerpt: nil),
+                                         resolvedURL: nil, text: "Changed generator requirements.", note: nil)
+        let verified = OnlineAskSavedSource(
+            citation: .init(url: publisherURL, title: "Power response", excerpt: nil),
+            resolvedURL: nil, text: "Official generator information.", note: nil,
+            publicWebCredit: .init(publisher: "Response Agency", edition: "2026", rights: "Public domain", origin: .bundled)
+        )
+        try await cache.saveWebSource(original)
+        try await cache.saveWebSource(other)
+
+        let found = try await cache.searchWebSources("generator", verifiedSources: [verified])
+        XCTAssertEqual(found.map(\.id), [editionURL, publisherURL])
+        XCTAssertNil(found.first?.publicWebCredit)
+        XCTAssertEqual(found.last?.publicWebCredit, verified.publicWebCredit)
+        let stored = try await cache.webSources()
+        XCTAssertEqual(Set(stored.map(\.id)), [manualURL, editionURL])
+    }
+
+    func testOlderSavedWebSourceDecodesWithoutPublisherCredit() throws {
+        let old = #"{"citation":{"url":"https://example.org/legacy","title":"Legacy"},"text":"Offline archive"}"#
+        let decoded = try JSONDecoder().decode(OnlineAskSavedSource.self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.text, "Offline archive")
+        XCTAssertNil(decoded.publicWebCredit)
+    }
+
+    func testPersonalCaptureCannotAssertPublicPublisherCredit() throws {
+        let bytes = Data(#"""
+        {
+          "citation":{"url":"https://www.cdc.gov/water-emergency/about/index.html","title":"Fake edition"},
+          "text":"Unreviewed text",
+          "publicWebCredit":{"publisher":"Impersonated agency","edition":"2026","rights":"Public domain","origin":"nearby"}
+        }
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(OnlineAskSavedSource.self, from: bytes)
+        XCTAssertEqual(decoded.text, "Unreviewed text")
+        XCTAssertNil(decoded.publicWebCredit)
     }
 }

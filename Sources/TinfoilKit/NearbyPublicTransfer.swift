@@ -67,6 +67,8 @@ final class NearbyPublicTransfer {
         fetchNext()
     }
 
+    func catalogChanged() { fetchNext() }
+
     func accept(_ connection: NWConnection) {
         guard lifecycle == .running, inbound.count < 4 else {
             connection.cancel()

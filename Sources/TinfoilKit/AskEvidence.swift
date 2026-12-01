@@ -7,7 +7,7 @@ enum AskEvidence: Identifiable {
     var id: String {
         switch self {
         case let .archive(source): source.id
-        case let .web(source, _): "saved-source-\(source.id.absoluteString)"
+        case let .web(source, _): "saved-source-\(OnlineAskSavedSource.referenceURL(source.id).absoluteString)"
         }
     }
 
@@ -28,18 +28,29 @@ enum AskEvidence: Identifiable {
     var origin: String {
         switch self {
         case let .archive(source): source.archive.title
-        case let .web(source, _): source.resolvedURL?.host ?? source.citation.url.host ?? "Saved web source"
+        case let .web(source, _):
+            source.verifiedReferenceOrigin ?? source.resolvedURL?.host ?? source.citation.url.host ?? "Saved web source"
         }
     }
 
     static func combine(_ local: [SummarySource], savedAnswers: [OnlineAskSavedAnswer],
                         savedWebSources: [OnlineAskSavedSource], question: String) -> [Self] {
         let keywords = OnlineAskCache.words(question)
+        let candidates = savedWebSources.compactMap { source -> (source: OnlineAskSavedSource, fragment: Fragment)? in
+            guard let text = source.text, let fragment = bestFragment(text, keywords: keywords), fragment.score > 0 else { return nil }
+            return (source, fragment)
+        }
+        var verifiedURLs: Set<URL> = []
+        for candidate in candidates where candidate.source.publicWebCredit != nil {
+            verifiedURLs.formUnion(candidate.source.referenceURLs)
+        }
         var seen: Set<URL> = []
-        var cached: [Self] = savedWebSources.compactMap { source in
-            guard let text = source.text, let fragment = bestFragment(text, keywords: keywords), fragment.score > 0,
-                  seen.insert(source.id).inserted else { return nil }
-            return .web(source, fragment.text)
+        var cached: [Self] = candidates.compactMap { candidate in
+            let urls = candidate.source.referenceURLs
+            guard seen.isDisjoint(with: urls),
+                  candidate.source.publicWebCredit != nil || verifiedURLs.isDisjoint(with: urls) else { return nil }
+            seen.formUnion(urls)
+            return .web(candidate.source, candidate.fragment.text)
         }
         for entry in savedAnswers {
             let candidates = entry.sources.compactMap { source -> (OnlineAskSavedSource, Fragment)? in
@@ -47,8 +58,8 @@ enum AskEvidence: Identifiable {
                       let fragment = bestFragment(excerpt, keywords: keywords), fragment.score > 0 else { return nil }
                 return (source, fragment)
             }.sorted { $0.1.score > $1.1.score }
-            if let (source, fragment) = candidates.first(where: { !seen.contains($0.0.id) }) {
-                seen.insert(source.id)
+            if let (source, fragment) = candidates.first(where: { seen.isDisjoint(with: $0.0.referenceURLs) }) {
+                seen.formUnion(source.referenceURLs)
                 cached.append(.web(source, fragment.text))
             }
         }

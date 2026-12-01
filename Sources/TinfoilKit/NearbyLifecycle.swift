@@ -52,7 +52,9 @@ final class NearbyLifecycle: ObservableObject {
         if archiveTransfer == nil {
             Task { try? await NearbyArchiveFiles(directory: archiveStage).prune(keeping: []) }
         }
-        discovery = NearbyDiscovery(archiveTransfer: archiveTransfer)
+        discovery = NearbyDiscovery(publicReferences: NearbyPublicReference.catalogReferences + NearbyPublicWebCatalog.references,
+                                    archiveTransfer: archiveTransfer)
+        discovery.publicReferenceReceived = NearbyPublicWebCatalog.notifyIfWebReference
         notifications = NearbyResumeNotifications(defaults: defaults)
         discovery.activityDidChange = { [weak self] active in self?.transferActivityChanged(active) }
     }
