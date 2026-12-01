@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-portland-2026-11-29/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -121.9,
+        "north": 47.9,
+        "south": 45.3,
+        "west": -123.22
+      },
+      "byteCount": 264473142,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "bb7efbef9ee14cef7c9838e787b6e6f2787221d51a04a6927de30d201e36bf22",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-portland-2026-11-29/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 447430656,
+      "filename": "places.sqlite",
+      "sha256": "084f979da90d2c730fbafa3def18154be396a40c52497288fcaebbeb78bbc975",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-portland-2026-11-29/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 444365558,
+      "filename": "routing.tfkroute",
+      "sha256": "c3767cff5292a8ef73e6b4a25746f93b4032722abd2b02eeafecbf1dad0438f2",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-portland-2026-11-29/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -121.9,
+    "north": 47.9,
+    "south": 45.3,
+    "west": -123.22
+  },
+  "dataVersion": "2026-11-29T21:21:19Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "Seattle–Portland corridor",
+  "schemaVersion": 2,
+  "source": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-portland-2026-11-29/source.osm.pbf",
+  "sourceSHA256": "b30ac38849a7f4518c6dfb5b669ab6dacfec21853aaf9a9778187bb313cdf264"
+}

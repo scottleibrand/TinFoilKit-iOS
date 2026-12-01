@@ -8,9 +8,13 @@ final class NearbyRegionalCatalogTests: XCTestCase {
         let assets = NearbyRegionalCatalog.assets
         XCTAssertEqual(assets.map(\.pin.id), [
             "places-seattle-2026-11-21", "routing-seattle-2026-11-21",
-            "places-portland-2026-11-21", "routing-portland-2026-11-21"
+            "places-portland-2026-11-21", "routing-portland-2026-11-21",
+            "places-seattle-portland-2026-11-29", "routing-seattle-portland-2026-11-29"
         ])
-        for region in ["seattle", "portland"] {
+        XCTAssertEqual(NearbyBasemapCatalog.editions.map(\.pin.id), [
+            "basemap-seattle-2026-11-21", "basemap-portland-2026-11-21", "basemap-seattle-portland-2026-11-29"
+        ])
+        for region in ["seattle", "portland", "seattle-portland"] {
             let notice = try XCTUnwrap(Bundle.main.url(forResource: region + "-NOTICE", withExtension: "md",
                                                        subdirectory: "NearbyRegional"))
             let text = try String(contentsOf: notice, encoding: .utf8)
@@ -22,6 +26,15 @@ final class NearbyRegionalCatalogTests: XCTestCase {
             XCTAssertEqual(Int64(asset.pin.byteCount), published.byteCount)
             XCTAssertEqual(asset.pin.sha256, published.sha256)
             XCTAssertEqual(asset.manifest.license, "ODbL-1.0")
+        }
+        for edition in NearbyBasemapCatalog.editions {
+            let id = String(edition.pin.id.dropFirst("basemap-".count))
+            let pin = try XCTUnwrap(assets.first { $0.pin.id == "places-" + id })
+            let basemap = try XCTUnwrap(pin.manifest.assets.basemap)
+            XCTAssertEqual(edition.pin.sha256, basemap.sha256)
+            XCTAssertEqual(Int64(edition.pin.byteCount), basemap.byteCount)
+            XCTAssertEqual(edition.bounds, basemap.bounds)
+            XCTAssertEqual(edition.title, pin.manifest.region)
         }
     }
 
