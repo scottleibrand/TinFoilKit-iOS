@@ -26,6 +26,8 @@ struct AskLibraryView: View {
     @State private var unreadableArchives = 0
     @State private var savedAnswers: [OnlineAskSavedAnswer] = []
     @State private var savedWebSources: [OnlineAskSavedSource] = []
+    @State private var receivedText: [NearbySharedTextStore.Item] = []
+    @State private var showingReceivedText = false
     @State private var showingSavedSources = false
     @State private var showingOfflineChat = false
     @State private var showingOfflineModel = false
@@ -177,6 +179,7 @@ struct AskLibraryView: View {
                         }
                         Button("Online providers", systemImage: "key") { onlineSheet = OnlineSheet(question: nil) }
                         Button("Saved web sources", systemImage: "doc.text") { showingSavedSources = true }
+                        Button("Received from nearby", systemImage: "doc.on.doc") { showingReceivedText = true }
                         if modelAvailable {
                             Toggle("Use on-device model in Ask", isOn: $useModel)
                         }
@@ -204,6 +207,15 @@ struct AskLibraryView: View {
                 SavedWebSourcesView {
                     Task { await refreshSavedContent(for: currentQuestion) }
                 }
+            }
+            .sheet(isPresented: $showingReceivedText) {
+                NavigationStack {
+                    NearbyReceivedTextList().toolbar { Button("Done") { showingReceivedText = false } }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .nearbySharedTextChanged)) { _ in
+                let query = currentQuestion
+                if !query.isEmpty { Task { await refreshSavedContent(for: query) } }
             }
             .sheet(isPresented: $showingOfflineChat) { OfflineChatView() }
             .sheet(isPresented: $showingOfflineModel) { OfflineModelSheet(store: offlineModel) }
@@ -306,6 +318,15 @@ struct AskLibraryView: View {
                 }
             }
         }
+        if !receivedText.isEmpty, searchedQuestion == currentQuestion {
+            Section("Received from nearby") {
+                ForEach(receivedText) { item in
+                    NavigationLink { NearbyReceivedTextDetail(item: item) } label: {
+                        NearbyReceivedTextRow(item: item)
+                    }
+                }
+            }
+        }
         if !evidence.isEmpty {
             Section("Matching passages") {
                 if request == nil, answer.isEmpty, modelEnabled, searchedQuestion == currentQuestion, waterContext == nil {
@@ -348,6 +369,7 @@ struct AskLibraryView: View {
         sources = []
         savedAnswers = []
         savedWebSources = []
+        receivedText = []
         evidence = []
         answer = ""
         quotedQuestion = nil
@@ -409,6 +431,7 @@ struct AskLibraryView: View {
             sources = []
             savedAnswers = []
             savedWebSources = []
+            receivedText = []
             evidence = []
             searchedQuestion = nil
             unreadableArchives = 0
@@ -506,7 +529,8 @@ struct AskLibraryView: View {
                                     location: location)
         }
         let turn = AskHistoryTurn(question: request.question, answer: answer.isEmpty ? nil : answer,
-                                  quoteIndices: quotes, sources: savedSources)
+                                  quoteIndices: quotes, sources: savedSources,
+                                  includedHouseholdNotes: request.householdNotes != nil)
         do {
             let thread = try await AskHistoryStore.shared.append(turn, to: request.conversationID,
                                                          replacingLastQuote: request.mode == .answerFromPassages)
@@ -542,7 +566,7 @@ struct AskLibraryView: View {
                     question: request.retrievalQuestion, waterContext: request.waterContext, archives: indexing.archives, library: library
                 )
                 let retryUntil = ContinuousClock.now + .seconds(12)
-                while found.sources.isEmpty, !hasSavedReferenceText,
+                while found.sources.isEmpty, !hasSavedReferenceText, request.mode != .search || receivedText.isEmpty,
                       indexing.hasPendingIndexes, ContinuousClock.now < retryUntil {
                     try Task.checkCancellation()
                     guard self.request?.id == request.id else { return }
@@ -579,6 +603,10 @@ struct AskLibraryView: View {
                 if !savedAnswers.isEmpty {
                     message = "Found saved answers, but no matching reference passages."
                     fallbackQuestion = request.question
+                    return
+                }
+                if !receivedText.isEmpty {
+                    if request.mode != .search { fallbackQuestion = request.question }
                     return
                 }
                 message = indexing.hasPendingIndexes
@@ -728,9 +756,11 @@ struct AskLibraryView: View {
         let answers = (try? await OnlineAskCache.shared.search(question)) ?? []
         let webSources = (try? await OnlineAskCache.shared.searchWebSources(
             context?.searchQuestion(question) ?? lookupQuestion ?? question)) ?? []
+        let nearbyItems = (try? await NearbySharedTextStore.shared.search(question)) ?? []
         guard !Task.isCancelled, currentQuestion == question else { return }
         savedAnswers = answers
         savedWebSources = webSources
+        receivedText = nearbyItems
         if request == nil, answer.isEmpty, searchedQuestion == question {
             updateEvidence(for: question, waterContext: context)
             if context == nil, !evidence.isEmpty { message = nil }

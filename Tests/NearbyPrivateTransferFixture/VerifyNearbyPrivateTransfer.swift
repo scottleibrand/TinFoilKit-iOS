@@ -27,6 +27,7 @@ struct VerifyNearbyPrivateTransfer {
             precondition(NearbyPrivateOffer(title: title, byteCount: bytes.count, sha256: hash) == nil)
         }
         try await actualPair(source: source, offer: offer, contents: bytes, in: stages)
+        try await sharedTextPairs(in: directory, stages: stages)
         try await approvalExpires(source: source, offer: offer, in: stages)
         try await rawResume(offer: offer, contents: bytes, in: stages)
         try await senderRetries(source: source, offer: offer, contents: bytes)
@@ -35,18 +36,51 @@ struct VerifyNearbyPrivateTransfer {
         print("Verified paired approval, rejected peers and malformed framing, exact resumed offsets, sender retry, expiry and progress renewal, digest rejection, and private-stage cleanup.")
     }
 
-    static func actualPair(source: URL, offer: NearbyPrivateOffer, contents: Data, in stages: URL) async throws {
+    static func sharedTextPairs(in directory: URL, stages: URL) async throws {
+        let result = NearbySharedText(kind: .ask, title: "Shared Ask result", answer: "Use the cistern [3].",
+                                      citations: [.init(number: 3, title: "Field handbook", origin: "Library")])!
+        let page = NearbySharedText(kind: .web, title: "Emergency water", webText: "The guide explains cisterns.",
+                                    webURL: URL(string: "https://www.epa.gov/ground-water-and-drinking-water"))!
+        let store = NearbySharedTextStore(directory: directory.appendingPathComponent("received"))
+        let archiveInvite = NearbyPrivateInvitation(role: .receiver, service: String(repeating: "a", count: 32),
+                                                    fingerprint: String(repeating: "b", count: 64))!
+        for text in [result, page] {
+            let payload = try text.encoded()
+            let hash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+            let kind: NearbyPrivateOffer.Kind = text.kind == .ask ? .ask : .web
+            let offer = NearbyPrivateOffer(title: text.title, byteCount: payload.count, sha256: hash, kind: kind)!
+            let source = directory.appendingPathComponent("selected.json")
+            try payload.write(to: source)
+            precondition(NearbyPrivateOffer(title: text.title, byteCount: NearbyPrivateOffer.maximumTextBytes + 1,
+                                             sha256: hash, kind: kind) == nil)
+            do {
+                _ = try NearbyPrivateSenderSession(receiver: archiveInvite, offer: offer, source: source, event: { _ in })
+                preconditionFailure("Saved text accepted an archive-only QR code")
+            } catch NearbyPrivateTransferError.invalidInvitation {}
+            try await actualPair(source: source, offer: offer, contents: payload, in: stages, store: store)
+        }
+        let matches = try await store.search("cistern")
+        precondition(matches.count == 2 && matches.contains { $0.content == result } && matches.contains { $0.content == page })
+        print("Verified both saved-text kinds, v1 rejection before offering, approved receipt, and offline search.")
+    }
+
+    static func actualPair(source: URL, offer: NearbyPrivateOffer, contents: Data, in stages: URL,
+                           store: NearbySharedTextStore? = nil) async throws {
         for accepted in [false, true] {
             let decision = Decision()
             var receiverEvents: [NearbyPrivateEvent] = []
             var senderEvents: [NearbyPrivateEvent] = []
             var installed = false
-            let receiver = try NearbyPrivateReceiverSession(directory: stages, approve: { offered in
+            let receiver = try NearbyPrivateReceiverSession(directory: stages, version: offer.kind.version, approve: { offered in
                 precondition(offered == offer)
                 return await decision.ask()
             }, install: { confirmed, path in
                 let verified = try Data(contentsOf: path)
                 precondition(confirmed == offer && verified == contents)
+                if let store {
+                    try await store.install(from: path, digest: confirmed.sha256,
+                                            kind: confirmed.kind == .ask ? .ask : .web, expectedTitle: confirmed.title)
+                }
                 installed = true
             }, event: { receiverEvents.append($0) })
             defer { receiver.cancel() }

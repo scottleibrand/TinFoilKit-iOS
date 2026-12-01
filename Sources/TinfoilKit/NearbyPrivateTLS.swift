@@ -8,28 +8,38 @@ struct NearbyPrivateInvitation: Equatable, Sendable {
         case receiver, sender
     }
 
-    private static let prefix = "tinfoilkit-offer://v1/"
+    enum Version: String, Sendable {
+        case archive = "v1"
+        case savedText = "v2"
+    }
+
+    private static let prefix = "tinfoilkit-offer://"
 
     let role: Role
     let service: String
     let fingerprint: String
+    let version: Version
 
-    var link: String { Self.prefix + role.rawValue + "/" + service + "/" + fingerprint }
+    var link: String {
+        Self.prefix + version.rawValue + "/" + role.rawValue + "/" + service + "/" + fingerprint
+    }
 
-    init?(role: Role, service: String, fingerprint: String) {
+    init?(role: Role, service: String, fingerprint: String, version: Version = .archive) {
         guard Self.isLowercaseHex(service, length: 32), Self.isLowercaseHex(fingerprint, length: 64) else { return nil }
         self.role = role
         self.service = service
         self.fingerprint = fingerprint
+        self.version = version
     }
 
     init?(link: String) {
         // Reject alternate URL spellings, including escaping, query parameters and trailing delimiters.
-        guard link.utf8.count <= Self.prefix.utf8.count + 8 + 1 + 32 + 1 + 64,
+        guard link.utf8.count <= Self.prefix.utf8.count + 3 + 8 + 1 + 32 + 1 + 64,
               link.hasPrefix(Self.prefix) else { return nil }
         let parts = link.dropFirst(Self.prefix.count).split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 3, let role = Role(rawValue: String(parts[0])) else { return nil }
-        self.init(role: role, service: String(parts[1]), fingerprint: String(parts[2]))
+        guard parts.count == 4, let version = Version(rawValue: String(parts[0])),
+              let role = Role(rawValue: String(parts[1])) else { return nil }
+        self.init(role: role, service: String(parts[2]), fingerprint: String(parts[3]), version: version)
     }
 
     fileprivate static func isLowercaseHex(_ value: String, length: Int) -> Bool {

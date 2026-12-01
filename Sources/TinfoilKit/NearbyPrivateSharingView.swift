@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -16,14 +17,27 @@ struct NearbyPrivateSendView: View {
     @State private var progress: Double?
     @State private var message: String?
     @State private var loaded = false
+    @State private var outgoingFolder: URL?
+    private let text: NearbySharedText?
     private let library = NearbyPrivateLibrary()
+
+    init(text: NearbySharedText? = nil) { self.text = text }
 
     var body: some View {
         Form {
             if let session {
                 invitationSection(session)
+            } else if let text, preparing == nil {
+                Section {
+                    LabeledContent("Selected item", value: text.title)
+                    NearbyInvitationInput(scanTitle: "Scan receiver QR code") { link in
+                        prepare(text, receiverLink: link)
+                    }
+                } footer: {
+                    Text("Ask the other person to select Receive saved Ask content in Nearby.")
+                }
             } else if !loaded || preparing != nil {
-                ProgressView(preparing == nil ? "Loading imported archives" : "Checking archive")
+                ProgressView(preparing == nil ? "Loading imported archives" : "Preparing the offer")
             } else if archives.isEmpty {
                 Text("Import an archive from Files to offer it here.")
             } else {
@@ -51,8 +65,8 @@ struct NearbyPrivateSendView: View {
         }
         .modifier(PrivateTransferWake(active: preparing != nil || (sending != nil && session != nil)))
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Offer an archive")
-        .task { await load() }
+        .navigationTitle(text == nil ? "Offer an archive" : "Offer saved content")
+        .task { if text == nil { await load() } }
         .onChange(of: scenePhase) { if scenePhase == .background { cancel() } }
         .onDisappear { cancel() }
     }
@@ -60,20 +74,21 @@ struct NearbyPrivateSendView: View {
     private func invitationSection(_ session: NearbyPrivateSenderSession) -> some View {
         Section {
             NearbyPairingCode(invitation: session.invitation, label: "Sender pairing QR code")
-            LabeledContent("Archive", value: session.offer.title)
+            LabeledContent(text == nil ? "Archive" : "Saved content", value: session.offer.title)
             LabeledContent("Size", value: Int64(session.offer.byteCount).formatted(.byteCount(style: .file)))
             if let progress {
-                ProgressView(progress < 1 ? "Sending archive" : "Waiting for verification", value: progress)
+                ProgressView(progress < 1 ? "Sending item" : "Waiting for verification", value: progress)
             }
-            Toggle("I have permission to share this archive", isOn: $mayShare)
+            Toggle(text == nil ? "I have permission to share this archive" : "I have permission to share the selected content",
+                   isOn: $mayShare)
                 .disabled(sending != nil)
-            Button("Offer this archive") { send(session) }
+            Button(text == nil ? "Offer this archive" : "Offer selected content") { send(session) }
                 .disabled(!mayShare || sending != nil)
             Button("Cancel offer", role: .cancel) { cancel() }
         } header: {
             Text("Pair with the recipient")
         } footer: {
-            Text("Have the recipient scan your code. Then offer the archive while both phones stay on these screens. The recipient reviews the offer before any archive bytes are sent.")
+            Text("Have the recipient scan your code. Keep both phones on these screens. The recipient reviews the offer before receiving the item.")
         }
     }
 
@@ -83,28 +98,76 @@ struct NearbyPrivateSendView: View {
         loaded = true
     }
 
+    private struct Prepared {
+        let offer: NearbyPrivateOffer
+        let file: URL
+        var folder: URL?
+    }
+
     private func prepare(_ archive: InstalledArchive, receiverLink: String) {
-        guard preparing == nil, let invite = NearbyPrivateInvitation(link: receiverLink), invite.role == .receiver else {
-            message = "Use the pairing code shown on the receiving phone."
+        prepare(receiverLink: receiverLink, kind: .archive) {
+            let file = try await library.prepare(archive)
+            guard let bytes = Int(exactly: file.byteCount),
+                  let offer = NearbyPrivateOffer(title: file.title, byteCount: bytes, sha256: file.digest) else {
+                throw NearbyPrivateTransferError.changedSource
+            }
+            return Prepared(offer: offer, file: file.file)
+        }
+    }
+
+    private func prepare(_ text: NearbySharedText, receiverLink: String) {
+        let kind: NearbyPrivateOffer.Kind = text.kind == .ask ? .ask : .web
+        prepare(receiverLink: receiverLink, kind: kind) {
+            let bytes = try text.encoded()
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            guard let offer = NearbyPrivateOffer(title: text.title, byteCount: bytes.count, sha256: digest, kind: kind) else {
+                throw NearbyPrivateTransferError.changedSource
+            }
+            let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            let folder = NearbyPrivateReceiverSession.appStagingDirectory.appendingPathComponent(id, isDirectory: true)
+            let file = folder.appendingPathComponent("offer.json")
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var excluded = folder
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try excluded.setResourceValues(values)
+                try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+                return Prepared(offer: offer, file: file, folder: folder)
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
+        }
+    }
+
+    private func prepare(receiverLink: String, kind: NearbyPrivateOffer.Kind,
+                         makeOffer: @escaping () async throws -> Prepared) {
+        guard preparing == nil,
+              let invitation = NearbyPrivateInvitation(link: receiverLink), invitation.role == .receiver,
+              invitation.version == kind.version else {
+            message = kind == .archive
+                ? "Use the receiving phone’s private archive pairing code."
+                : "Use the pairing code from Receive saved Ask content."
             return
         }
         message = nil
         preparing = Task {
             defer { preparing = nil }
             do {
-                let file = try await library.prepare(archive)
-                try Task.checkCancellation()
-                guard let bytes = Int(exactly: file.byteCount),
-                      let offer = NearbyPrivateOffer(title: file.title, byteCount: bytes, sha256: file.digest) else {
-                    message = "This archive could not be prepared for sharing."
-                    return
+                let prepared = try await makeOffer()
+                var keep = false
+                defer {
+                    if !keep, let folder = prepared.folder { try? FileManager.default.removeItem(at: folder) }
                 }
-                session = try NearbyPrivateSenderSession(receiver: invite, offer: offer, source: file.file) { event in
+                try Task.checkCancellation()
+                session = try NearbyPrivateSenderSession(receiver: invitation, offer: prepared.offer,
+                                                         source: prepared.file) { event in
                     switch event {
                     case let .progress(bytes, total):
                         progress = Double(bytes) / Double(total)
                     case .completed:
-                        message = "The recipient installed the archive."
+                        message = "The recipient saved the item."
                     case .declined:
                         message = "The recipient declined the offer."
                     case let .failed(reason):
@@ -113,6 +176,8 @@ struct NearbyPrivateSendView: View {
                         break
                     }
                 }
+                outgoingFolder = prepared.folder
+                keep = true
                 mayShare = false
             } catch is CancellationError {
             } catch {
@@ -129,6 +194,7 @@ struct NearbyPrivateSendView: View {
             defer {
                 sending = nil
                 progress = nil
+                removeOutgoingFile()
             }
             do {
                 try await session.send()
@@ -153,13 +219,23 @@ struct NearbyPrivateSendView: View {
         mayShare = false
         progress = nil
         message = nil
+        if sending == nil { removeOutgoingFile() }
+    }
+
+    private func removeOutgoingFile() {
+        if let outgoingFolder { try? FileManager.default.removeItem(at: outgoingFolder) }
+        outgoingFolder = nil
     }
 }
 
 @MainActor
 struct NearbyPrivateReceiveView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var flow = NearbyPrivateReceiveFlow()
+    @StateObject private var flow: NearbyPrivateReceiveFlow
+
+    init(version: NearbyPrivateInvitation.Version = .archive) {
+        _flow = StateObject(wrappedValue: NearbyPrivateReceiveFlow(version: version))
+    }
 
     var body: some View {
         Form {
@@ -169,27 +245,30 @@ struct NearbyPrivateReceiveView: View {
                         NearbyPairingCode(invitation: session.invitation, label: "Receiver pairing QR code")
                         NearbyInvitationInput(scanTitle: "Scan sender QR code", onLink: flow.pinSender)
                     } else if let offer = flow.offer {
-                        LabeledContent("Offered archive", value: offer.title)
+                        LabeledContent(flow.version == .archive ? "Offered archive" : "Offered content", value: offer.title)
                         LabeledContent("Size", value: Int64(offer.byteCount).formatted(.byteCount(style: .file)))
-                        Button("Accept archive") { flow.resolve(true) }
-                        Button("Decline archive", role: .destructive) { flow.resolve(false) }
+                        Button(flow.version == .archive ? "Accept archive" : "Accept saved content") { flow.resolve(true) }
+                        Button("Decline offer", role: .destructive) { flow.resolve(false) }
                     } else if let progress = flow.progress {
-                        ProgressView(progress < 1 ? "Receiving archive" : "Verifying and installing", value: progress)
+                        ProgressView(progress < 1 ? "Receiving item" : "Verifying and saving", value: progress)
                     }
                     Button("Cancel receiving", role: .cancel) { flow.cancel() }
                 } footer: {
                     Text(flow.senderPinned
-                         ? "The archive comes from the paired phone. Accept it only if you trust the sender."
+                         ? "Accept an offer only if you trust the person on the paired phone."
                          : "Show your code to the person sending the archive, then scan the code on their phone.")
                 }
             } else {
                 Button("Start receiving", systemImage: "qrcode", action: flow.start)
             }
             if let message = flow.message { Text(message) }
+            if flow.version == .savedText {
+                NavigationLink("Received from nearby") { NearbyReceivedTextList() }
+            }
         }
         .modifier(PrivateTransferWake(active: flow.progress != nil))
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Receive an archive")
+        .navigationTitle(flow.version == .archive ? "Receive an archive" : "Receive saved Ask content")
         .onChange(of: scenePhase) { if scenePhase == .background { flow.cancel() } }
         .onDisappear { flow.cancel() }
     }
@@ -197,6 +276,7 @@ struct NearbyPrivateReceiveView: View {
 
 @MainActor
 private final class NearbyPrivateReceiveFlow: ObservableObject {
+    let version: NearbyPrivateInvitation.Version
     @Published private(set) var session: NearbyPrivateReceiverSession?
     @Published private(set) var senderPinned = false
     @Published private(set) var offer: NearbyPrivateOffer?
@@ -205,15 +285,25 @@ private final class NearbyPrivateReceiveFlow: ObservableObject {
     private var decision: CheckedContinuation<Bool, Never>?
     private let library = NearbyPrivateLibrary()
 
+    init(version: NearbyPrivateInvitation.Version) { self.version = version }
+
     func start() {
         guard session == nil else { return }
         message = nil
         do {
-            session = try NearbyPrivateReceiverSession(directory: NearbyPrivateReceiverSession.appStagingDirectory, approve: { [weak self] offer in
+            session = try NearbyPrivateReceiverSession(directory: NearbyPrivateReceiverSession.appStagingDirectory,
+                                                        version: version, approve: { [weak self] offer in
                 guard let self else { return false }
                 return await self.approve(offer)
             }, install: { [library] offer, file in
-                try await library.install(from: file, title: offer.title, digest: offer.sha256)
+                if offer.kind == .archive {
+                    try await library.install(from: file, title: offer.title, digest: offer.sha256)
+                } else {
+                    let kind: NearbySharedText.Kind = offer.kind == .ask ? .ask : .web
+                    try await NearbySharedTextStore.shared.install(from: file, digest: offer.sha256, kind: kind,
+                                                                   expectedTitle: offer.title)
+                    NotificationCenter.default.post(name: .nearbySharedTextChanged, object: nil)
+                }
             }, event: { [weak self] event in
                 self?.update(event)
             })
@@ -230,7 +320,7 @@ private final class NearbyPrivateReceiveFlow: ObservableObject {
         do {
             try session.pinSender(invitation)
             senderPinned = true
-            message = "Waiting for the sender to offer an archive."
+            message = "Waiting for an offer from the paired phone."
         } catch {
             message = error.localizedDescription
         }
@@ -277,7 +367,7 @@ private final class NearbyPrivateReceiveFlow: ObservableObject {
             progress = Double(bytes) / Double(total)
         case .completed:
             cancel()
-            message = "The archive is in Library."
+            message = version == .archive ? "The archive is in Library." : "Saved in Received from nearby."
         case .declined:
             cancel()
             message = "You declined the offer."

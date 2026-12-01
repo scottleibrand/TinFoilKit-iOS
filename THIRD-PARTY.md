@@ -99,3 +99,7 @@ These run on the developer's Mac and aren't shipped in the app.
 
 - `climate.zim`, downloaded from openzim's [zim-testing-suite](https://github.com/openzim/zim-testing-suite) at a pinned revision: Wikipedia content, CC BY-SA.
 - [Tests/ZIMArchiveTests/Fixtures/pdf-collection.zim](Tests/ZIMArchiveTests/Fixtures/pdf-collection.zim), the OpenStreetMap XML under [Tests/RegionalPlaceIndexFixture](Tests/RegionalPlaceIndexFixture), and [Scripts/routing/fixture.osm](Scripts/routing/fixture.osm) are synthetic and part of this project under MIT. They don't describe real places.
+
+### Nearby copies of saved text
+
+Publisher excerpts and snapshots retain their respective rights and attribution. Private Nearby requires the sender to review the selected text and confirm permission to share it. The app can offer independently captured publisher text associated with eligible GPT and Claude saves. Grounded Gemini results stay outside this workflow. [OpenAI Services Agreement](https://openai.com/policies/services-agreement/) · [Anthropic Commercial Terms](https://www.anthropic.com/legal/commercial-terms) · [Gemini grounding terms](https://aistudio.google.com/docs/terms#grounding-with-google-search)

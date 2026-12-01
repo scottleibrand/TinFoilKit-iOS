@@ -86,6 +86,11 @@ struct NearbyView: View {
                 } label: {
                     Label("Receive a private archive", systemImage: "arrow.down.circle")
                 }
+                NavigationLink {
+                    NearbyPrivateReceiveView(version: .savedText)
+                } label: {
+                    Label("Receive saved Ask content", systemImage: "doc.badge.arrow.down")
+                }
             }
         }
         .navigationTitle("Nearby")
