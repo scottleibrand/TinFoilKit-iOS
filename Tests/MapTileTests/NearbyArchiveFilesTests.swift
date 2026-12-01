@@ -83,6 +83,25 @@ final class NearbyArchiveFilesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
+    func testBasemapResumeOnlyReservesSpaceForRemainingBytes() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = NearbyArchiveFiles(directory: directory)
+        let bytes = Data([1, 2, 3])
+        let digest = sha256(bytes)
+        let size = UInt64(bytes.count)
+        _ = try await files.prepare(digest: digest, byteCount: size, availableBytes: Int64.max)
+        _ = try await files.append(bytes.prefix(2), at: 0, digest: digest, byteCount: size)
+        let remainingWithMargin = Int64(64 * 1024 * 1024 + 1)
+
+        await expect(.insufficientStorage) {
+            _ = try await files.prepare(digest: digest, byteCount: size, availableBytes: remainingWithMargin)
+        }
+        let offset = try await files.prepare(digest: digest, byteCount: size, availableBytes: remainingWithMargin,
+                                             reservesIndexSpace: false)
+        XCTAssertEqual(offset, 2)
+    }
+
     func testRejectsBadBytesAndUnsafePaths() async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

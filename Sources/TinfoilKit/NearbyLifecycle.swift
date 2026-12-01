@@ -20,9 +20,23 @@ final class NearbyLifecycle: ObservableObject {
         self.defaults = defaults
         publicSyncEnabled = defaults.bool(forKey: Self.preferenceKey)
         let catalog = NearbyArchiveCatalog(downloads: .shared)
+        let basemaps = NearbyBasemapCatalog()
         let archiveStage = URL.applicationSupportDirectory.appendingPathComponent("NearbyArchives", isDirectory: true)
-        let archiveTransfer = catalog.pins.isEmpty ? nil : NearbyArchiveTransfer(
-            catalog: .init(pins: catalog.pins, needs: catalog.needs, source: catalog.source, install: catalog.install),
+        let pins = catalog.pins + basemaps.pins
+        let archiveTransfer = pins.isEmpty ? nil : NearbyArchiveTransfer(
+            catalog: .init(pins: pins, needs: { pin in
+                if NearbyBasemapCatalog.edition(for: pin) != nil { return await basemaps.needs(pin) }
+                return await catalog.needs(pin)
+            }, source: { pin in
+                if NearbyBasemapCatalog.edition(for: pin) != nil { return await basemaps.source(pin) }
+                return await catalog.source(pin)
+            }, install: { pin, file in
+                if NearbyBasemapCatalog.edition(for: pin) != nil {
+                    try await basemaps.install(pin, file)
+                } else {
+                    try await catalog.install(pin, file)
+                }
+            }, reservesIndexSpace: { NearbyBasemapCatalog.edition(for: $0) == nil }),
             directory: archiveStage
         )
         if archiveTransfer == nil {

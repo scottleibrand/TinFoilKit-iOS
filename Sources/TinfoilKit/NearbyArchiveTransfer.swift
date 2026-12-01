@@ -37,6 +37,14 @@ final class NearbyArchiveTransfer {
         let needs: @MainActor (NearbyPublicManifest) async -> Bool
         let source: @MainActor (NearbyPublicManifest) async -> URL?
         let install: @MainActor (NearbyPublicManifest, URL) async throws -> Void
+        var reservesIndexSpace: @MainActor (NearbyPublicManifest) -> Bool = { _ in true }
+    }
+
+    struct ReceiveProgress: Equatable {
+        let pin: NearbyPublicManifest
+        let bytes: UInt64
+
+        var isVerifying: Bool { bytes == UInt64(pin.byteCount) }
     }
 
     private let catalog: Catalog
@@ -47,14 +55,14 @@ final class NearbyArchiveTransfer {
     private var outbound: Link?
     private var outboundTask: Task<Void, Never>?
     private var inbound: Link?
-    private var receivingPin: NearbyPublicManifest?
+    private(set) var receiveProgress: ReceiveProgress?
     private var draining = false
     private var cleanedStage = false
     private(set) var receivedIDs: Set<String> = []
     var activityDidChange: (() -> Void)?
 
-    var hasActiveTransfers: Bool { inbound?.active == true || receivingPin != nil }
-    var activeReceiveID: String? { receivingPin.map(Self.receiveID) }
+    var hasActiveTransfers: Bool { inbound?.active == true || receiveProgress != nil }
+    var activeReceiveID: String? { receiveProgress.map { Self.receiveID($0.pin) } }
 
     init(catalog: Catalog, directory: URL) {
         self.catalog = catalog
@@ -74,7 +82,7 @@ final class NearbyArchiveTransfer {
         retry?.cancel()
         retry = nil
         if inbound?.active != true { inbound?.close() }
-        if receivingPin == nil { outbound?.close() }
+        if receiveProgress == nil { outbound?.close() }
     }
 
     func resume() { draining = false }
@@ -160,7 +168,7 @@ final class NearbyArchiveTransfer {
                     link.close()
                     self.outbound = nil
                     self.outboundTask = nil
-                    self.receivingPin = nil
+                    self.receiveProgress = nil
                     self.activityDidChange?()
                     self.schedule()
                 }
@@ -177,7 +185,8 @@ final class NearbyArchiveTransfer {
     private func fetch(_ pin: NearbyPublicManifest, link: Link) async {
         let total = UInt64(pin.byteCount)
         do {
-            var offset = try await files.prepare(digest: pin.sha256, byteCount: total)
+            var offset = try await files.prepare(digest: pin.sha256, byteCount: total,
+                                                 reservesIndexSpace: catalog.reservesIndexSpace(pin))
             guard !draining, !link.closed else { return }
             if offset < total {
                 guard await link.connect(), !draining,
@@ -185,18 +194,22 @@ final class NearbyArchiveTransfer {
                 let answer = await link.read(1)
                 guard answer.data == Data([1]), answer.error == nil, !answer.complete, !draining, !link.closed else { return }
                 receivedIDs.remove(Self.receiveID(pin))
-                receivingPin = pin
-                activityDidChange?()
+                report(pin, bytes: offset)
                 while offset < total, !link.closed {
                     let length = Int(min(UInt64(NearbyArchiveFiles.chunkBytes), total - offset))
                     let reply = await link.read(length)
                     guard let bytes = reply.data, !bytes.isEmpty, bytes.count <= length else { return }
                     offset = try await files.append(bytes, at: offset, digest: pin.sha256, byteCount: total)
+                    if offset < total, let progress = receiveProgress, offset - progress.bytes >= 1_048_576 {
+                        report(pin, bytes: offset)
+                    }
                     if offset < total, reply.complete || reply.error != nil { return }
                 }
             }
             // The trusted size frames the archive. A TLS peer can keep the stream open after sending it.
             guard offset == total, !link.closed else { return }
+            receivedIDs.remove(Self.receiveID(pin))
+            report(pin, bytes: offset)
             link.finishNetwork()
             let file = try await files.verifiedFile(digest: pin.sha256, byteCount: total)
             guard !link.closed else { return }
@@ -205,6 +218,11 @@ final class NearbyArchiveTransfer {
         } catch {
             // Partial bytes remain available for a later peer or foreground run.
         }
+    }
+
+    private func report(_ pin: NearbyPublicManifest, bytes: UInt64) {
+        receiveProgress = ReceiveProgress(pin: pin, bytes: bytes)
+        activityDidChange?()
     }
 
     private static func receiveID(_ pin: NearbyPublicManifest) -> String { "archive-" + pin.sha256 }

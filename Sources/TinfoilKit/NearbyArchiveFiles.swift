@@ -43,7 +43,8 @@ actor NearbyArchiveFiles {
     }
 
     /// A file's length determines its resume point. Each appended range is synchronized before returning.
-    func prepare(digest: String, byteCount: UInt64, availableBytes: Int64? = nil) throws -> UInt64 {
+    func prepare(digest: String, byteCount: UInt64, availableBytes: Int64? = nil,
+                 reservesIndexSpace: Bool = true) throws -> UInt64 {
         try Task.checkCancellation()
         let file = try stagingFile(digest: digest, byteCount: byteCount)
         var directory = self.directory
@@ -64,10 +65,11 @@ actor NearbyArchiveFiles {
         let available = try availableBytes ?? directory.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]
         ).volumeAvailableCapacityForImportantUsage
-        // The file moves into Library. Reserve its remaining bytes plus room for indexing.
+        // Content moves to its destination after verification. ZIM archives also need room for indexing.
+        let indexBytes = reservesIndexSpace ? Int64(byteCount) : 0
         guard let available, available >= Self.storageMargin,
-              Int64(byteCount) <= available - Self.storageMargin,
-              Int64(byteCount - offset) <= available - Self.storageMargin - Int64(byteCount) else {
+              indexBytes <= available - Self.storageMargin,
+              Int64(byteCount - offset) <= available - Self.storageMargin - indexBytes else {
             throw TransferError.insufficientStorage
         }
         return offset

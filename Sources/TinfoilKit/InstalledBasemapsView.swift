@@ -40,12 +40,15 @@ struct InstalledBasemapsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .task { await reload() }
+            .onReceive(NotificationCenter.default.publisher(for: .nearbyBasemapInstalled)) { _ in
+                Task { await reload() }
+            }
             .confirmationDialog("Remove basemap?", isPresented: Binding(
                 get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
             ), presenting: pendingRemoval) { map in
                 Button("Remove \(map.title)", role: .destructive) { Task { await remove(map) } }
             } message: { map in
-                Text("Remove the imported basemap \(map.title) from this phone?")
+                Text("Remove the basemap \(map.title) from this phone?")
             }
             .alert("Basemap error", isPresented: Binding(
                 get: { error != nil }, set: { if !$0 { error = nil } }
