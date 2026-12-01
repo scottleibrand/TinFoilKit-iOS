@@ -203,6 +203,7 @@ struct PackDownloadControls: View {
             Button(resumesOnCellular ? "\(title) · cellular allowed" : title) {
                 downloads.start(pack, replacing: replacementTarget)
             }
+            .accessibilityIdentifier("pack-download-\(pack.editionKey)")
             if !downloads.hasPendingRepair(pack) {
                 Menu {
                     if resumesOnCellular {

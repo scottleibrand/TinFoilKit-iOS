@@ -42,6 +42,8 @@ Choose **Find newer publisher editions** on a catalog pack to check Kiwix for th
 
 Use **Library → Content packs → Find publisher books** to search Kiwix for more offline archives. This sends your typed search to Kiwix. Open a result and choose **Check publisher file** for the exact size and SHA-256. Choose **Download** for Wi-Fi or explicitly allow cellular in the download options. **Publisher downloads** in Content Packs shows approved transfers after relaunch, with pause, resume, and retry controls. The app installs the archive for offline reading and search after verification. You can also save the archive from Kiwix to Files and choose **Verify and import downloaded ZIM**.
 
+While library content or the offline Gemma model is downloading, you can switch tabs and still see the transfer status. Tap the download banner to check progress or pause a transfer.
+
 For questions about water service during a power outage, include your utility or service area. Ask looks for a saved reference that matches the area and quotes the passage if it gives an operating duration. The cited source shows which facilities and conditions the statement covers.
 
 With Home set and regional place data installed, ask “Where’s the nearest pharmacy?” or “Find a hospital near home.” Ask shows the closest match in the installed data and its straight-line distance from Home. Ask “How do I get to the nearest hospital?” or “Directions to Meeting Place” to choose walking or driving directions from Home. You can name a saved pin, an exact place or street address in the installed index, or enter coordinates. For one mode, ask “Walk from Home to Meeting Place” or “Drive from Home to 325 9th Avenue, Seattle.” Map calculates the selected route locally when both endpoints have coverage. Use **Open in Google Maps** to pass destination coordinates to Google Maps. [Google Maps links](https://developers.google.com/maps/documentation/urls/get-started)
@@ -157,6 +159,8 @@ For the Ask-to-Map route UI test, install the synthetic routing graph built from
 For the regional bundle import UI test, copy a valid synthetic bundle folder named `Synthetic Regional Fixture` into the app’s Documents folder on the dedicated simulator. Set the dataset region to `Routing test fixture` when preparing the bundle. The test imports and removes that edition.
 
 To exercise interrupted HTTPS downloads, use a dedicated simulator that trusts a test certificate for `127.0.0.1`. Run `python3 Tests/RegionalDownloadFixture/serve.py BUNDLE CERTIFICATE KEY CONFIGURATION` with the synthetic bundle and its test server certificate and key. Copy the generated configuration into the app’s Documents folder as `RegionalHTTPSFixture.json` and run `MapTileTests/RegionalBundleTransferTests/testResumesInterruptedHTTPSDownload`. Restart the server before each run.
+
+Run `python3 Tests/PackDownloadFixture/serve_slow.py CERTIFICATE KEY` with a certificate trusted on the dedicated simulator. Set `TEST_RUNNER_TFK_PACK_PROGRESS_FIXTURE_URL` to its printed HTTPS URL and run `TinfoilKitUITests/ActiveDownloadsUITests`. This uses a simulator-only Debug catalog and pauses the synthetic download from another tab.
 
 For the version 2 UI test, run `python Tests/RegionalBundleFixture/run.py --ui-bundle ".build/Synthetic Regional Map Fixture"` and copy that folder into the same simulator Documents folder. The test verifies automatic basemap selection, visible publisher credit, and removal.
 

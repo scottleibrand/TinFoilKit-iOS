@@ -156,6 +156,14 @@ final class PackDownloads: ObservableObject {
         case failed(String)
     }
 
+    var trackedDownloads: [(pack: PublishedPack, status: Status)] {
+        knownPacks.compactMap { pack in
+            guard let status = status(for: pack) else { return nil }
+            if case .installed = status { return nil }
+            return (pack, status)
+        }
+    }
+
     private init() {
         let staging = URL.applicationSupportDirectory.appendingPathComponent("PackDownloads", isDirectory: true)
         self.staging = staging
