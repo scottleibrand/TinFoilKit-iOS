@@ -15,6 +15,7 @@ struct OnlineAskView: View {
     @State private var pending: OnlineAskProvider?
     @State private var deferredDraft: DeferredAskDraft?
     @State private var result: OnlineAskSavedAnswer?
+    @State private var completedResultID: OnlineAskSavedAnswer.ID?
     @State private var searchEntryPoint: String?
     @State private var status: String?
     @State private var error: String?
@@ -66,7 +67,7 @@ struct OnlineAskView: View {
                 if let status { Section { Text(status).foregroundStyle(.secondary) } }
                 if let error { Section { Text(error).foregroundStyle(.secondary) } }
                 if let result {
-                    OnlineAskAnswerSections(entry: result)
+                    OnlineAskAnswerSections(entry: result, allowsAnswerSharing: completedResultID == result.id)
                     if let searchEntryPoint {
                         Section("Google Search suggestions") {
                             OnlineGoogleSuggestions(html: searchEntryPoint).frame(minHeight: 100)
@@ -154,6 +155,7 @@ struct OnlineAskView: View {
         guard let question else { return }
         defer { pending = nil }
         result = nil
+        completedResultID = nil
         searchEntryPoint = nil
         error = nil
         status = "Waiting for \(provider.title)"
@@ -188,6 +190,7 @@ struct OnlineAskView: View {
             let archived = try await capture.value
             try Task.checkCancellation()
             result = archived
+            completedResultID = archived.id
             onSaved()
             let readable = archived.sources.filter { $0.text != nil }.count
             status = "Saved offline · \(readable) of \(archived.sources.count) sources have readable copies"
@@ -204,7 +207,7 @@ struct OnlineAskSavedAnswerView: View {
     let entry: OnlineAskSavedAnswer
 
     var body: some View {
-        List { OnlineAskAnswerSections(entry: entry) }
+        List { OnlineAskAnswerSections(entry: entry, allowsAnswerSharing: true) }
             .navigationTitle("Saved online answer")
             .navigationBarTitleDisplayMode(.inline)
     }
@@ -212,10 +215,19 @@ struct OnlineAskSavedAnswerView: View {
 
 struct OnlineAskAnswerSections: View {
     let entry: OnlineAskSavedAnswer
+    var allowsAnswerSharing = false
     @State private var selected: OnlineAskSavedSource?
 
     var body: some View {
         Section {
+            if allowsAnswerSharing, let draft = NearbyOnlineAnswerDraft(entry) {
+                NavigationLink {
+                    NearbyShareOnlineAnswerComposer(draft: draft)
+                } label: {
+                    Label("Share this answer nearby", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .accessibilityIdentifier("nearby-share-online-answer")
+            }
             Text(formattedAnswer)
                 .textSelection(.enabled)
                 .environment(\.openURL, OpenURLAction { url in

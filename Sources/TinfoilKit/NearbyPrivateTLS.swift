@@ -11,6 +11,7 @@ struct NearbyPrivateInvitation: Equatable, Sendable {
     enum Version: String, Sendable {
         case archive = "v1"
         case savedText = "v2"
+        case onlineAnswer = "v3"
     }
 
     private static let prefix = "tinfoilkit-offer://"

@@ -66,5 +66,5 @@ enum AnswerCitations {
     private static let terminalPunctuation: Set<Character> = [".", "!", "?", ")", "”", "’", "\""]
 
     private static let brackets: Set<Character> = ["[", "]"]
-    private static let citation = #/\[[^\[\]\r\n]*\]/#
+    private static var citation: Regex<Substring> { #/\[[^\[\]\r\n]*\]/# }
 }

@@ -36,7 +36,9 @@ struct NearbyPrivateSendView: View {
                         prepare(text, receiverLink: link)
                     }
                 } footer: {
-                    Text("Ask the other person to select Receive saved Ask content in Nearby.")
+                    Text(text.kind == .onlineAnswer
+                         ? "Ask the other person to select Receive an online answer in Nearby."
+                         : "Ask the other person to select Receive saved Ask content in Nearby.")
                 }
             } else if !loaded || preparing != nil {
                 ProgressView(preparing == nil ? "Loading imported archives" : "Preparing the offer")
@@ -118,7 +120,11 @@ struct NearbyPrivateSendView: View {
     }
 
     private func prepare(_ text: NearbySharedText, receiverLink: String) {
-        let kind: NearbyPrivateOffer.Kind = text.kind == .ask ? .ask : .web
+        let kind: NearbyPrivateOffer.Kind = switch text.kind {
+        case .ask: .ask
+        case .web: .web
+        case .onlineAnswer: .onlineAnswer
+        }
         prepare(receiverLink: receiverLink, kind: kind) {
             let bytes = try text.encoded()
             let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
@@ -148,9 +154,11 @@ struct NearbyPrivateSendView: View {
         guard preparing == nil, sending == nil,
               let invitation = NearbyPrivateInvitation(link: receiverLink), invitation.role == .receiver,
               invitation.version == kind.version else {
-            message = kind == .archive
-                ? "Use the receiving phone’s private archive pairing code."
-                : "Use the pairing code from Receive saved Ask content."
+            message = switch kind.version {
+            case .archive: "Use the receiving phone’s private archive pairing code."
+            case .savedText: "Use the pairing code from Receive saved Ask content."
+            case .onlineAnswer: "Use the pairing code from Receive an online answer."
+            }
             return
         }
         message = nil
@@ -258,21 +266,29 @@ struct NearbyPrivateReceiveView: View {
                 } footer: {
                     Text(flow.senderPinned
                          ? "Accept an offer only if you trust the person on the paired phone."
-                         : "Show your code to the person sending the archive, then scan the code on their phone.")
+                         : "Show your code to the sender, then scan the code on their phone.")
                 }
             } else {
                 Button("Start receiving", systemImage: "qrcode", action: flow.start)
             }
             if let message = flow.message { Text(message) }
-            if flow.version == .savedText {
+            if flow.version != .archive {
                 NavigationLink("Received from nearby") { NearbyReceivedTextList() }
             }
         }
         .modifier(PrivateTransferWake(active: flow.progress != nil))
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle(flow.version == .archive ? "Receive an archive" : "Receive saved Ask content")
+        .navigationTitle(title)
         .onChange(of: scenePhase) { if scenePhase == .background { flow.cancel() } }
         .onDisappear { flow.cancel() }
+    }
+
+    private var title: String {
+        switch flow.version {
+        case .archive: "Receive an archive"
+        case .savedText: "Receive saved Ask content"
+        case .onlineAnswer: "Receive an online answer"
+        }
     }
 }
 
@@ -301,7 +317,9 @@ private final class NearbyPrivateReceiveFlow: ObservableObject {
                 if offer.kind == .archive {
                     try await library.install(from: file, title: offer.title, digest: offer.sha256)
                 } else {
-                    let kind: NearbySharedText.Kind = offer.kind == .ask ? .ask : .web
+                    guard let kind = NearbySharedText.Kind(rawValue: offer.kind.rawValue) else {
+                        throw NearbyPrivateTransferError.invalidMessage
+                    }
                     try await NearbySharedTextStore.shared.install(from: file, digest: offer.sha256, kind: kind,
                                                                    expectedTitle: offer.title)
                     NotificationCenter.default.post(name: .nearbySharedTextChanged, object: nil)

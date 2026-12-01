@@ -3,9 +3,15 @@ import Network
 
 struct NearbyPrivateOffer: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case archive, ask, web
+        case archive, ask, web, onlineAnswer
 
-        var version: NearbyPrivateInvitation.Version { self == .archive ? .archive : .savedText }
+        var version: NearbyPrivateInvitation.Version {
+            switch self {
+            case .archive: .archive
+            case .ask, .web: .savedText
+            case .onlineAnswer: .onlineAnswer
+            }
+        }
     }
 
     static let maximumTextBytes = 512 * 1_024

@@ -151,6 +151,117 @@ struct NearbyShareAskComposer: View {
     }
 }
 
+struct NearbyShareOnlineAnswerComposer: View {
+    let draft: NearbyOnlineAnswerDraft
+    @State private var question: String
+    @State private var answer: String
+    @State private var includesQuestion = false
+    @State private var includedPublisherText: Set<Int> = []
+    @State private var editedPublisherText: [Int: String] = [:]
+    @State private var preview: NearbySharedText?
+    @State private var showingPreview = false
+    @State private var error: String?
+    @FocusState private var focusedField: String?
+
+    init(draft: NearbyOnlineAnswerDraft) {
+        self.draft = draft
+        _question = State(initialValue: draft.question)
+        _answer = State(initialValue: draft.answer)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Include question", isOn: $includesQuestion)
+                    .accessibilityIdentifier("nearby-share-include-question")
+                if includesQuestion {
+                    NearbyShareTextField(label: "Question", identifier: "nearby-share-question-text",
+                                         text: $question, focus: $focusedField)
+                }
+                NearbyShareTextField(label: "Answer", identifier: "nearby-share-answer-text",
+                                     text: $answer, focus: $focusedField)
+            } header: {
+                Text("\(draft.provider.title) answer")
+            } footer: {
+                Text("The answer and its source links are shared together. Keep the citation numbers when editing.")
+            }
+            Section {
+                ForEach(draft.citations, id: \.citation.number) { source in
+                    citationRow(source)
+                }
+            } header: {
+                Text("Sources")
+            } footer: {
+                Text("You can also include text saved directly from each publisher.")
+            }
+        }
+        .navigationTitle("Review online answer")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Preview share", action: preparePreview)
+                    .accessibilityIdentifier("nearby-share-preview")
+                    .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focusedField = nil }
+            }
+        }
+        .navigationDestination(isPresented: $showingPreview) {
+            if let preview { NearbyShareTextReview(text: preview) }
+        }
+        .nearbyPreviewError($error)
+    }
+
+    @ViewBuilder
+    private func citationRow(_ source: NearbyOnlineAnswerDraft.Source) -> some View {
+        let citation = source.citation
+        let number = citation.number
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "[\(number)] \(citation.title)").font(.headline)
+            if let url = citation.url {
+                Text(verbatim: url.absoluteString).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        if let publisherText = source.publisherText {
+            Toggle("Include publisher text for [\(number)]", isOn: Binding(
+                get: { includedPublisherText.contains(number) },
+                set: { selected in
+                    if selected { includedPublisherText.insert(number) }
+                    else { includedPublisherText.remove(number) }
+                }
+            ))
+            .accessibilityIdentifier("nearby-share-include-publisher-text-\(number)")
+            if includedPublisherText.contains(number) {
+                NearbyShareTextField(label: "Publisher text", identifier: "nearby-share-publisher-text-\(number)", text: Binding(
+                    get: { editedPublisherText[number] ?? publisherText },
+                    set: { editedPublisherText[number] = $0 }
+                ), focus: $focusedField)
+            }
+        }
+    }
+
+    private func preparePreview() {
+        let excerpts = draft.citations.reduce(into: [Int: String]()) { selection, source in
+            let number = source.citation.number
+            if includedPublisherText.contains(number) {
+                selection[number] = editedPublisherText[number] ?? source.publisherText
+            }
+        }
+        do {
+            let payload = try draft.payload(question: includesQuestion ? question : nil, answer: answer, excerpts: excerpts)
+            error = nil
+            preview = payload
+            focusedField = nil
+            showingPreview = true
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
 struct NearbyShareWebComposer: View {
     @State private var title: String
     @State private var text: String
@@ -282,7 +393,7 @@ struct NearbySharedTextPreview: View {
         }
         if let answer = text.answer {
             Section("Answer") {
-                if let onCitation {
+                if onCitation != nil || text.kind == .onlineAnswer {
                     Text(AnswerCitations.linkedText(answer, sourceCount: 64,
                                                    availableIndices: Set(text.citations.map { $0.number - 1 })))
                         .textSelection(.enabled)
@@ -291,6 +402,10 @@ struct NearbySharedTextPreview: View {
                                   let citation = text.citations.first(where: { $0.number == index + 1 }) else {
                                 return .discarded
                             }
+                            if text.kind == .onlineAnswer, let publisher = citation.url {
+                                return .systemAction(publisher)
+                            }
+                            guard let onCitation else { return .discarded }
                             onCitation(citation)
                             return .handled
                         })
@@ -302,7 +417,9 @@ struct NearbySharedTextPreview: View {
         if !text.citations.isEmpty {
             Section("Citations") {
                 ForEach(text.citations) { citation in
-                    if let onCitation {
+                    if text.kind == .onlineAnswer, let url = citation.url {
+                        publisherCitation(citation, url: url)
+                    } else if let onCitation {
                         Button { onCitation(citation) } label: { citationText(citation) }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("nearby-shared-citation-\(citation.number)")
@@ -326,6 +443,29 @@ struct NearbySharedTextPreview: View {
             Text(verbatim: citation.origin).font(.caption).foregroundStyle(.secondary)
             if let url = citation.url { Text(verbatim: url.absoluteString).font(.caption) }
             if let excerpt = citation.excerpt { Text(verbatim: excerpt) }
+        }
+    }
+
+    private func publisherCitation(_ citation: NearbySharedText.Citation, url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(verbatim: "[\(citation.number)] \(citation.title)").font(.headline)
+            Text(verbatim: citation.origin).font(.caption).foregroundStyle(.secondary)
+            Link(destination: url) {
+                Label("Open original source", systemImage: "arrow.up.right.square")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("nearby-shared-original-\(citation.number)")
+            Text(verbatim: url.absoluteString).font(.caption).textSelection(.enabled)
+            if let excerpt = citation.excerpt {
+                if let onCitation {
+                    Button("Read saved excerpt", systemImage: "doc.text") { onCitation(citation) }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("nearby-shared-excerpt-\(citation.number)")
+                } else {
+                    Text("Saved publisher text").font(.subheadline.weight(.semibold))
+                    Text(verbatim: excerpt).textSelection(.enabled)
+                }
+            }
         }
     }
 }

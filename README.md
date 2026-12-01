@@ -90,6 +90,8 @@ To send an imported ZIM to someone nearby, open **Find nearby → Offer an impor
 
 To send a saved local Ask result, open **Ask → Ask options → Ask history**, open the conversation, and tap **Share this result nearby** on a result. Choose and edit the question, answer, citations, or excerpts you want to include, then preview the copy. You can also offer publisher text from **Saved web sources** or from an eligible GPT or Claude source saved from its publisher. Review the publisher credit and share only material you have permission to pass along. The other phone opens **Find nearby → Receive saved Ask content** for pairing and approval. Received copies are searchable offline in Ask and reopen under **Received from nearby**.
 
+An eligible saved GPT or Claude answer also has **Share this answer nearby**. Review the answer, choose whether to include your question or saved publisher excerpts, and preview the copy with its original citations. On the receiving phone, open **Find nearby → Receive an online answer**. A received answer keeps links to the publishers and any included excerpts open offline.
+
 Turn on **Notify me about interrupted downloads** in Nearby to get a rate-limited alert when a receive already underway stops in the background. Tap the alert to reopen Tinfoil Kit and let Nearby sync try again.
 
 ## Build locally
