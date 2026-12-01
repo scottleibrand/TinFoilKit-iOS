@@ -71,27 +71,44 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
               abs(fix.timestamp.timeIntervalSinceNow) <= 15,
               fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= approachDistance else { return }
         if nextStep == route.steps.count {
-            guard let destination = route.points.last, distance(from: fix, to: destination) <= 20 else { return }
+            guard let destination = route.points.last, Self.distance(from: fix, to: destination) <= 20 else { return }
             endTracking()
             speak("You have arrived.")
             return
         }
-        let step = route.steps[nextStep]
-        let distance = distance(from: fix, to: step.start)
-        if distance > approachDistance {
+        guard let reached = Self.reachedStep(
+            in: route.steps, startingAt: nextStep, fix: fix, approachDistance: approachDistance
+        ) else {
             if nextStep == 0 { status = "Go to the start of the route" }
             return
         }
-        if nextStep == route.steps.count - 1, distance > 20 { return }
-        nextStep += 1
-        speak(step.instruction)
+        nextStep = reached + 1
+        speak(route.steps[reached].instruction)
         if nextStep == route.steps.count, let destination = route.points.last,
-           self.distance(from: fix, to: destination) <= 20 {
+           Self.distance(from: fix, to: destination) <= 20 {
             endTracking()
         }
     }
 
-    private func distance(from fix: CLLocation, to point: MapRoute.Point) -> CLLocationDistance {
+    /// Recover from a missed update near a turn when a subsequent maneuver is clearly closer.
+    static func reachedStep(
+        in steps: [MapRoute.Step], startingAt next: Int, fix: CLLocation, approachDistance: CLLocationDistance
+    ) -> Int? {
+        guard steps.indices.contains(next) else { return nil }
+        let expectedDistance = distance(from: fix, to: steps[next].start)
+        let expectedRadius = next == steps.count - 1 ? 20 : approachDistance
+        if expectedDistance <= expectedRadius { return next }
+        guard next > 0, expectedDistance > approachDistance else { return nil }
+
+        let lookahead = (next + 1)..<min(steps.count, next + 3)
+        return lookahead.first { index in
+            let radius = index == steps.count - 1 ? 20 : min(25, approachDistance)
+            let distance = distance(from: fix, to: steps[index].start)
+            return distance <= radius && expectedDistance - distance > fix.horizontalAccuracy
+        }
+    }
+
+    private static func distance(from fix: CLLocation, to point: MapRoute.Point) -> CLLocationDistance {
         fix.distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
     }
 

@@ -1,7 +1,23 @@
+import CoreLocation
 import XCTest
 @testable import TinfoilKit
 
 final class MapRoutePlannerTests: XCTestCase {
+    @MainActor
+    func testSpokenGuidanceRecoversAtLaterTurnWithoutSkippingRouteStart() {
+        let steps = (0..<4).map { index in
+            MapRoute.Step(id: index, instruction: "Turn \(index)",
+                          start: .init(latitude: 47.6 + Double(index) * 0.002, longitude: -122.33),
+                          meters: 222)
+        }
+        let turn = steps[2].start
+        let fix = CLLocation(coordinate: turn.coordinate, altitude: 0,
+                             horizontalAccuracy: 5, verticalAccuracy: 5, timestamp: .now)
+        XCTAssertNil(SpokenRouteGuidance.reachedStep(in: steps, startingAt: 0, fix: fix, approachDistance: 90))
+        XCTAssertEqual(SpokenRouteGuidance.reachedStep(in: steps, startingAt: 1, fix: fix, approachDistance: 90), 2)
+        XCTAssertEqual(SpokenRouteGuidance.reachedStep(in: steps, startingAt: 2, fix: fix, approachDistance: 90), 2)
+    }
+
     func testUsesDesktopCoordinateFormatsForEitherEndpoint() throws {
         let cases = [
             ("40.7128 N 74.0060 W", 40.7128, -74.006),
