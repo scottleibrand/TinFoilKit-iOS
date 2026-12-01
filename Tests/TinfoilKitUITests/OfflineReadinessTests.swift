@@ -1,19 +1,42 @@
 import XCTest
 
 final class OfflineReadinessTests: XCTestCase {
-    func testDownloadedModelAnswersAndCitesTheSampleReference() throws {
+    func testDownloadedModelCitesTheSampleReferenceAndRemembersChatContext() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DOWNLOADED_MODEL"] == "1",
-                          "Requires a verified Gemma model staged on a dedicated simulator.")
+                          "Requires a complete Gemma download staged on a dedicated simulator.")
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "YES", "-preferDownloadedOfflineModel", "YES"]
         app.launch()
+        app.tabBars.buttons["Ask"].tap()
+        app.buttons["Ask options"].tap()
+        app.buttons["Offline model"].tap()
+        let resume = app.buttons["Resume download"]
+        if resume.exists { resume.tap() }
+        XCTAssertTrue(app.staticTexts["Available offline"].waitForExistence(timeout: 60))
+        app.buttons["Done"].tap()
+        app.tabBars.buttons["Library"].tap()
         app.buttons["Offline readiness"].tap()
         app.buttons["Run offline checks"].tap()
         app.buttons["Try an on-device answer"].tap()
         let result = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "On-device answer passed")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 180))
+
+        app.tabBars.buttons["Ask"].tap()
+        app.buttons["Ask options"].tap()
+        app.buttons["Offline Chat"].tap()
+        let message = app.descendants(matching: .any)["Message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        message.tap()
+        message.typeText("My code word is Juniper. Reply with only OK.")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.buttons["Send"].waitForExistence(timeout: 180))
+        message.tap()
+        message.typeText("What is my code word? Reply with just the word.")
+        app.buttons["Send"].tap()
+        let reply = app.staticTexts.matching(NSPredicate(format: "label MATCHES[c] %@", "Juniper[.!]?")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 180))
     }
 
     func testHomeCoverageFindsInstalledRegionalPlaceAndRouteData() throws {

@@ -17,6 +17,7 @@ struct OfflineModelDownloadView: View {
         Form {
             Section {
                 LabeledContent("Model", value: store.artifact.name)
+                    .accessibilityIdentifier("offline-model-name")
                 LabeledContent("Size", value: store.artifact.download.byteCount.formatted(.byteCount(style: .file)))
                 controls
             } footer: {

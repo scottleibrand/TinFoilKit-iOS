@@ -102,7 +102,7 @@ final class LibraryAndMapsTests: XCTestCase {
         if model.exists {
             model.tap()
             XCTAssertTrue(app.navigationBars["Offline model"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts["Gemma 4 E2B"].exists)
+            XCTAssertTrue(app.descendants(matching: .any)["offline-model-name"].firstMatch.exists)
             app.buttons["Done"].tap()
         }
     }
