@@ -1,4 +1,5 @@
 import CoreLocation
+import Darwin
 import Foundation
 
 struct OfflineMap: Equatable, Identifiable, Sendable {
@@ -30,7 +31,7 @@ struct OfflineMap: Equatable, Identifiable, Sendable {
     }
 
     init(archive: URL, title: String, isBundled: Bool = false, regionalBundleID: UUID? = nil,
-         attribution: String? = nil, licenseURL: URL? = nil) throws {
+         attribution: String? = nil, licenseURL: URL? = nil, requiresCompleteLayout: Bool = false) throws {
         let file = try FileHandle(forReadingFrom: archive)
         defer { try? file.close() }
         guard let header = try file.read(upToCount: 127), header.count == 127,
@@ -51,7 +52,7 @@ struct OfflineMap: Equatable, Identifiable, Sendable {
               minLatitude >= -90, maxLatitude <= 90, minLatitude < maxLatitude else {
             throw MapError.invalidArchive
         }
-        if regionalBundleID != nil {
+        if regionalBundleID != nil || requiresCompleteLayout {
             try Self.validateLayout(header, fileSize: file.seekToEnd())
         }
         self.archive = archive
@@ -90,10 +91,15 @@ struct OfflineMap: Equatable, Identifiable, Sendable {
     }
 
     enum MapError: LocalizedError {
-        case invalidArchive
+        case invalidArchive, unlistedNearbyBasemap, invalidNearbyBasemap, nearbyChecksumMismatch
 
         var errorDescription: String? {
-            "Choose a PMTiles v3 vector map that uses Mapbox Vector Tiles."
+            switch self {
+            case .invalidArchive: "Choose a PMTiles v3 vector map that uses Mapbox Vector Tiles."
+            case .unlistedNearbyBasemap: "This Nearby map is outside the trusted catalog."
+            case .invalidNearbyBasemap: "The Nearby map does not match its catalog size, format, or coverage."
+            case .nearbyChecksumMismatch: "The Nearby map failed its checksum."
+            }
         }
     }
 }
@@ -196,17 +202,21 @@ actor MapStorage {
     private let directory: URL
     private let bundledMap: URL?
     private let bundleDirectory: URL?
+    private let nearbyEditions: [NearbyBasemapEdition]
     private var legacyArchive: URL { directory.appendingPathComponent("imported.pmtiles") }
     private var selection: URL { directory.appendingPathComponent("current-basemap") }
+    private var nearbyDirectory: URL { directory.appendingPathComponent("Nearby", isDirectory: true) }
 
     init(
         directory: URL? = nil,
         bundledMap: URL? = Bundle.main.url(forResource: "seattle", withExtension: "pmtiles", subdirectory: "map-assets"),
-        bundleDirectory: URL? = nil
+        bundleDirectory: URL? = nil,
+        nearbyEditions: [NearbyBasemapEdition] = NearbyBasemapCatalog.editions
     ) {
         self.directory = directory ?? Self.defaultDirectory
         self.bundledMap = bundledMap
         self.bundleDirectory = bundleDirectory ?? (directory == nil ? RegionalBundleStorage.defaultDirectory : nil)
+        self.nearbyEditions = nearbyEditions
     }
 
     func current() throws -> OfflineMap? {
@@ -236,7 +246,56 @@ actor MapStorage {
             }
             maps += imports.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
-        return maps + (try RegionalBundleStorage.editions(in: bundleDirectory).compactMap(\.basemap))
+        maps += try RegionalBundleStorage.editions(in: bundleDirectory).compactMap(\.basemap)
+        maps += nearbyEditions.compactMap(nearbyBasemap)
+        return maps
+    }
+
+    func nearbyBasemap(_ edition: NearbyBasemapEdition) -> OfflineMap? {
+        guard nearbyEditions.contains(edition), Self.isLocalDirectory(directory),
+              Self.isLocalDirectory(nearbyDirectory) else { return nil }
+        return try? Self.checkedNearbyMap(at: nearbyURL(edition), edition: edition)
+    }
+
+    @discardableResult
+    func installNearbyBasemap(_ edition: NearbyBasemapEdition, from file: URL) throws -> OfflineMap {
+        guard nearbyEditions.contains(edition) else { throw OfflineMap.MapError.unlistedNearbyBasemap }
+        let archive = nearbyURL(edition)
+        let byteCount = Int64(edition.pin.byteCount)
+        guard file.isFileURL, file.standardizedFileURL != archive.standardizedFileURL,
+              RegionalDownloadState.regularSize(file) == byteCount else {
+            throw OfflineMap.MapError.invalidNearbyBasemap
+        }
+        try Task.checkCancellation()
+        let files = FileManager.default
+        if files.fileExists(atPath: directory.path), !Self.isLocalDirectory(directory) {
+            throw OfflineMap.MapError.invalidNearbyBasemap
+        }
+        try prepareDirectory()
+        guard Self.isLocalDirectory(directory) else { throw OfflineMap.MapError.invalidNearbyBasemap }
+        var folder = nearbyDirectory
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard Self.isLocalDirectory(folder) else { throw OfflineMap.MapError.invalidNearbyBasemap }
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try folder.setResourceValues(attributes)
+
+        // The transfer coordinator exclusively owns this staged file. Keep its resume
+        // path intact until the verified bytes can move atomically into Maps.
+        _ = try Self.checkedNearbyMap(at: file, edition: edition)
+        let hash = try RegionalDownloadState.hash(file, byteCount: byteCount)
+        guard RegionalDownloadState.hex(hash) == edition.pin.sha256 else {
+            try files.removeItem(at: file)
+            throw OfflineMap.MapError.nearbyChecksumMismatch
+        }
+        guard RegionalDownloadState.regularSize(file) == byteCount else {
+            throw OfflineMap.MapError.invalidNearbyBasemap
+        }
+        try Task.checkCancellation()
+        guard rename(file.path, archive.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return try Self.checkedNearbyMap(at: archive, edition: edition)
     }
 
     func selectMap(_ id: OfflineMap.ID) throws -> OfflineMap {
@@ -250,7 +309,11 @@ actor MapStorage {
 
     func removeMap(_ id: OfflineMap.ID) throws {
         guard let map = try installedMaps().first(where: { $0.id == id }), map.canRemove else { return }
-        try FileManager.default.removeItem(at: map.archive)
+        let files = FileManager.default
+        try files.removeItem(at: map.archive)
+        if (try? String(contentsOf: selection, encoding: .utf8)) == id {
+            try? files.removeItem(at: selection)
+        }
     }
 
     func importMap(from source: URL, movingSource: Bool = false) throws -> OfflineMap {
@@ -299,5 +362,30 @@ actor MapStorage {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try localDirectory.setResourceValues(values)
+    }
+
+    private func nearbyURL(_ edition: NearbyBasemapEdition) -> URL {
+        nearbyDirectory.appendingPathComponent(edition.pin.sha256).appendingPathExtension("pmtiles")
+    }
+
+    private static func checkedNearbyMap(at file: URL, edition: NearbyBasemapEdition) throws -> OfflineMap {
+        guard RegionalDownloadState.regularSize(file) == Int64(edition.pin.byteCount) else {
+            throw OfflineMap.MapError.invalidNearbyBasemap
+        }
+        let map: OfflineMap
+        do {
+            map = try OfflineMap(archive: file, title: edition.title, attribution: edition.attribution,
+                                 licenseURL: edition.licenseURL, requiresCompleteLayout: true)
+        } catch is OfflineMap.MapError {
+            throw OfflineMap.MapError.invalidNearbyBasemap
+        }
+        guard map.bounds == edition.bounds else { throw OfflineMap.MapError.invalidNearbyBasemap }
+        return map
+    }
+
+    private static func isLocalDirectory(_ directory: URL) -> Bool {
+        let path = URL(fileURLWithPath: directory.path)
+        let properties = try? path.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        return properties?.isDirectory == true && properties?.isSymbolicLink == false
     }
 }

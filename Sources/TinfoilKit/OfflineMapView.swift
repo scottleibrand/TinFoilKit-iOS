@@ -262,6 +262,14 @@ struct OfflineMapView: View {
                     catch { errorMessage = error.localizedDescription }
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .nearbyBasemapInstalled)) { _ in
+                Task {
+                    do {
+                        let current = try await storage.current()
+                        if current?.id != map?.id { setMap(current) }
+                    } catch { errorMessage = error.localizedDescription }
+                }
+            }
             .task(id: wsdotRouteKey) { await matchWSDOTClosures() }
             .task(id: routeRequest?.id) {
                 if let routeRequest { await calculate(routeRequest) }

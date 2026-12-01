@@ -33,11 +33,20 @@ struct NearbyView: View {
                 }
             }
             Section {
-                Toggle("Sync public references", isOn: Binding(
+                Toggle("Sync public content", isOn: Binding(
                     get: { nearby.publicSyncEnabled },
                     set: { nearby.setPublicSyncEnabled($0) }
                 ))
                 if nearby.publicSyncEnabled {
+                    if let progress = discovery.publicFileReceive {
+                        let title = NearbyBasemapCatalog.edition(for: progress.pin)?.title ?? "Offline reference"
+                        if progress.isVerifying {
+                            ProgressView("Verifying \(title)")
+                        } else {
+                            ProgressView("Receiving \(title)", value: Double(progress.bytes),
+                                         total: Double(progress.pin.byteCount))
+                        }
+                    }
                     Toggle("Notify me about interrupted downloads", isOn: Binding(
                         get: { notifications.isEnabled },
                         set: { enabled in Task { await notifications.setEnabled(enabled) } }
@@ -63,7 +72,7 @@ struct NearbyView: View {
                     }
                 }
             } footer: {
-                Text("Tinfoil Kit syncs verified public references while you use the app. The shared starter archive appears in Library. An active transfer can finish if you switch apps.")
+                Text("Nearby syncs verified public content. Received books appear in Library and received maps in Map’s Installed basemaps. An active transfer can finish if you switch apps.")
             }
         }
         .navigationTitle("Nearby")

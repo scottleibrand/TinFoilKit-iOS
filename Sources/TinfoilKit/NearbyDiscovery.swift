@@ -33,6 +33,7 @@ final class NearbyDiscovery: ObservableObject {
     }
 
     @Published private(set) var publicReferences: [PublicReference] = []
+    @Published private(set) var publicFileReceive: NearbyArchiveTransfer.ReceiveProgress?
     var isRunning: Bool { browser != nil }
     var hasActivePublicTransfer: Bool {
         publicTransfer?.hasActiveTransfers == true || archiveTransfer?.hasActiveTransfers == true
@@ -310,6 +311,9 @@ final class NearbyDiscovery: ObservableObject {
     }
 
     private func notifyActivity() {
+        if publicFileReceive != archiveTransfer?.receiveProgress {
+            publicFileReceive = archiveTransfer?.receiveProgress
+        }
         let active = hasActivePublicTransfer
         guard reportedActivity != active else { return }
         reportedActivity = active
