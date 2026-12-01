@@ -253,7 +253,7 @@ actor MapStorage {
         try FileManager.default.removeItem(at: map.archive)
     }
 
-    func importMap(from source: URL) throws -> OfflineMap {
+    func importMap(from source: URL, movingSource: Bool = false) throws -> OfflineMap {
         guard source.isFileURL, source.pathExtension.lowercased() == "pmtiles" else {
             throw OfflineMap.MapError.invalidArchive
         }
@@ -263,7 +263,9 @@ actor MapStorage {
         defer { StagingCleanup.endImport(at: staging) }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-        if accessed {
+        if movingSource {
+            try files.moveItem(at: source, to: staging)
+        } else if accessed {
             var coordinationError: NSError?
             var copyError: Error?
             NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordinationError) {

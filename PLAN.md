@@ -158,7 +158,7 @@ Implement the most useful mobile workflows independently before resuming desktop
 
 - Spoken directions follow an installed walking or driving route using location updates. Guidance can recover at a nearby later maneuver after a missed location update. Verify audio with the screen locked on an iPhone and exercise missed turns on real routes.
 - Add a downloadable offline model for iPhones without Apple Intelligence.
-- Pair with a desktop kit by QR code and copy verified books and regional map data over local Wi-Fi.
+- Pair with a desktop kit by QR code or invitation link and copy books and its existing basemap over local Wi-Fi. Verify the desktop key from the invitation and validate file sizes, book checksums and map format. Add selection of a smaller map area and interrupted transfer recovery.
 - Add individual device revocation and family editing controls where applicable to household sharing.
 
 ## Desktop feature parity
