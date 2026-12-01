@@ -87,6 +87,7 @@ final class LibraryAndMapsTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         app.tabBars.buttons["Ask"].tap()
+        XCTAssertTrue(app.buttons["Dictate question"].waitForExistence(timeout: 10))
         let options = app.buttons["Ask options"]
         XCTAssertTrue(options.waitForExistence(timeout: 10))
         options.tap()

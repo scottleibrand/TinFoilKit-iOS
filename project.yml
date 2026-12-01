@@ -70,6 +70,8 @@ targets:
         NSLocationWhenInUseUsageDescription: Show your position and give spoken directions on an installed offline map.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSMicrophoneUsageDescription: Dictate a question in Ask.
+        NSSpeechRecognitionUsageDescription: Turn your speech into question text on this device.
         NSCameraUsageDescription: Scan a desktop kit invitation to copy its offline books and maps.
         NSLocalNetworkUsageDescription: Find nearby Tinfoil Kit devices and share selected household information on your local network.
         NSBonjourServices:
