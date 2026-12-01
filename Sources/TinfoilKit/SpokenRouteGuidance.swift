@@ -18,7 +18,7 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
 
     var recalculationOrigin: MapRoute.Point? {
         guard isOffRoute, let fix = deviation?.latestAcceptedFix,
-              abs(fix.timestamp.timeIntervalSinceNow) <= 60 else { return nil }
+              (-2...60).contains(Date.now.timeIntervalSince(fix.timestamp)) else { return nil }
         return .init(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
     }
 
@@ -81,7 +81,7 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations fixes: [CLLocation]) {
         guard let route, let fix = fixes.last,
-              abs(fix.timestamp.timeIntervalSinceNow) <= 15,
+              (-2...15).contains(Date.now.timeIntervalSince(fix.timestamp)),
               CLLocationCoordinate2DIsValid(fix.coordinate),
               fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= approachDistance,
               lastFix.map({ fix.timestamp > $0.timestamp }) ?? true else { return }
