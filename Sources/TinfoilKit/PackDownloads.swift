@@ -185,10 +185,24 @@ final class PackDownloads: ObservableObject {
         guard let replacement = KiwixDownloadApproval.replacement(for: candidate, in: seriesPack),
               !Self.catalog.contains(where: { $0.editionKey == replacement.editionKey }),
               publisherApprovals[replacement.editionKey].map({ $0.pack == replacement }) ?? true,
-              let archive = installedPublisherArchives.values.filter({ $0.pack?.id == seriesPack.id })
-                .max(by: { ($0.pack?.version ?? "") < ($1.pack?.version ?? "") }),
+              let archive = latestInstalledArchive(for: seriesPack.id),
               canReplace(archive, with: replacement) else { return nil }
         return (replacement, archive)
+    }
+
+    func catalogUpdate(for candidate: PublishedPack, in seriesPack: PublishedPack)
+        -> (pack: PublishedPack, archive: InstalledArchive)? {
+        guard let replacement = KiwixDownloadApproval.replacement(for: candidate, in: seriesPack),
+              let archive = latestInstalledArchive(for: seriesPack.id),
+              let catalog = availableUpdate(for: archive), catalog.editionKey == replacement.editionKey,
+              catalog.sha256 == replacement.sha256, catalog.sizeEstimate == replacement.sizeEstimate,
+              canReplace(archive, with: replacement) else { return nil }
+        return (catalog, archive)
+    }
+
+    private func latestInstalledArchive(for packID: String) -> InstalledArchive? {
+        installedPublisherArchives.values.filter { $0.pack?.id == packID }
+            .max { ($0.pack?.version ?? "") < ($1.pack?.version ?? "") }
     }
 
     private func canReplace(_ archive: InstalledArchive, with pack: PublishedPack) -> Bool {

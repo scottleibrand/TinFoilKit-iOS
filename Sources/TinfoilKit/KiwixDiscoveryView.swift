@@ -102,12 +102,13 @@ struct KiwixDiscoveryView: View {
     }
 }
 
-private struct KiwixBookView: View {
+struct KiwixBookView: View {
     let book: KiwixCatalog.Book
     @ObservedObject var downloads: PackDownloads
     let library: InstalledLibrary
     let onImport: () async -> Void
     let seriesPack: PublishedPack?
+    var requiresReplacement = false
     @State private var metadata: KiwixMetalink?
     @State private var reviewTask: Task<Void, Never>?
     @State private var importTask: Task<Void, Never>?
@@ -116,6 +117,7 @@ private struct KiwixBookView: View {
     @State private var progress = 0.0
     @State private var message: String?
     @State private var error: String?
+    @State private var confirmingCatalogUpdate = false
 
     var body: some View {
         Form {
@@ -132,6 +134,7 @@ private struct KiwixBookView: View {
                     .disabled(importTask != nil)
                 if let metadata, let candidate = KiwixDownloadApproval.pack(for: book, metadata: metadata) {
                     let replacement = seriesPack.flatMap { downloads.publisherReplacement(for: candidate, in: $0) }
+                    let catalogUpdate = seriesPack.flatMap { downloads.catalogUpdate(for: candidate, in: $0) }
                     let pack = replacement?.pack ?? downloads.publisherEdition(for: candidate, in: seriesPack)
                     LabeledContent("Archive file", value: metadata.filename)
                     LabeledContent("Publisher size", value: metadata.byteCount.formatted(.byteCount(style: .file)))
@@ -146,9 +149,23 @@ private struct KiwixBookView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                        PackDownloadControls(downloads: downloads, pack: pack, replacementTarget: replacement?.archive)
-                            .disabled(importTask != nil || choosing)
-                        if replacement == nil, KiwixDownloadApproval.isValid(pack) || PackDownloads.catalog.contains(pack),
+                        if let catalogUpdate, requiresReplacement {
+                            Button("Download update", systemImage: "arrow.down.circle") { confirmingCatalogUpdate = true }
+                                .alert("Update \(catalogUpdate.archive.title)?", isPresented: $confirmingCatalogUpdate) {
+                                    Button("Download update") { startCatalogUpdate(catalogUpdate) }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: {
+                                    Text("Download \(metadata.byteCount.formatted(.byteCount(style: .file))) over Wi-Fi. Your installed edition stays searchable until the replacement index is ready.")
+                                }
+                        } else if !requiresReplacement || replacement != nil {
+                            PackDownloadControls(downloads: downloads, pack: pack, replacementTarget: replacement?.archive)
+                                .disabled(importTask != nil || choosing)
+                        } else {
+                            Text("This edition can’t replace an installed book right now. Check again after any current update finishes.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if !requiresReplacement, replacement == nil,
+                           KiwixDownloadApproval.isValid(pack) || PackDownloads.catalog.contains(pack),
                            canImport(for: pack) {
                             Button("Verify and import downloaded ZIM", systemImage: "folder") { choosing = true }
                                 .disabled(importTask != nil)
@@ -183,6 +200,13 @@ private struct KiwixBookView: View {
         .onDisappear {
             reviewTask?.cancel()
             importTask?.cancel()
+        }
+    }
+
+    private func startCatalogUpdate(_ update: (pack: PublishedPack, archive: InstalledArchive)) {
+        Task {
+            do { try await downloads.update(update.archive, to: update.pack) }
+            catch { self.error = error.localizedDescription }
         }
     }
 

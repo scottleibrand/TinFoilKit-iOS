@@ -312,6 +312,48 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertFalse(app.buttons["Search Kiwix"].isEnabled)
     }
 
+    func testCheckInstalledBooksOpensFromContentPacks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        let contentPacks = app.buttons["Content packs"]
+        XCTAssertTrue(contentPacks.waitForExistence(timeout: 10))
+        contentPacks.tap()
+        let updateCheck = app.buttons["Check installed books for updates"]
+        XCTAssertTrue(updateCheck.waitForExistence(timeout: 5))
+        updateCheck.tap()
+        XCTAssertTrue(app.navigationBars["Book updates"].waitForExistence(timeout: 5))
+        let check = app.buttons["Check now"]
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
+        check.tap()
+
+        if let title = ProcessInfo.processInfo.environment["TFK_TEST_INSTALLED_UPDATE_TITLE"] {
+            let edition = app.buttons.containing(.staticText, identifier: title).firstMatch
+            XCTAssertTrue(edition.waitForExistence(timeout: 45))
+            edition.tap()
+            let metadata = app.buttons["Check publisher file"]
+            XCTAssertTrue(metadata.waitForExistence(timeout: 5))
+            metadata.tap()
+            let download = app.buttons["Download update"]
+            XCTAssertTrue(download.waitForExistence(timeout: 35))
+            XCTAssertTrue(download.isEnabled)
+            return
+        }
+
+        let outcome = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", [
+                "Cancel check", "No installed books support an online edition check.",
+                "No newer editions found.", "Newer editions", "Couldn’t check"
+            ]
+        )).firstMatch
+        XCTAssertTrue(outcome.waitForExistence(timeout: 10))
+        let cancel = app.buttons["Cancel check"]
+        if cancel.exists {
+            cancel.tap()
+            XCTAssertTrue(check.waitForExistence(timeout: 10))
+        }
+    }
+
     func testCatalogPackCanCheckForNewerPublisherEditions() {
         let app = XCUIApplication()
         app.launch()
