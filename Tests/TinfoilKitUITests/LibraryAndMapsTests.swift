@@ -106,6 +106,7 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(copy.isEnabled)
         copy.tap()
         XCTAssertTrue(app.staticTexts["Selected area added to Map."].waitForExistence(timeout: 120))
+        app.navigationBars["Desktop kit"].buttons.firstMatch.tap()
         app.tabBars.buttons["Map"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "5 km map"))
             .firstMatch.waitForExistence(timeout: 15))
