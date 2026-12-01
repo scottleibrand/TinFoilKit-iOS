@@ -50,7 +50,7 @@ After finding an article or PDF in your browser, copy its link and paste it into
 
 Choose **Find newer publisher editions** on a catalog pack to check Kiwix for the same language and archive variant. A newer edition is available as an individual download after you review the publisher’s file details.
 
-Use **Library → Content packs → Check installed books for updates** to check supported installed books together. It sends their archive series names to Kiwix. Review each newer edition’s size and checksum before downloading. The working edition stays searchable until its replacement is ready.
+Use **Library → Content packs → Check installed books for updates** to see replacements already available in the app catalog. View them offline and review the size before approving a Wi-Fi download. **Check now** sends the archive series names of supported installed books to Kiwix and lets you review newer publisher editions. The working edition stays searchable until its replacement is ready.
 
 Use **Library → Content packs → Find publisher books** to search Kiwix for more offline archives. This sends your typed search to Kiwix. Open a result and choose **Check publisher file** for the exact size and SHA-256. Choose **Download** for Wi-Fi or explicitly allow cellular in the download options. **Publisher downloads** in Content Packs shows approved transfers after relaunch, with pause, resume, and retry controls. The app installs the archive for offline reading and search after verification. You can also save the archive from Kiwix to Files and choose **Verify and import downloaded ZIM**.
 
@@ -190,7 +190,7 @@ To exercise interrupted HTTPS downloads, use a dedicated simulator that trusts a
 
 Run `python3 Tests/PackDownloadFixture/serve_slow.py CERTIFICATE KEY` with a certificate trusted on the dedicated simulator. Set `TEST_RUNNER_TFK_PACK_PROGRESS_FIXTURE_URL` to its printed HTTPS URL and run `TinfoilKitUITests/ActiveDownloadsUITests`. This uses a simulator-only Debug catalog and pauses the synthetic download from another tab.
 
-For a live book update check, install an older catalog edition with a newer edition on Kiwix, then run `TinfoilKitUITests/LibraryAndMapsTests/testCheckInstalledBooksOpensFromContentPacks` with `TEST_RUNNER_TFK_TEST_INSTALLED_UPDATE_TITLE` set to the installed book’s title. The test checks for a reviewed replacement offer.
+To exercise pinned book updates, install an older edition with a replacement in the app catalog. Run `TinfoilKitUITests/LibraryAndMapsTests/testCatalogUpdateCanBeReviewedBeforeCheckingKiwix` with `TEST_RUNNER_TFK_TEST_CATALOG_UPDATE_EDITION_KEY` set to the replacement’s catalog ID and version joined by a hyphen. For a live check, use an installed edition with a newer Kiwix release beyond the app catalog and run `TinfoilKitUITests/LibraryAndMapsTests/testCheckInstalledBooksOpensFromContentPacks` with `TEST_RUNNER_TFK_TEST_INSTALLED_UPDATE_TITLE` set to the installed book’s title.
 
 For the version 2 UI test, run `python Tests/RegionalBundleFixture/run.py --ui-bundle ".build/Synthetic Regional Map Fixture"` and copy that folder into the same simulator Documents folder. The test verifies automatic basemap selection, visible publisher credit, and removal.
 
