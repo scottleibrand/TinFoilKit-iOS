@@ -38,6 +38,15 @@ void tfk_direct_resource_close(TFKDirectResource *resource);
  * synchronously and may be null. */
 int32_t tfk_archive_extract_compressed_pdf(const TFKArchive *archive, const char *path,
     int output_fd, bool (*should_cancel)(void *), void *context, char **error);
+/* Stage a nonempty XZ- or Zstandard-compressed audio/video resource. The same
+ * extraction and descriptor rules as for PDF apply. Exceeding maximum_bytes
+ * returns an error before any output is written. */
+int32_t tfk_archive_extract_compressed_media(const TFKArchive *archive, const char *path,
+    int output_fd, uint64_t maximum_bytes, bool (*should_cancel)(void *), void *context, char **error);
+
+/* Resolve redirects and read a resource MIME type without decoding its blob.
+ * The caller frees the MIME type with tfk_string_free. */
+char *tfk_archive_resource_mime(const TFKArchive *archive, const char *path, char **error);
 
 /* Follows redirects using directory entries only. Free the returned path
  * with tfk_string_free. A null result with no error means the path is absent. */

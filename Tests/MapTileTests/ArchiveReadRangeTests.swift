@@ -6,6 +6,29 @@ import ZIMArchive
 @testable import TinfoilKit
 
 final class ArchiveReadRangeTests: XCTestCase {
+    func testLargeCompressedMediaUsesTheSameStagedFileForSubsequentRanges() async throws {
+        let fixture = URL.documentsDirectory.appendingPathComponent("large-offline-media-zstd.zim")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: fixture.path), "Stage the ArchiveMediaFixture.")
+        let reader = ArchiveReader(file: fixture)
+        let wav = try XCTUnwrap(URL(string: "zim://archive/large.wav"))
+        let first = try await reader.webResource(for: wav)
+        guard case let .media(file) = first else {
+            return XCTFail("Compressed audio should use a file-backed reader.")
+        }
+        XCTAssertEqual(file.mimeType, "audio/wav")
+        XCTAssertGreaterThan(file.byteCount, 32 * 1024 * 1024)
+        let header = try await reader.webResourceBytes(first, offset: 0, count: 12)
+        XCTAssertEqual(header.prefix(4), Data("RIFF".utf8))
+        XCTAssertEqual(header.suffix(4), Data("WAVE".utf8))
+
+        let second = try await reader.webResource(for: wav)
+        guard case let .media(again) = second else { return XCTFail("Expected the same staged file.") }
+        XCTAssertTrue(again === file)
+        let suffix = try await reader.webResourceBytes(second, offset: file.byteCount - 2, count: 2)
+        XCTAssertEqual(suffix.count, 2)
+        XCTAssertThrowsError(try file.bytes(offset: file.byteCount, count: 1))
+    }
+
     @MainActor
     func testLargeArchivePDFOpensFromTemporaryFileAndReleasesIt() async throws {
         try await verifyLargePDF("large-offline-pdf.zim", isDirect: true)

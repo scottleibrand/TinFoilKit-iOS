@@ -82,6 +82,18 @@ public final class ZIMArchive {
         return try Self.read(resource)
     }
 
+    public func resourceMIMEType(at path: String) throws -> String {
+        guard !path.utf8.contains(0) else {
+            throw ReadError(errorDescription: "An archive path cannot contain a null byte.")
+        }
+        var error: UnsafeMutablePointer<CChar>?
+        guard let mime = tfk_archive_resource_mime(archive, path, &error) else {
+            throw Self.readError(error, fallback: "The archive entry was not found.")
+        }
+        defer { tfk_string_free(mime) }
+        return String(cString: mime)
+    }
+
     public struct DirectResourceInfo: Sendable {
         public let mimeType: String
         public let byteCount: Int
@@ -135,6 +147,29 @@ public final class ZIMArchive {
         case 1: return true
         case 0: return false
         default: throw ReadError(errorDescription: "The compressed document could not be extracted.")
+        }
+    }
+
+    /// Writes supported compressed audio and video into a caller-owned, empty file.
+    public func extractCompressedMedia(at path: String, to descriptor: Int32, maximumBytes: UInt64) throws -> Bool {
+        guard !path.utf8.contains(0) else {
+            throw ReadError(errorDescription: "An archive path cannot contain a null byte.")
+        }
+        try Task.checkCancellation()
+        var error: UnsafeMutablePointer<CChar>?
+        let status = tfk_archive_extract_compressed_media(archive, path, descriptor, maximumBytes, { _ in
+            withUnsafeCurrentTask { $0?.isCancelled ?? false }
+        }, nil, &error)
+        if let error {
+            let failure = Self.readError(error, fallback: "The compressed media could not be extracted.")
+            try Task.checkCancellation()
+            throw failure
+        }
+        try Task.checkCancellation()
+        switch status {
+        case 1: return true
+        case 0: return false
+        default: throw ReadError(errorDescription: "The compressed media could not be extracted.")
         }
     }
 

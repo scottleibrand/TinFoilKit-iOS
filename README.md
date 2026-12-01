@@ -34,7 +34,7 @@ Open **Ask options → Offline Chat** for a conversation with the model on your 
 
 On iOS 27 with a vision-capable Apple model, choose **Attach photo** in Offline Chat. Select a photo already on the phone when offline. The app prepares the image locally and passes it to the Apple model. Photos and messages stay in the conversation until you close it.
 
-In an open article, use the archive back and forward buttons to retrace followed links, and **Find on page** to search the current article. In a PDF, use **Find in document** to jump between matches. Both reader searches work offline.
+In an open article, use the archive back and forward buttons to retrace followed links, and **Find on page** to search the current article. In a PDF, use **Find in document** to jump between matches. Both reader searches work offline. Supported audio and video embedded in an installed archive can also play and seek offline, including media stored in XZ and Zstandard clusters.
 
 Use **Add bookmark** in an article or PDF, then reopen it under **Library → Reading list**. The list also keeps recent reading and reopens PDFs on the page you were viewing. Clearing recent reading keeps your bookmarks.
 
@@ -169,6 +169,8 @@ For the nearby-service Ask UI test, build an index from `Tests/RegionalPlaceInde
 For the Ask-to-Map route UI test, install the synthetic routing graph built from `Scripts/routing/fixture.osm` and set Home at `47.50002, -122.0004`. The test asks for directions to the west endpoint, selects driving, and opens the resulting route steps.
 
 For the regional bundle import UI test, copy a valid synthetic bundle folder named `Synthetic Regional Fixture` into the app’s Documents folder on the dedicated simulator. Set the dataset region to `Routing test fixture` when preparing the bundle. The test imports and removes that edition.
+
+Build the two [archive media fixtures](Tests/ArchiveMediaFixture/build.sh) with `ffmpeg` installed and stage them in the dedicated simulator’s Documents as `large-offline-media-zstd.zim` and `large-offline-media-xz.zim`. Run `MapTileTests/ArchiveMediaPlaybackTests` and `MapTileTests/ArchiveReadRangeTests` to check the offline reader with real WAV and MP4 files over 32 MiB.
 
 To exercise interrupted HTTPS downloads, use a dedicated simulator that trusts a test certificate for `127.0.0.1`. Run `python3 Tests/RegionalDownloadFixture/serve.py BUNDLE CERTIFICATE KEY CONFIGURATION` with the synthetic bundle and its test server certificate and key. Copy the generated configuration into the app’s Documents folder as `RegionalHTTPSFixture.json` and run `MapTileTests/RegionalBundleTransferTests/testResumesInterruptedHTTPSDownload`. Restart the server before each run.
 

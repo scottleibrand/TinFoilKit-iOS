@@ -131,6 +131,7 @@ private struct ArchiveDocumentList: View {
 actor ArchiveReader {
     let file: URL
     private var archive: ZIMArchive?
+    private var stagedMedia: [(path: String, file: ArchiveMediaFile)] = []
 
     init(file: URL) {
         self.file = file
@@ -147,11 +148,13 @@ actor ArchiveReader {
 
     enum WebResource: Sendable {
         case direct(path: String, info: ZIMArchive.DirectResourceInfo)
+        case media(ArchiveMediaFile)
         case buffered(ZIMArchive.Resource)
 
         var properties: (mimeType: String, count: Int) {
             switch self {
             case let .direct(_, info): (info.mimeType, info.byteCount)
+            case let .media(file): (file.mimeType, file.byteCount)
             case let .buffered(resource): (resource.mimeType, resource.data.count)
             }
         }
@@ -163,12 +166,35 @@ actor ArchiveReader {
         let path = candidates.count == 1 ? first : try resolvedPath(in: candidates) ?? first
         let archive = try open()
         if let info = try archive.directResourceInfo(at: path) { return .direct(path: path, info: info) }
+        let mimeType = try archive.resourceMIMEType(at: path)
+        if ArchiveMediaFile.supportsMIMEType(mimeType) {
+            let canonical = try archive.resolvedPath(at: path) ?? path
+            if let index = stagedMedia.firstIndex(where: { $0.path == canonical }) {
+                let entry = stagedMedia.remove(at: index)
+                stagedMedia.append(entry)
+                return .media(entry.file)
+            }
+            if let media = try ArchiveMediaFile.stage(from: archive, path: canonical, mimeType: mimeType) {
+                stagedMedia.append((canonical, media))
+                while stagedMedia.count > 8 || stagedMedia.reduce(0, { $0 + $1.file.byteCount }) > ArchiveMediaFile.maximumBytes {
+                    stagedMedia.removeFirst()
+                }
+                return .media(media)
+            }
+        }
         return .buffered(try archive.resource(at: path))
     }
 
-    func webResourceBytes(at path: String, offset: Int, count: Int) throws -> Data {
+    func webResourceBytes(_ resource: WebResource, offset: Int, count: Int) throws -> Data {
         try Task.checkCancellation()
-        return try open().directResourceBytes(at: path, offset: offset, count: count)
+        guard offset >= 0, (1...256 * 1024).contains(count), offset <= resource.properties.count - count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        switch resource {
+        case let .direct(path, _): return try open().directResourceBytes(at: path, offset: offset, count: count)
+        case let .media(media): return try media.bytes(offset: offset, count: count)
+        case let .buffered(item): return item.data.subdata(in: offset..<(offset + count))
+        }
     }
 
     func prepareLargePDF(at path: String) throws -> TemporaryArchivePDF? {
@@ -399,8 +425,13 @@ private struct ArchiveWebView: UIViewRepresentable {
                     let range: Range<Int>
                     switch selection {
                     case .full:
-                        urlSchemeTask.didReceive(URLResponse(url: url, mimeType: mimeType,
-                            expectedContentLength: count, textEncodingName: nil))
+                        if ArchiveMediaFile.supportsMIMEType(mimeType) {
+                            urlSchemeTask.didReceive(try rangeResponse(url, status: 200, mimeType: mimeType,
+                                                                       length: count, contentRange: nil))
+                        } else {
+                            urlSchemeTask.didReceive(URLResponse(url: url, mimeType: mimeType,
+                                expectedContentLength: count, textEncodingName: nil))
+                        }
                         range = 0..<count
                     case .partial(let selected):
                         urlSchemeTask.didReceive(try rangeResponse(url, status: 206, mimeType: mimeType,
@@ -411,19 +442,14 @@ private struct ArchiveWebView: UIViewRepresentable {
                             length: 0, contentRange: selection.contentRange(count: count)))
                         range = 0..<0
                     }
-                    if !headOnly, !range.isEmpty {
-                        switch resource {
-                        case let .buffered(item):
-                            urlSchemeTask.didReceive(Data(item.data[range]))
-                        case let .direct(path, _):
-                            var offset = range.lowerBound
-                            while offset < range.upperBound {
-                                let count = min(256 * 1024, range.upperBound - offset)
-                                let data = try await reader.webResourceBytes(at: path, offset: offset, count: count)
-                                try Task.checkCancellation()
-                                urlSchemeTask.didReceive(data)
-                                offset += count
-                            }
+                    if !headOnly {
+                        var offset = range.lowerBound
+                        while offset < range.upperBound {
+                            let count = min(256 * 1024, range.upperBound - offset)
+                            let data = try await reader.webResourceBytes(resource, offset: offset, count: count)
+                            try Task.checkCancellation()
+                            urlSchemeTask.didReceive(data)
+                            offset += count
                         }
                     }
                     if !Task.isCancelled { urlSchemeTask.didFinish() }
@@ -435,11 +461,10 @@ private struct ArchiveWebView: UIViewRepresentable {
 
         private func rangeResponse(_ url: URL, status: Int, mimeType: String, length: Int,
                                    contentRange: String?) throws -> HTTPURLResponse {
-            guard let contentRange, let response = HTTPURLResponse(
-                url: url, statusCode: status, httpVersion: "HTTP/1.1",
-                headerFields: ["Accept-Ranges": "bytes", "Content-Range": contentRange,
-                               "Content-Type": mimeType, "Content-Length": String(length)]
-            ) else { throw URLError(.badServerResponse) }
+            var headers = ["Accept-Ranges": "bytes", "Content-Type": mimeType, "Content-Length": String(length)]
+            headers["Content-Range"] = contentRange
+            guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                                 headerFields: headers) else { throw URLError(.badServerResponse) }
             return response
         }
 
