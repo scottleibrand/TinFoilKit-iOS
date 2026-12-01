@@ -150,13 +150,15 @@ xcodegen generate --spec project-lightweight.yml
 xcodebuild build -project TinfoilKitLightweight.xcodeproj -scheme TinfoilKit \
     -configuration Release -destination generic/platform=iOS \
     -derivedDataPath .build/LightweightDeviceDerivedData CODE_SIGNING_ALLOWED=NO
+python3 Scripts/check-lightweight-app.py \
+    .build/LightweightDeviceDerivedData/Build/Products/Release-iphoneos/TinfoilKit.app
 ditto -c -k --keepParent \
     .build/LightweightDeviceDerivedData/Build/Products/Release-iphoneos/TinfoilKit.app \
     .build/TinfoilKit-lightweight.zip
 wc -c .build/TinfoilKit-lightweight.zip
 ```
 
-The local ZIP measures this build. Use App Store Connect device-specific size reports for the distribution download size. [Nearby disaster-sharing plan](DISASTER-SHARING.md)
+The bundle check enforces a 62 MB ceiling before compression and flags bundled book archives, regional maps, place databases, routing graphs, and model weights. Run it on an archived lightweight app before uploading it too. Use App Store Connect device-specific size reports for the distribution download size. [Nearby disaster-sharing plan](DISASTER-SHARING.md)
 
 ## Test
 

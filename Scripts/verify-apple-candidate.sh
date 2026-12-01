@@ -102,6 +102,7 @@ if [[ "$lightweight" == true ]]; then
     run_logged lightweight-build xcodebuild build -project TinfoilKitLightweight.xcodeproj -scheme TinfoilKit \
         -configuration Release -destination generic/platform=iOS -derivedDataPath "$output/lightweight" CODE_SIGNING_ALLOWED=NO
     lightweight_app="$output/lightweight/Build/Products/Release-iphoneos/TinfoilKit.app"
+    run_logged lightweight-bundle-check python3 Scripts/check-lightweight-app.py "$lightweight_app"
     run_logged lightweight-zip ditto -c -k --keepParent "$lightweight_app" "$output/TinfoilKit-lightweight.zip"
     run_logged lightweight-size wc -c "$output/TinfoilKit-lightweight.zip"
 fi
