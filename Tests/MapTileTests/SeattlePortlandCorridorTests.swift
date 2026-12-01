@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import TinfoilKit
@@ -13,6 +14,13 @@ final class SeattlePortlandCorridorTests: XCTestCase {
         let bundleDirectory = root.appendingPathComponent("Bundles", isDirectory: true)
         let storage = RegionalBundleStorage(directory: bundleDirectory)
         let installed = try await storage.install(source)
+        let catalog = try XCTUnwrap(RegionalBundleCatalog.publishedEntries.first {
+            $0.id == "seattle-portland-2026-11-29"
+        })
+        let manifestBytes = try Data(contentsOf: source.appendingPathComponent("manifest.json"))
+        let hash = SHA256.hash(data: manifestBytes).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(hash, catalog.source.sha256)
+        XCTAssertTrue(catalog.matches(installed.manifest))
         XCTAssertTrue(installed.isUsable)
         XCTAssertEqual(installed.manifest.region, "Seattle–Portland corridor")
         XCTAssertEqual(installed.manifest.license, "ODbL-1.0")
@@ -27,17 +35,21 @@ final class SeattlePortlandCorridorTests: XCTestCase {
         let portland = try point("Portland City Hall", in: search, latitude: 45.515, longitude: -122.678)
         let vancouver = try point("Vancouver City Hall", in: search, latitude: 45.625, longitude: -122.676)
         let jantzen = try point("12064 North Jantzen Beach Avenue", in: search, latitude: 45.611, longitude: -122.674)
+        XCTAssertEqual(RegionalBundleCatalog.covering(seattle, portland, in: RegionalBundleCatalog.publishedEntries)
+            .first?.id, catalog.id)
 
-        let drive = try await routes.routeWithSource(from: seattle, to: portland, mode: .driving)
-        XCTAssertEqual(drive.pack.sourceSHA256, installed.manifest.sourceSHA256)
-        XCTAssertGreaterThan(drive.route.meters, 200_000)
-        XCTAssertLessThan(drive.route.meters, 400_000)
-        XCTAssertTrue(drive.route.points.contains { (46.5...47).contains($0.latitude) })
-        XCTAssertFalse(drive.route.steps.isEmpty)
+        for (origin, destination) in [(seattle, portland), (portland, seattle)] {
+            let drive = try await routes.routeWithSource(from: origin, to: destination, mode: .driving)
+            XCTAssertEqual(drive.pack.sourceSHA256, installed.manifest.sourceSHA256)
+            XCTAssertGreaterThan(drive.route.meters, 200_000)
+            XCTAssertLessThan(drive.route.meters, 400_000)
+            XCTAssertTrue(drive.route.points.contains { (46.5...47).contains($0.latitude) })
+            XCTAssertFalse(drive.route.steps.isEmpty)
+        }
 
         for (origin, destination) in [(jantzen, vancouver), (vancouver, jantzen)] {
             let walk = try await routes.routeWithSource(from: origin, to: destination, mode: .walking)
-            XCTAssertEqual(walk.pack.sourceSHA256, drive.pack.sourceSHA256)
+            XCTAssertEqual(walk.pack.sourceSHA256, installed.manifest.sourceSHA256)
             XCTAssertGreaterThan(walk.route.meters, 1_000)
             XCTAssertLessThan(walk.route.meters, 6_000)
             XCTAssertTrue(walk.route.points.contains {
@@ -49,10 +61,13 @@ final class SeattlePortlandCorridorTests: XCTestCase {
 
     private func point(_ query: String, in search: RegionalPlaceSearch, latitude: Double,
                        longitude: Double) throws -> MapRoute.Point {
-        let matches = search.search(query, near: nil)
-        let place = try XCTUnwrap(matches.first {
-            abs($0.place.latitude - latitude) < 0.015 && abs($0.place.longitude - longitude) < 0.015
-        }?.place, "Expected \(query) in the corridor place database")
-        return .init(latitude: place.latitude, longitude: place.longitude)
+        let matches = try search.search(query, near: nil)
+        let match = matches.first { result in
+            let nearbyLatitude = abs(result.place.coordinate.latitude - latitude) < 0.015
+            let nearbyLongitude = abs(result.place.coordinate.longitude - longitude) < 0.015
+            return nearbyLatitude && nearbyLongitude
+        }
+        let place = try XCTUnwrap(match?.place, "Expected \(query) in the corridor place database")
+        return .init(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
     }
 }
