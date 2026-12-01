@@ -26,6 +26,12 @@ final class DesktopKitConnection: Sendable {
         var id: String { path }
         var filename: String { String(path.split(separator: "/").last ?? "") }
 
+        var requiredStorage: Int64 {
+            guard bytes > DesktopKitConnection.rangeSize else { return bytes }
+            let (total, overflow) = bytes.addingReportingOverflow(DesktopKitConnection.rangeSize)
+            return overflow ? Int64.max : total
+        }
+
         fileprivate var isMap: Bool { path == "downloads/maps/tiles/basemap.pmtiles" }
 
         fileprivate var isBook: Bool {
@@ -59,6 +65,8 @@ final class DesktopKitConnection: Sendable {
             }
         }
     }
+
+    private static let rangeSize: Int64 = 16 * 1024 * 1024
 
     private let endpoint: URL
     private let key: String
@@ -129,10 +137,22 @@ final class DesktopKitConnection: Sendable {
         guard asset.isValid, destination.isFileURL else { throw ConnectionError.invalidAsset }
         var downloadRequest = request("data/files/" + asset.path)
         downloadRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let monitor = DownloadMonitor(expectedBytes: asset.bytes, progress: progress)
-        let (file, response) = try await session.download(for: downloadRequest, delegate: monitor)
+        let file: URL
+        if asset.bytes > Self.rangeSize,
+           let validator = try await rangeValidator(for: downloadRequest, size: asset.bytes) {
+            file = try await downloadRanges(downloadRequest, size: asset.bytes, validator: validator, progress: progress)
+        } else {
+            let monitor = DownloadMonitor(expectedBytes: asset.bytes, progress: progress)
+            let (downloaded, response) = try await session.download(for: downloadRequest, delegate: monitor)
+            do {
+                try Self.validate(response)
+            } catch {
+                try? FileManager.default.removeItem(at: downloaded)
+                throw error
+            }
+            file = downloaded
+        }
         defer { try? FileManager.default.removeItem(at: file) }
-        try Self.validate(response)
         guard RegionalDownloadState.regularSize(file) == asset.bytes else { throw ConnectionError.sizeMismatch }
         if let digest = asset.sha256 {
             let hashed = try RegionalDownloadState.hash(file, byteCount: asset.bytes)
@@ -140,6 +160,95 @@ final class DesktopKitConnection: Sendable {
         }
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: file, to: destination)
+    }
+
+    private struct RangeValidator {
+        let header: String
+        let value: String
+    }
+
+    private func rangeValidator(for request: URLRequest, size: Int64) async throws -> RangeValidator? {
+        var head = request
+        head.httpMethod = "HEAD"
+        let (_, response) = try await session.data(for: head, delegate: session.delegate as? PinnedSession)
+        guard let http = response as? HTTPURLResponse else { throw ConnectionError.invalidResponse }
+        if http.statusCode == 405 || http.statusCode == 501 { return nil }
+        try Self.validate(http)
+        guard http.expectedContentLength == size else { throw ConnectionError.sizeMismatch }
+        guard http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes" else { return nil }
+        if let tag = http.value(forHTTPHeaderField: "ETag"), tag.first == "\"", tag.last == "\"", tag.count > 2 {
+            return RangeValidator(header: "ETag", value: tag)
+        }
+        if let modified = http.value(forHTTPHeaderField: "Last-Modified"), !modified.isEmpty {
+            return RangeValidator(header: "Last-Modified", value: modified)
+        }
+        return nil
+    }
+
+    private func downloadRanges(
+        _ request: URLRequest, size: Int64, validator: RangeValidator,
+        progress: (@Sendable (Int64, Int64) -> Void)?
+    ) async throws -> URL {
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard FileManager.default.createFile(atPath: output.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            let writer = try FileHandle(forWritingTo: output)
+            defer { try? writer.close() }
+            var offset: Int64 = 0
+            while offset < size {
+                try Task.checkCancellation()
+                let length = min(Self.rangeSize, size - offset)
+                let end = offset + length - 1
+                var range = request
+                range.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+                range.setValue(validator.value, forHTTPHeaderField: "If-Range")
+                let chunk = try await downloadRange(range, length: length,
+                                                    contentRange: "bytes \(offset)-\(end)/\(size)", validator: validator)
+                do {
+                    defer { try? FileManager.default.removeItem(at: chunk) }
+                    let reader = try FileHandle(forReadingFrom: chunk)
+                    defer { try? reader.close() }
+                    while let block = try reader.read(upToCount: 1024 * 1024), !block.isEmpty {
+                        try Task.checkCancellation()
+                        try writer.write(contentsOf: block)
+                    }
+                }
+                offset += length
+                progress?(offset, size)
+            }
+            return output
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
+    }
+
+    private func downloadRange(
+        _ request: URLRequest, length: Int64, contentRange: String, validator: RangeValidator
+    ) async throws -> URL {
+        var retries = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                let monitor = DownloadMonitor(expectedBytes: length, progress: nil)
+                let (file, response) = try await session.download(for: request, delegate: monitor)
+                guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+                      http.value(forHTTPHeaderField: "Content-Range") == contentRange,
+                      http.value(forHTTPHeaderField: validator.header) == validator.value,
+                      RegionalDownloadState.regularSize(file) == length else {
+                    try? FileManager.default.removeItem(at: file)
+                    throw ConnectionError.invalidResponse
+                }
+                return file
+            } catch let error as URLError where retries < 3 && [
+                .networkConnectionLost, .timedOut, .notConnectedToInternet, .cannotConnectToHost
+            ].contains(error.code) {
+                retries += 1
+                try await Task.sleep(for: .seconds(retries))
+            }
+        }
     }
 
     private func request(_ path: String) -> URLRequest {
