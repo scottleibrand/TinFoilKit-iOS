@@ -26,12 +26,6 @@ final class DesktopKitConnection: Sendable {
         var id: String { path }
         var filename: String { String(path.split(separator: "/").last ?? "") }
 
-        var requiredStorage: Int64 {
-            guard bytes > DesktopKitConnection.rangeSize else { return bytes }
-            let (total, overflow) = bytes.addingReportingOverflow(DesktopKitConnection.rangeSize)
-            return overflow ? Int64.max : total
-        }
-
         fileprivate var isMap: Bool { path == "downloads/maps/tiles/basemap.pmtiles" }
 
         fileprivate var isBook: Bool {
@@ -52,7 +46,7 @@ final class DesktopKitConnection: Sendable {
     }
 
     enum ConnectionError: LocalizedError {
-        case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch
+        case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch, insufficientStorage, copyInProgress
 
         var errorDescription: String? {
             switch self {
@@ -62,6 +56,8 @@ final class DesktopKitConnection: Sendable {
             case .invalidAsset: "The desktop kit did not provide valid verification details for this file."
             case .sizeMismatch: "The copy does not match the size listed by the desktop kit."
             case .checksumMismatch: "The copy does not match the checksum listed by the desktop kit."
+            case .insufficientStorage: "Free up storage before copying this file."
+            case .copyInProgress: "This file is already being copied."
             }
         }
     }
@@ -137,22 +133,39 @@ final class DesktopKitConnection: Sendable {
         guard asset.isValid, destination.isFileURL else { throw ConnectionError.invalidAsset }
         var downloadRequest = request("data/files/" + asset.path)
         downloadRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let file: URL
         if asset.bytes > Self.rangeSize,
-           let validator = try await rangeValidator(for: downloadRequest, size: asset.bytes) {
-            file = try await downloadRanges(downloadRequest, size: asset.bytes, validator: validator, progress: progress)
-        } else {
-            let monitor = DownloadMonitor(expectedBytes: asset.bytes, progress: progress)
-            let (downloaded, response) = try await session.download(for: downloadRequest, delegate: monitor)
+           let validator = try await rangeValidator(for: downloadRequest, size: asset.bytes),
+           let pin = (session.delegate as? PinnedSession)?.pin {
+            let identity = [
+                endpoint.absoluteString, pin.base64EncodedString(), asset.path
+            ]
+            let key = SHA256.hash(data: try JSONEncoder().encode(identity))
+                .map { String(format: "%02x", $0) }.joined()
+            let checkpoint = try CopyCheckpoint(key: key, asset: asset, validator: validator)
+            defer { checkpoint.release() }
             do {
-                try Self.validate(response)
-            } catch {
-                try? FileManager.default.removeItem(at: downloaded)
-                throw error
+                try await downloadRanges(downloadRequest, size: asset.bytes, validator: validator,
+                                         checkpoint: checkpoint, progress: progress)
+                try finishCopy(checkpoint.file, asset: asset, to: destination)
+                checkpoint.discard()
+            } catch ConnectionError.checksumMismatch {
+                checkpoint.discard()
+                throw ConnectionError.checksumMismatch
+            } catch ConnectionError.invalidResponse {
+                checkpoint.discard()
+                throw ConnectionError.invalidResponse
             }
-            file = downloaded
+            return
         }
+        try Self.checkStorage(for: asset.bytes, in: destination.deletingLastPathComponent())
+        let monitor = DownloadMonitor(expectedBytes: asset.bytes, progress: progress)
+        let (file, response) = try await session.download(for: downloadRequest, delegate: monitor)
         defer { try? FileManager.default.removeItem(at: file) }
+        try Self.validate(response)
+        try finishCopy(file, asset: asset, to: destination)
+    }
+
+    private func finishCopy(_ file: URL, asset: Asset, to destination: URL) throws {
         guard RegionalDownloadState.regularSize(file) == asset.bytes else { throw ConnectionError.sizeMismatch }
         if let digest = asset.sha256 {
             let hashed = try RegionalDownloadState.hash(file, byteCount: asset.bytes)
@@ -162,7 +175,13 @@ final class DesktopKitConnection: Sendable {
         try FileManager.default.moveItem(at: file, to: destination)
     }
 
-    private struct RangeValidator {
+    private static func checkStorage(for bytes: Int64, in directory: URL) throws {
+        let capacity = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+        if let capacity, capacity < bytes { throw ConnectionError.insufficientStorage }
+    }
+
+    private struct RangeValidator: Codable, Equatable {
         let header: String
         let value: String
     }
@@ -185,43 +204,113 @@ final class DesktopKitConnection: Sendable {
         return nil
     }
 
+    private final class CopyCheckpoint {
+        private struct Record: Codable, Equatable {
+            let size: Int64
+            let digest: String?
+            let validator: RangeValidator
+            var committed: Int64
+        }
+
+        private static let lock = NSLock()
+        private static var activeKeys: Set<String> = []
+        private let key: String
+        private let directory: URL
+        private var record: Record
+        var file: URL { directory.appendingPathComponent("partial") }
+        private var marker: URL { directory.appendingPathComponent("checkpoint.json") }
+        var committed: Int64 { record.committed }
+
+        init(key: String, asset: Asset, validator: RangeValidator) throws {
+            guard Self.lock.withLock({ Self.activeKeys.insert(key).inserted }) else {
+                throw ConnectionError.copyInProgress
+            }
+            self.key = key
+            directory = URL.cachesDirectory.appendingPathComponent("TinfoilKit/DesktopCopies", isDirectory: true)
+                .appendingPathComponent(key, isDirectory: true)
+            record = Record(size: asset.bytes, digest: asset.sha256, validator: validator, committed: 0)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                if let markerSize = RegionalDownloadState.regularSize(marker), markerSize < 8_192,
+                   let data = try? Data(contentsOf: marker),
+                   let saved = try? JSONDecoder().decode(Record.self, from: data),
+                   saved.size == record.size, saved.digest == record.digest, saved.validator == validator,
+                   (0...saved.size).contains(saved.committed),
+                   let actual = RegionalDownloadState.regularSize(file), actual >= saved.committed,
+                   actual <= saved.size {
+                    record = saved
+                } else {
+                    try? FileManager.default.removeItem(at: marker)
+                    if FileManager.default.fileExists(atPath: file.path) {
+                        try FileManager.default.removeItem(at: file)
+                    }
+                    guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try save()
+                }
+            } catch {
+                release()
+                throw error
+            }
+        }
+
+        func commit(_ offset: Int64, writer: FileHandle) throws {
+            try writer.synchronize()
+            record.committed = offset
+            try save()
+        }
+
+        private func save() throws {
+            try JSONEncoder().encode(record).write(to: marker, options: .atomic)
+        }
+
+        func discard() {
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        func release() {
+            _ = Self.lock.withLock { Self.activeKeys.remove(key) }
+        }
+    }
+
     private func downloadRanges(
         _ request: URLRequest, size: Int64, validator: RangeValidator,
-        progress: (@Sendable (Int64, Int64) -> Void)?
-    ) async throws -> URL {
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        guard FileManager.default.createFile(atPath: output.path, contents: nil) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        do {
-            let writer = try FileHandle(forWritingTo: output)
-            defer { try? writer.close() }
-            var offset: Int64 = 0
-            while offset < size {
-                try Task.checkCancellation()
-                let length = min(Self.rangeSize, size - offset)
-                let end = offset + length - 1
-                var range = request
-                range.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
-                range.setValue(validator.value, forHTTPHeaderField: "If-Range")
-                let chunk = try await downloadRange(range, length: length,
-                                                    contentRange: "bytes \(offset)-\(end)/\(size)", validator: validator)
-                do {
-                    defer { try? FileManager.default.removeItem(at: chunk) }
-                    let reader = try FileHandle(forReadingFrom: chunk)
-                    defer { try? reader.close() }
-                    while let block = try reader.read(upToCount: 1024 * 1024), !block.isEmpty {
-                        try Task.checkCancellation()
-                        try writer.write(contentsOf: block)
-                    }
+        checkpoint: CopyCheckpoint, progress: (@Sendable (Int64, Int64) -> Void)?
+    ) async throws {
+        let writer = try FileHandle(forWritingTo: checkpoint.file)
+        defer { try? writer.close() }
+        var offset = checkpoint.committed
+        // Bytes written before an interruption are reusable only after their checkpoint is saved.
+        try writer.truncate(atOffset: UInt64(offset))
+        try writer.seek(toOffset: UInt64(offset))
+        let missing = size - offset
+        let scratch = min(Self.rangeSize, missing)
+        let (required, overflow) = missing.addingReportingOverflow(scratch)
+        try Self.checkStorage(for: overflow ? Int64.max : required, in: checkpoint.file.deletingLastPathComponent())
+        progress?(offset, size)
+
+        while offset < size {
+            try Task.checkCancellation()
+            let length = min(Self.rangeSize, size - offset)
+            let end = offset + length - 1
+            var range = request
+            range.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+            range.setValue(validator.value, forHTTPHeaderField: "If-Range")
+            let chunk = try await downloadRange(range, length: length,
+                                                contentRange: "bytes \(offset)-\(end)/\(size)", validator: validator)
+            do {
+                defer { try? FileManager.default.removeItem(at: chunk) }
+                let reader = try FileHandle(forReadingFrom: chunk)
+                defer { try? reader.close() }
+                while let block = try reader.read(upToCount: 1024 * 1024), !block.isEmpty {
+                    try Task.checkCancellation()
+                    try writer.write(contentsOf: block)
                 }
-                offset += length
-                progress?(offset, size)
             }
-            return output
-        } catch {
-            try? FileManager.default.removeItem(at: output)
-            throw error
+            offset += length
+            try checkpoint.commit(offset, writer: writer)
+            progress?(offset, size)
         }
     }
 

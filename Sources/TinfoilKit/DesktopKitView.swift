@@ -141,13 +141,6 @@ struct DesktopKitView: View {
             let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             defer { try? FileManager.default.removeItem(at: directory) }
             do {
-                let capacity = try directory.deletingLastPathComponent()
-                    .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                    .volumeAvailableCapacityForImportantUsage
-                if let capacity, capacity < asset.requiredStorage {
-                    message = "Free up storage before copying this file."
-                    return
-                }
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
                 let file = directory.appendingPathComponent(asset.filename)
                 try await kit.download(asset, to: file) { received, total in
