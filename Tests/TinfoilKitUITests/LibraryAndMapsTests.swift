@@ -329,11 +329,13 @@ final class LibraryAndMapsTests: XCTestCase {
         openHistory()
         app.descendants(matching: .any)["ask-history-source"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Find in document"].waitForExistence(timeout: 10))
-        app.navigationBars["Offline Ask PDF Fixture"].buttons.firstMatch.tap()
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Conversation"].waitForExistence(timeout: 8))
         app.buttons["ask-history-continue"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["ask-active-conversation"].firstMatch.waitForExistence(timeout: 8))
         ask(followUp)
         openHistory()
+        for _ in 0..<3 where !app.staticTexts[followUp].isHittable { app.swipeUp() }
         XCTAssertTrue(app.staticTexts[followUp].exists)
     }
 
