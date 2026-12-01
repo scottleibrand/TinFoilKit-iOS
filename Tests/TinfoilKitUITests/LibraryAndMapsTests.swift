@@ -6,6 +6,47 @@ final class LibraryAndMapsTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testHouseholdHostCanCancelOneInvitation() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")
+        #else
+        let app = XCUIApplication()
+        app.launchEnvironment["TFK_TEST_HOUSEHOLD_LOOPBACK"] = "1"
+        app.launch()
+        app.tabBars.buttons["Household"].tap()
+        let sharing = app.buttons["Share on local network"]
+        for _ in 0..<4 where !sharing.isHittable { app.swipeUp() }
+        sharing.tap()
+        let reference = app.switches["Household check-in worksheet"]
+        XCTAssertTrue(reference.waitForExistence(timeout: 10))
+        if reference.value as? String != "1" {
+            reference.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        }
+        XCTAssertEqual(reference.value as? String, "1")
+        let start = app.buttons["Start sharing"]
+        for _ in 0..<4 where !start.isHittable { app.swipeUp() }
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        let name = app.textFields["household-guest-name"]
+        for _ in 0..<4 where !name.isHittable { app.swipeUp() }
+        XCTAssertTrue(name.waitForExistence(timeout: 15), app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
+        for guest in ["Alice phone", "Bob tablet"] {
+            for _ in 0..<4 where !name.isHittable { app.swipeDown() }
+            name.tap()
+            name.typeText(guest + "\n")
+            let invitation = app.buttons["Cancel invitation for \(guest)"]
+            for _ in 0..<4 where !invitation.isHittable { app.swipeUp() }
+            XCTAssertTrue(invitation.waitForExistence(timeout: 8), app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
+        }
+        let alice = app.buttons["Cancel invitation for Alice phone"]
+        for _ in 0..<3 where !alice.isHittable { app.swipeDown() }
+        alice.tap()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: alice)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed)
+        XCTAssertTrue(app.buttons["Cancel invitation for Bob tablet"].exists)
+        #endif
+    }
+
     func testDeferredQuestionSurvivesRelaunchWithoutAProviderKey() {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO"]

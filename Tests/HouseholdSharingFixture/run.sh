@@ -8,6 +8,7 @@ xcrun swiftc -module-cache-path "$output/module-cache" -o "$output/verify" \
     Sources/TinfoilKit/HouseholdNoteProposal.swift \
     Sources/TinfoilKit/HouseholdPinProposal.swift \
     Sources/TinfoilKit/HouseholdSharing.swift \
+    Sources/TinfoilKit/HouseholdShareAccess.swift \
     Sources/TinfoilKit/Household.swift \
     Sources/TinfoilKit/HouseholdResource.swift \
     Sources/TinfoilKit/MapCoordinateText.swift \

@@ -23,6 +23,9 @@ struct HouseholdShareView: View {
     @State private var acceptGuestPins = false
     @State private var proposalError: String?
     @State private var publicReferences: [HouseholdSharePublicReference] = []
+    @State private var guestName = ""
+    @FocusState private var editingGuestName: Bool
+    @State private var confirmingRemoveAll = false
 
     var body: some View {
         Form {
@@ -72,16 +75,16 @@ struct HouseholdShareView: View {
                 Text("Review each submission on this phone before adding it to Household.")
             }
             if let proposal = session.proposal {
-                Section("Guest submission") {
-                    switch proposal {
+                Section("Submission from \(session.guestName(for: proposal.guest))") {
+                    switch proposal.value {
                     case let .note(note):
                         Text(note).textSelection(.enabled)
-                        Button("Append to household notes") { accept(proposal) }
+                        Button("Append to household notes") { accept(proposal.value) }
                     case let .pin(pin):
                         Text(pin.name).font(.headline)
                         Text(pin.coordinateText).textSelection(.enabled)
                         if !pin.note.isEmpty { Text(pin.note).textSelection(.enabled) }
-                        Button("Add to saved pins") { accept(proposal) }
+                        Button("Add to saved pins") { accept(proposal.value) }
                     }
                     Button("Discard", role: .destructive) {
                         proposalError = nil
@@ -92,33 +95,14 @@ struct HouseholdShareView: View {
             }
             Section {
                 switch session.state {
-                case .ready(let link):
+                case .ready:
                     if session.foundDirections == false {
                         Text("No directions were available from installed routing data.").foregroundStyle(.secondary)
                     }
-                    ShareLink(item: link) {
-                        Label("Share local link", systemImage: "square.and.arrow.up")
-                    }
-                    if let code = qrCode(for: link) {
-                        DisclosureGroup("Show QR code") {
-                            Image(decorative: code, scale: 1)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 176, height: 176)
-                                .padding(12)
-                                .background(.white)
-                                .accessibilityLabel("Local sharing QR code")
-                        }
-                    }
-                    Button("Replace link", systemImage: "arrow.clockwise") { session.replaceLink() }
                     Button("Stop sharing", role: .destructive) { session.stop() }
                 case .starting:
                     ProgressView("Preparing local share")
                     Button("Cancel", role: .cancel) { session.stop() }
-                case .replacing:
-                    ProgressView("Replacing link")
-                    Button("Stop sharing", role: .destructive) { session.stop() }
                 case .idle:
                     startSharing
                 case .message(let text):
@@ -126,10 +110,39 @@ struct HouseholdShareView: View {
                     startSharing
                 }
             } footer: {
-                Text("Use a trusted Wi-Fi or Ethernet network. The link isn't encrypted, so anyone on that network who has the link or can watch its traffic can read your selection until you leave this screen or 10 minutes pass. Replacing the link revokes the previous link.")
+                Text("Use a trusted Wi-Fi or Ethernet network. Sharing uses unencrypted HTTP. Someone who can watch local network traffic may read your selection. Keep this screen open for up to 10 minutes.")
+            }
+            if case .ready = session.state {
+                Section {
+                    TextField("Device name", text: $guestName)
+                        .textInputAutocapitalization(.words)
+                        .focused($editingGuestName)
+                        .accessibilityIdentifier("household-guest-name")
+                        .onSubmit(inviteGuest)
+                    Button("Create invitation", systemImage: "person.badge.plus", action: inviteGuest)
+                        .disabled(!canInvite)
+                    if let notice = session.accessNotice { Text(notice).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Invite a device")
+                } footer: {
+                    Text("Create one invitation per device. The guest scans its QR code or opens its link, then taps Join household share.")
+                }
+                ForEach(session.guests) { guest in
+                    guestSection(guest)
+                }
+                if !session.guests.isEmpty {
+                    Section {
+                        Button("Remove all devices", role: .destructive) { confirmingRemoveAll = true }
+                    }
+                }
             }
         }
         .navigationTitle("Share on local network")
+        .confirmationDialog("Remove all guest devices?", isPresented: $confirmingRemoveAll, titleVisibility: .visible) {
+            Button("Remove all devices", role: .destructive) { session.removeAllGuests() }
+        } message: {
+            Text("Current guests and unused invitations will lose access. You can create new invitations during this share.")
+        }
         .task {
             let templates = HouseholdSharePublicReference.verified(from: NearbyPublicReference.catalogReferences)
             let starter = await Self.starterReferences()
@@ -139,6 +152,47 @@ struct HouseholdShareView: View {
         .onDisappear { session.stop() }
         .onChange(of: scenePhase) {
             if scenePhase == .background { session.stop() }
+        }
+    }
+
+    private var canInvite: Bool {
+        let name = guestName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (1...80).contains(name.utf8.count) && session.guests.count < HouseholdShareAccess.maximumGuests
+    }
+
+    private func inviteGuest() {
+        guard canInvite else { return }
+        session.invite(name: guestName)
+        editingGuestName = false
+        guestName = ""
+    }
+
+    private func guestSection(_ guest: HouseholdShareServer.Guest) -> some View {
+        Section(guest.name) {
+            if let link = guest.invitation {
+                ShareLink(item: link) {
+                    Label("Share invitation", systemImage: "square.and.arrow.up")
+                }
+                DisclosureGroup("Show QR code") {
+                    if let code = qrCode(for: link) {
+                        Image(decorative: code, scale: 1)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 176, height: 176)
+                            .padding(12)
+                            .background(.white)
+                            .accessibilityLabel("Local sharing QR code")
+                    }
+                }
+            } else {
+                Label("Joined", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            }
+            Button(guest.invitation == nil ? "Remove device" : "Cancel invitation", role: .destructive) {
+                session.revokeGuest(guest.id)
+            }
+            .accessibilityLabel(guest.invitation == nil ? "Remove device \(guest.name)" : "Cancel invitation for \(guest.name)")
         }
     }
 
@@ -216,11 +270,18 @@ struct HouseholdShareView: View {
 @MainActor
 private final class HouseholdShareSession: ObservableObject {
     enum State {
-        case idle, starting, replacing, ready(URL), message(String)
+        case idle, starting, ready, message(String)
+    }
+
+    struct Submission {
+        let guest: UUID
+        let value: HouseholdGuestProposal
     }
 
     @Published private(set) var state: State = .idle
-    @Published private(set) var proposal: HouseholdGuestProposal?
+    @Published private(set) var guests: [HouseholdShareServer.Guest] = []
+    @Published private(set) var accessNotice: String?
+    @Published private(set) var proposal: Submission?
     @Published private(set) var foundDirections: Bool?
     private var server: HouseholdShareServer?
     private var monitor: NWPathMonitor?
@@ -230,7 +291,7 @@ private final class HouseholdShareSession: ObservableObject {
 
     var running: Bool {
         switch state {
-        case .starting, .replacing, .ready: true
+        case .starting, .ready: true
         default: false
         }
     }
@@ -252,6 +313,13 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     private func publish(_ page: HouseholdSharePage, attempt id: UUID) {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["TFK_TEST_HOUSEHOLD_LOOPBACK"] == "1" {
+            pathChanged(HouseholdShareAddress(interface: "lo0", host: "127.0.0.1", address: 0x7f000001, mask: .max),
+                        page: page, attempt: id)
+            return
+        }
+        #endif
         // Bound the wait even if path discovery does not report an interface.
         startup = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
@@ -269,14 +337,29 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     func finishProposalReview() {
-        proposal = nil
-        server?.finishProposalReview()
+        guard let proposal else { return }
+        server?.finishProposalReview(for: proposal.guest)
+        self.proposal = nil
     }
 
-    func replaceLink() {
-        guard case .ready = state, let server else { return }
-        state = .replacing
-        server.replaceLink()
+    func invite(name: String) {
+        guard case .ready = state else { return }
+        accessNotice = nil
+        server?.invite(name: name)
+    }
+
+    func revokeGuest(_ id: UUID) {
+        if proposal?.guest == id { proposal = nil }
+        server?.revokeGuest(id)
+    }
+
+    func removeAllGuests() {
+        proposal = nil
+        server?.removeAllGuests()
+    }
+
+    func guestName(for id: UUID) -> String {
+        guests.first(where: { $0.id == id })?.name ?? "guest device"
     }
 
     func stop() {
@@ -292,6 +375,8 @@ private final class HouseholdShareSession: ObservableObject {
         server?.stop()
         server = nil
         address = nil
+        guests = []
+        accessNotice = nil
         proposal = nil
         foundDirections = nil
         state = newState
@@ -308,7 +393,7 @@ private final class HouseholdShareSession: ObservableObject {
         guard let next else { return }
         do {
             let server = try HouseholdShareServer(address: next, page: page) { [weak self] event in
-                Task { @MainActor in self?.receive(event, attempt: attempt) }
+                DispatchQueue.main.async { [weak self] in self?.receive(event, attempt: attempt) }
             }
             address = next
             self.server = server
@@ -321,16 +406,21 @@ private final class HouseholdShareSession: ObservableObject {
     private func receive(_ event: HouseholdShareServer.Event, attempt: UUID) {
         guard self.attempt == attempt else { return }
         switch event {
-        case let .listening(url):
+        case .listening:
             startup?.cancel()
             startup = nil
-            state = .ready(url)
-        case let .proposal(incoming):
-            proposal = incoming
+            state = .ready
+        case let .roster(updated):
+            guests = updated
+            if let proposal, !updated.contains(where: { $0.id == proposal.guest }) { self.proposal = nil }
+        case let .notice(message):
+            accessNotice = message
+        case let .proposal(guest, incoming):
+            if guests.contains(where: { $0.id == guest }) { proposal = Submission(guest: guest, value: incoming) }
         case let .failed(error):
             end(.message(error))
         case .expired:
-            end(.message("The local link expired."))
+            end(.message("The local share expired."))
         }
     }
 }

@@ -52,5 +52,9 @@ jobs:
         run: |
           bash Scripts/verify-apple-candidate.sh "$SIMULATOR_UDID" "$RUNNER_TEMP/apple-preview" \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdNotesSurviveSwitchingTabsAndRelaunch \
+            --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdHostCanCancelOneInvitation \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testOfflineChatOpensFromAskOptions \
             --ui-test TinfoilKitUITests/OfflineReadinessTests
+
+      - name: Verify household browser sharing
+        run: bash Tests/HouseholdSharingFixture/run.sh
