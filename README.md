@@ -66,6 +66,8 @@ Open **Map → + → Map downloads** to limit automatic downloads to Wi-Fi or tu
 
 Zoom in to see service symbols from saved tiles. **Map → + → Map symbols** shows the legend for medical care, pharmacies, police, fire stations, fuel, charging, groceries, drinking water, mapped shelters, and restrooms. Tap a symbol to open location actions and directions where offline routing is available. Shelter markers describe mapped structures. Look to local authorities for current emergency shelter status.
 
+With regional place data installed, touch and hold a point on the map, then choose **Find services near here** and a service category. You can also use it from the actions for the map center or a selected place. Results are sorted by straight-line distance from that point. Tap a result to show it on the map.
+
 Use **Map → + → Import map tiles** to add a regional PMTiles basemap from Files. Open **Installed basemaps** to switch maps or swipe to remove a standalone basemap. Tap **Show basemap coverage** to trace the active basemap’s stored tiles on the map. Large archives can show a lower overview zoom, indicated below the map. **Offline readiness** checks whether the active basemap has its most detailed tile at your saved Home.
 
 Use **Map → + → Import regional bundle** and select a folder containing `manifest.json`, `places.sqlite`, and `routing.tfkroute`. A version 2 bundle also contains `basemap.pmtiles`. The app verifies and installs the files together and selects a basemap included in the bundle. Use **Installed regional bundles** to see the editions and sources or remove the bundle. You can still import a basemap separately for a version 1 bundle. [Regional bundle builder](Scripts/routing/README.md#regional-catalog-bundle)
@@ -175,6 +177,8 @@ Run the `ZIMArchive` scheme on a dedicated simulator for library and search test
 For offline web archive navigation, install **Ready.gov Preparedness Guides** individually from Content Packs on a dedicated simulator or iPhone. Run `MapTileTests/HouseholdPrintingTests/testInstalledReadyGovEditionOpensAndPrintsThePowerOutageGuide` with that simulator’s installed data. With Wi-Fi off in Airplane Mode on iPhone, cold-launch the app and open the home page, Power Outages, Earthquakes, and Be Informed. Open a paginated collection and follow a link that redirects to a different archived directory. Confirm relative links, anchors, back navigation, and bookmarks reopen the expected pages. In Household, preview both printed pages of the Power outages guide. [Ready.gov edition metadata](https://download.kiwix.org/zim/zimit/ready.gov_en_all_2026-10.zim.meta4)
 
 For the nearby-service Ask UI test, build an index from `Tests/RegionalPlaceIndexFixture/places.osm` with `Scripts/build-regional-place-index.py`. Import it from Files using **Map → + → Import regional place data** on the dedicated simulator and set Home at latitude 47.610, longitude −122.330. The synthetic fixture should resolve to Central Hospital.
+
+With that same index installed, run `TinfoilKitUITests/LibraryAndMapsTests/testMapFindsServicesAroundAnExplicitPoint` with `TEST_RUNNER_TFK_TEST_REGIONAL_PLACES=1`. The map center used in the test is closer to North Hospital, so it should appear first.
 
 For the Ask-to-Map route UI test, install the synthetic routing graph built from `Scripts/routing/fixture.osm` and set Home at `47.50002, -122.0004`. The test asks for directions to the west endpoint, selects driving, and opens the resulting route steps.
 

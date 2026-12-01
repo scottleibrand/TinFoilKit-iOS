@@ -66,12 +66,14 @@ struct MapPlaceSearch: View {
     let origin: CLLocationCoordinate2D?
     let savedPlaces: [HouseholdPlace]
     var currentLocation: MapPlace? = nil
+    var nearbyOriginName: String? = nil
     let onSelect: (MapPlace) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var places: [MapPlace] = []
     @State private var failed = false
     @State private var category: RegionalPlaceIndex.Category?
+    @State private var completedCategory: RegionalPlaceIndex.Category?
 
     private var coordinateResult: MapPlace? {
         guard let coordinate = MapCoordinateText.parse(query) else { return nil }
@@ -90,70 +92,99 @@ struct MapPlaceSearch: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                let current = query.isEmpty && category == nil ? currentLocation : nil
-                if current != nil || coordinateResult != nil || !matchingSavedPlaces.isEmpty || !places.isEmpty {
-                    List {
-                        if let current { result(current) }
-                        if let coordinateResult { result(coordinateResult) }
-                        if !matchingSavedPlaces.isEmpty {
-                            Section("Saved places") {
-                                ForEach(matchingSavedPlaces) { place in
-                                    result(.saved(place))
-                                }
+            if nearbyOriginName != nil {
+                searchContent
+            } else {
+                searchContent.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                                         prompt: "Place or coordinates")
+            }
+        }
+    }
+
+    private var searchContent: some View {
+        Group {
+            let current = query.isEmpty && category == nil ? currentLocation : nil
+            if let nearbyOriginName, category == nil {
+                List {
+                    Section("Near \(nearbyOriginName)") {
+                        ForEach(RegionalPlaceIndex.Category.allCases) { item in
+                            Button(item.label) { category = item }
+                        }
+                    }
+                }
+            } else if let category, category != completedCategory {
+                ProgressView("Finding nearby \(category.label.lowercased())")
+            } else if current != nil || coordinateResult != nil || !matchingSavedPlaces.isEmpty || !places.isEmpty {
+                List {
+                    if let current { result(current) }
+                    if let coordinateResult { result(coordinateResult) }
+                    if !matchingSavedPlaces.isEmpty {
+                        Section("Saved places") {
+                            ForEach(matchingSavedPlaces) { place in
+                                result(.saved(place))
                             }
                         }
+                    }
+                    if let nearbyOriginName {
+                        Section("Near \(nearbyOriginName)") {
+                            ForEach(places) { result($0) }
+                        }
+                    } else {
                         ForEach(places) { result($0) }
                     }
-                } else if failed {
-                    ContentUnavailableView("Place search unavailable", systemImage: "magnifyingglass")
-                } else if let category {
-                    ContentUnavailableView("No nearby \(category.label.lowercased()) results", systemImage: "location")
-                } else if query.isEmpty {
-                    ContentUnavailableView("Search for a place", systemImage: "magnifyingglass")
-                } else {
-                    ContentUnavailableView.search(text: query)
                 }
+            } else if failed {
+                ContentUnavailableView("Place search unavailable", systemImage: "magnifyingglass")
+            } else if let category {
+                ContentUnavailableView("No nearby \(category.label.lowercased()) results", systemImage: "location")
+            } else if query.isEmpty {
+                ContentUnavailableView("Search for a place", systemImage: "magnifyingglass")
+            } else {
+                ContentUnavailableView.search(text: query)
             }
-            .navigationTitle("Places")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Place or coordinates")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                if !regions.isEmpty, origin != nil {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            ForEach(RegionalPlaceIndex.Category.allCases) { item in
-                                Button(item.label) {
-                                    query = ""
-                                    category = item
-                                }
+        }
+        .navigationTitle(nearbyOriginName == nil ? "Places" : "Nearby services")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            if !regions.isEmpty, origin != nil, nearbyOriginName == nil || category != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        ForEach(RegionalPlaceIndex.Category.allCases) { item in
+                            Button(item.label) {
+                                query = ""
+                                category = item
                             }
-                        } label: {
-                            Label("Nearby services", systemImage: "location.magnifyingglass")
                         }
+                    } label: {
+                        Label("Nearby services", systemImage: "location.magnifyingglass")
                     }
                 }
             }
-            .onChange(of: query) {
-                if !query.isEmpty { category = nil }
-            }
-            .task(id: SearchRequest(query: query, category: category)) {
-                let requested = query
-                let category = self.category
-                places = []
-                failed = false
-                guard (!requested.isEmpty && coordinateResult == nil) || category != nil else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(140))
-                    let results = try await search(requested, category: category)
-                    if !Task.isCancelled {
-                        places = results
-                        failed = false
-                    }
-                } catch is CancellationError {
-                } catch {
-                    if !Task.isCancelled { failed = true }
+        }
+        .onChange(of: query) {
+            if !query.isEmpty { category = nil }
+        }
+        .task(id: SearchRequest(query: query, category: category)) {
+            let requested = query
+            let category = self.category
+            places = []
+            failed = false
+            completedCategory = nil
+            guard (!requested.isEmpty && coordinateResult == nil) || category != nil else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(140))
+                let results = try await search(requested, category: category)
+                if !Task.isCancelled {
+                    places = results
+                    failed = false
+                    completedCategory = category
+                }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled {
+                    failed = true
+                    completedCategory = category
                 }
             }
         }
