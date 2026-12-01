@@ -3,21 +3,29 @@ import Darwin
 import Foundation
 
 public struct InstalledArchive: Identifiable, Equatable, Sendable, Codable {
+    public enum ImportOrigin: String, Sendable, Codable {
+        case files, desktop, nearby
+    }
+
     public let id: UUID
     public let title: String
     public let byteCount: Int64
     public let pack: PublishedPack?
     public let replacesArchiveID: UUID?
+    public let importOrigin: ImportOrigin?
+    public let receivedSHA256: String?
 
     public init(
         id: UUID, title: String, byteCount: Int64, pack: PublishedPack?,
-        replacesArchiveID: UUID? = nil
+        replacesArchiveID: UUID? = nil, importOrigin: ImportOrigin? = nil, receivedSHA256: String? = nil
     ) {
         self.id = id
         self.title = title
         self.byteCount = byteCount
         self.pack = pack
         self.replacesArchiveID = replacesArchiveID
+        self.importOrigin = importOrigin
+        self.receivedSHA256 = receivedSHA256
     }
 }
 
@@ -42,6 +50,7 @@ public actor InstalledLibrary {
     private var activeStaging: Set<UUID> = []
     private var activeEditions: Set<String> = []
     private var activePublishedImports: Set<String> = []
+    private var activeNearbyImports: Set<String> = []
     private var busyArchives: Set<UUID> = []
 
     public init(directory: URL) {
@@ -87,13 +96,34 @@ public actor InstalledLibrary {
         from source: URL,
         progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> InstalledArchive {
-        try await installArchive(from: source, pack: nil, moving: false, progress: progress)
+        try await installArchive(from: source, pack: nil, moving: false, importOrigin: .files, progress: progress)
     }
 
     /// Moves a completed download into the library after validating its archive format.
     @discardableResult
     public func importDownloadedArchive(from source: URL) async throws -> InstalledArchive {
-        try await installArchive(from: source, pack: nil, moving: true, progress: { _ in })
+        try await installArchive(from: source, pack: nil, moving: true, importOrigin: .desktop, progress: { _ in })
+    }
+
+    /// Imports a reviewed peer transfer from its app-owned checkpoint. Identical installed bytes are reused.
+    @discardableResult
+    public func importReceivedNearbyArchive(from source: URL, title: String, sha256: String) async throws -> InstalledArchive {
+        guard source.isFileURL, source.pathExtension.lowercased() == "zim",
+              sha256.utf8.count == 64, sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw ImportError.invalidFile
+        }
+        let byteCount = try Self.regularFileSize(source)
+        guard byteCount > 0 else { throw ImportError.emptyArchive }
+        guard activeNearbyImports.insert(sha256).inserted else { throw ImportError.busy }
+        defer { activeNearbyImports.remove(sha256) }
+        try Task.checkCancellation()
+        if let existing = try await matchingNearbyContent(from: source, sha256: sha256, byteCount: byteCount) {
+            return existing
+        }
+        return try await installArchive(
+            from: source, pack: nil, moving: true, expectedByteCount: byteCount, importOrigin: .nearby,
+            nearbyReceipt: NearbyReceipt(title: title, sha256: sha256), progress: { _ in }
+        )
     }
 
     /// Imports a publisher-approved local file with an exact byte count and SHA-256.
@@ -209,11 +239,13 @@ public actor InstalledLibrary {
 
     private func installArchive(
         from source: URL, pack: PublishedPack?, replacesArchiveID: UUID? = nil,
-        moving: Bool, expectedByteCount: Int64? = nil, progress: @escaping @Sendable (Double) -> Void
+        moving: Bool, expectedByteCount: Int64? = nil, importOrigin: InstalledArchive.ImportOrigin? = nil,
+        nearbyReceipt: NearbyReceipt? = nil, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> InstalledArchive {
         let id = UUID()
         return try await withStagedArchive(id: id, source: source, pack: pack, moving: moving,
-                                           expectedByteCount: expectedByteCount, progress: progress) {
+                                           expectedByteCount: expectedByteCount, nearbySHA256: nearbyReceipt?.sha256,
+                                           progress: progress) {
             stagedFile, archiveTitle in
             if replacesArchiveID == nil, let pack, let expectedByteCount {
                 if let existing = try await verifiedEdition(matching: pack, byteCount: expectedByteCount) {
@@ -224,10 +256,12 @@ public actor InstalledLibrary {
             let values = try stagedFile.resourceValues(forKeys: [.fileSizeKey])
             let entry = InstalledArchive(
                 id: id,
-                title: pack?.title ?? archiveTitle ?? source.deletingPathExtension().lastPathComponent,
+                title: pack?.title ?? nearbyReceipt?.title ?? archiveTitle ?? source.deletingPathExtension().lastPathComponent,
                 byteCount: Int64(values.fileSize ?? 0),
                 pack: pack,
-                replacesArchiveID: replacesArchiveID
+                replacesArchiveID: replacesArchiveID,
+                importOrigin: importOrigin,
+                receivedSHA256: nearbyReceipt?.sha256
             )
             let staging = stagedFile.deletingLastPathComponent()
             let manifest = try JSONEncoder().encode(entry)
@@ -235,6 +269,39 @@ public actor InstalledLibrary {
             try files.moveItem(at: staging, to: directory.appendingPathComponent(id.uuidString))
             return entry
         }
+    }
+
+    private struct NearbyReceipt {
+        let title: String
+        let sha256: String
+    }
+
+    private func matchingNearbyContent(from source: URL, sha256: String, byteCount: Int64) async throws -> InstalledArchive? {
+        let candidates = try archives().filter { archive in
+            let known = archive.pack?.sha256 ?? archive.receivedSHA256
+            return archive.byteCount == byteCount && (known == nil || known == sha256)
+        }
+        for candidate in candidates {
+            try Task.checkCancellation()
+            guard busyArchives.insert(candidate.id).inserted else { throw ImportError.busy }
+            defer { busyArchives.remove(candidate.id) }
+            let file = fileURL(for: candidate.id)
+            let task = Task.detached(priority: .utility) {
+                try Self.verify(file, expectedHash: sha256, expectedByteCount: byteCount)
+                try Self.verifyNearbyDigest(source, sha256: sha256, byteCount: byteCount)
+            }
+            do {
+                try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                try Task.checkCancellation()
+                return candidate
+            } catch ImportError.nearbyChecksumMismatch {
+                throw ImportError.nearbyChecksumMismatch
+            } catch {
+                // An unreadable or modified copy cannot replace the verified transfer.
+                try Task.checkCancellation()
+            }
+        }
+        return nil
     }
 
     private func verifiedEdition(matching pack: PublishedPack, byteCount: Int64) async throws -> InstalledArchive? {
@@ -258,6 +325,7 @@ public actor InstalledLibrary {
 
     private func withStagedArchive<Result>(
         id: UUID, source: URL, pack: PublishedPack?, moving: Bool, expectedByteCount: Int64? = nil,
+        nearbySHA256: String? = nil,
         progress: @escaping @Sendable (Double) -> Void = { _ in },
         publish: (URL, String?) async throws -> Result
     ) async throws -> Result {
@@ -285,7 +353,11 @@ public actor InstalledLibrary {
                                    expectedByteCount: expectedByteCount, progress: progress)
                 candidate = stagedFile
             }
-            if let pack { try Self.verify(candidate, expectedHash: pack.sha256, expectedByteCount: expectedByteCount) }
+            if let pack {
+                try Self.verify(candidate, expectedHash: pack.sha256, expectedByteCount: expectedByteCount)
+            } else if let nearbySHA256 {
+                try Self.verifyNearbyDigest(candidate, sha256: nearbySHA256, byteCount: expectedByteCount)
+            }
             try Task.checkCancellation()
             let archive = try ZIMArchive(fileURL: candidate)
             guard archive.entryCount > 0 else { throw ImportError.emptyArchive }
@@ -298,7 +370,12 @@ public actor InstalledLibrary {
         }
         try Task.checkCancellation()
         if moving { try files.moveItem(at: source, to: stagedFile) }
-        return try await publish(stagedFile, archiveTitle)
+        do {
+            return try await publish(stagedFile, archiveTitle)
+        } catch {
+            if moving, nearbySHA256 != nil { try? files.moveItem(at: stagedFile, to: source) }
+            throw error
+        }
     }
 
     public func fileURL(for id: UUID) -> URL {
@@ -435,6 +512,14 @@ public actor InstalledLibrary {
         guard digest == expectedHash else { throw PublisherChecksumMismatch() }
     }
 
+    private static func verifyNearbyDigest(_ file: URL, sha256: String, byteCount: Int64?) throws {
+        do {
+            try verify(file, expectedHash: sha256, expectedByteCount: byteCount)
+        } catch is PublisherChecksumMismatch {
+            throw ImportError.nearbyChecksumMismatch
+        }
+    }
+
     private func prepareDirectory() throws {
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         var url = directory
@@ -463,6 +548,7 @@ public actor InstalledLibrary {
         case emptyArchive
         case busy
         case sizeMismatch
+        case nearbyChecksumMismatch
         case invalidRepair
         case invalidUpdate
 
@@ -472,6 +558,7 @@ public actor InstalledLibrary {
             case .emptyArchive: "This archive has no entries."
             case .busy: "An archive operation is already in progress. Try again when it finishes."
             case .sizeMismatch: "The archive size does not match the publisher’s exact byte count."
+            case .nearbyChecksumMismatch: "The Nearby archive failed its checksum."
             case .invalidRepair: "This edition is no longer installed. Download it from Content packs."
             case .invalidUpdate: "This archive can no longer be updated to the selected edition."
             }

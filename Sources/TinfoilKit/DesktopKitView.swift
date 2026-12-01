@@ -80,7 +80,7 @@ struct DesktopKitView: View {
         }
         .sheet(isPresented: $showingScanner) {
             NavigationStack {
-                DesktopInvitationScanner { result in
+                InvitationQRScanner { result in
                     showingScanner = false
                     switch result {
                     case let .success(link):
@@ -257,56 +257,4 @@ private struct DesktopBrowser: UIViewControllerRepresentable {
 
 extension Notification.Name {
     static let desktopBasemapImported = Notification.Name("desktopBasemapImported")
-}
-
-private struct DesktopInvitationScanner: UIViewControllerRepresentable {
-    let onResult: (Result<String, Error>) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onResult: onResult) }
-
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
-        scanner.delegate = context.coordinator
-        return scanner
-    }
-
-    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        context.coordinator.onResult = onResult
-        if !scanner.isScanning {
-            do { try scanner.startScanning() }
-            catch {
-                let coordinator = context.coordinator
-                Task { @MainActor in coordinator.complete(.failure(error), scanner: scanner) }
-            }
-        }
-    }
-
-    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        var onResult: (Result<String, Error>) -> Void
-        private var handled = false
-
-        init(onResult: @escaping (Result<String, Error>) -> Void) { self.onResult = onResult }
-
-        func complete(_ result: Result<String, Error>, scanner: DataScannerViewController) {
-            guard !handled else { return }
-            handled = true
-            scanner.stopScanning()
-            onResult(result)
-        }
-
-        func dataScanner(_ scanner: DataScannerViewController,
-                         becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
-            complete(.failure(error), scanner: scanner)
-        }
-
-        func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
-                         allItems: [RecognizedItem]) {
-            guard !handled else { return }
-            for case let .barcode(barcode) in addedItems {
-                guard let link = barcode.payloadStringValue else { continue }
-                complete(.success(link), scanner: scanner)
-                return
-            }
-        }
-    }
 }

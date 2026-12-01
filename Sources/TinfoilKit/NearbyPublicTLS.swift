@@ -16,7 +16,7 @@ enum NearbyPublicTLS {
     static func listenerParameters(archives: Bool = false) throws -> NWParameters {
         let versions: [Version] = archives ? [.archive, .catalog, .resumable, .original] : [.catalog, .resumable, .original]
         let options = makeTLSOptions(versions)
-        let identity = try PublicCertificate.makeIdentity()
+        let identity = try Certificate.makeIdentity()
         guard let protocolIdentity = sec_identity_create(identity) else { throw IdentityError.cannotCreateIdentity }
         sec_protocol_options_set_local_identity(options.securityProtocolOptions, protocolIdentity)
         let parameters = makeParameters(tls: options)
@@ -70,7 +70,7 @@ enum NearbyPublicTLS {
 
     private enum IdentityError: Error { case cannotCreateIdentity }
 
-    private enum PublicCertificate {
+    enum Certificate {
         // ecdsa-with-SHA256, id-ecPublicKey, and prime256v1.
         private static let signatureAlgorithm = DER.sequence(DER.oid([0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2]))
         private static let keyAlgorithm = DER.sequence(
@@ -78,7 +78,8 @@ enum NearbyPublicTLS {
             DER.oid([0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7])
         )
 
-        static func makeIdentity() throws -> SecIdentity {
+        static func makeIdentity(commonName: String = "Tinfoil Kit Nearby Public",
+                                 allowClientAuthentication: Bool = false) throws -> SecIdentity {
             let attributes: [CFString: Any] = [
                 kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
                 kSecAttrKeySizeInBits: 256,
@@ -92,7 +93,7 @@ enum NearbyPublicTLS {
             }
 
             let subject = DER.sequence(DER.field(0x31, DER.sequence(
-                DER.oid([0x55, 4, 3]), DER.field(0x0c, Data("Tinfoil Kit Nearby Public".utf8))
+                DER.oid([0x55, 4, 3]), DER.field(0x0c, Data(commonName.utf8))
             )))
             var serial = UUID().uuid
             let serialBytes = withUnsafeBytes(of: &serial) { Data($0) }
@@ -100,13 +101,13 @@ enum NearbyPublicTLS {
             let validity = DER.sequence(DER.time(now.addingTimeInterval(-300)), DER.time(now.addingTimeInterval(86_400)))
             let publicKeyInfo = DER.sequence(keyAlgorithm, DER.bitString(point))
 
-            // A non-CA server certificate with digitalSignature and serverAuth usage.
+            // A non-CA certificate. Only private transfer also uses it for client authentication.
+            var roles = DER.oid([0x2b, 6, 1, 5, 5, 7, 3, 1])
+            if allowClientAuthentication { roles.append(DER.oid([0x2b, 6, 1, 5, 5, 7, 3, 2])) }
             let extensions = DER.field(0xa3, DER.sequence(
                 DER.sequence(DER.oid([0x55, 0x1d, 0x13]), DER.critical, DER.field(0x04, DER.sequence())),
                 DER.sequence(DER.oid([0x55, 0x1d, 0x0f]), DER.critical, DER.field(0x04, DER.field(0x03, Data([7, 0x80])))),
-                DER.sequence(DER.oid([0x55, 0x1d, 0x25]), DER.field(0x04, DER.sequence(
-                    DER.oid([0x2b, 6, 1, 5, 5, 7, 3, 1])
-                )))
+                DER.sequence(DER.oid([0x55, 0x1d, 0x25]), DER.field(0x04, DER.sequence(roles)))
             ))
             let tbs = DER.sequence(
                 DER.field(0xa0, DER.integer(Data([2]))), DER.integer(serialBytes), signatureAlgorithm,

@@ -86,10 +86,11 @@ targets:
           NSAllowsLocalNetworking: true
         NSMicrophoneUsageDescription: Dictate a question in Ask.
         NSSpeechRecognitionUsageDescription: Turn your speech into question text on this device.
-        NSCameraUsageDescription: Scan a desktop kit invitation to copy its offline books and maps.
-        NSLocalNetworkUsageDescription: Find nearby Tinfoil Kit devices and share selected household information on your local network.
+        NSCameraUsageDescription: Scan invitations to copy offline content from a desktop kit or another phone.
+        NSLocalNetworkUsageDescription: Find nearby Tinfoil Kit devices and share offline content or selected household information over a local connection.
         NSBonjourServices:
           - _tfk-nearby._tcp
+          - _tfk-offer._tcp
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UTImportedTypeDeclarations:
