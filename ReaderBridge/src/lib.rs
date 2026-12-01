@@ -75,7 +75,42 @@ impl TFKDirectResource {
     }
 }
 
-const MAX_COMPRESSED_PDF_CLUSTER_BYTES: u64 = 256 * MIB;
+const MAX_STREAMED_CLUSTER_BYTES: u64 = 256 * MIB;
+
+#[derive(Clone, Copy)]
+enum CompressedResource {
+    PDF,
+    Media { maximum_bytes: u64 },
+}
+
+impl CompressedResource {
+    fn accepts(self, mime: &str) -> bool {
+        match self {
+            Self::PDF => mime == "application/pdf",
+            Self::Media { .. } => mime.split_once('/').is_some_and(|(kind, subtype)| {
+                !subtype.is_empty()
+                    && (kind.eq_ignore_ascii_case("audio") || kind.eq_ignore_ascii_case("video"))
+            }),
+        }
+    }
+
+    fn accepts_length(self, length: u64) -> io::Result<bool> {
+        match self {
+            Self::PDF => Ok(length > MAX_RESOURCE_BYTES),
+            Self::Media { maximum_bytes } if length > maximum_bytes => Err(io::Error::other(
+                "The compressed media resource exceeds the available temporary storage budget.",
+            )),
+            Self::Media { .. } => Ok(length > 0),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::PDF => "PDF",
+            Self::Media { .. } => "media",
+        }
+    }
+}
 
 struct ArchiveSlice<'a> {
     archive: &'a Archive,
@@ -94,9 +129,10 @@ impl Read for ArchiveSlice<'_> {
     }
 }
 
-fn extract_compressed_pdf(
+fn extract_compressed_resource(
     archive: &Archive,
     path: &str,
+    resource: CompressedResource,
     output: &mut impl Write,
     check_cancelled: impl Fn() -> io::Result<()>,
 ) -> Result<bool, String> {
@@ -105,7 +141,7 @@ fn extract_compressed_pdf(
         .get_entry_by_path(path)
         .and_then(|entry| entry.get_item(true))
         .map_err(|error| error.to_string())?;
-    if item.mimetype() != "application/pdf" {
+    if !resource.accepts(item.mimetype()) {
         return Ok(false);
     }
     let mut range = archive
@@ -127,47 +163,69 @@ fn extract_compressed_pdf(
     }
     let limits = LIMITS.cluster.unwrap();
     if range.end - range.start > limits.max_stored_bytes {
-        return Err("The compressed PDF cluster exceeds the stored size limit.".into());
+        return Err(format!(
+            "The compressed {} cluster exceeds the stored size limit.",
+            resource.name()
+        ));
     }
     range.start += 1;
     let source = ArchiveSlice { archive, range };
     let width = if info[0] & 0x10 == 0 { 4 } else { 8 };
     if compression == 4 {
         let mut decoder = lzma_rust2::XzReader::new_mem_limit(
-            source, false, (limits.xz_memory_bytes / 1024) as u32,
+            source,
+            false,
+            (limits.xz_memory_bytes / 1024) as u32,
         );
-        let extracted = extract_pdf_blob(&mut decoder, width, item.blob_index(), output, check_cancelled)
-            .map_err(|error| error.to_string())?;
+        let extracted = extract_compressed_blob(
+            &mut decoder,
+            width,
+            item.blob_index(),
+            resource,
+            output,
+            check_cancelled,
+        )
+        .map_err(|error| error.to_string())?;
         if extracted && !decoder.into_inner().range.is_empty() {
             return Err("Unexpected data after the XZ cluster.".into());
         }
         return Ok(extracted);
     }
 
-    let mut decoder = zstd::stream::read::Decoder::new(source)
+    let mut decoder =
+        zstd::stream::read::Decoder::new(source).map_err(|error| error.to_string())?;
+    decoder
+        .window_log_max(limits.zstd_window_log)
         .map_err(|error| error.to_string())?;
-    decoder.window_log_max(limits.zstd_window_log).map_err(|error| error.to_string())?;
-    extract_pdf_blob(&mut decoder, width, item.blob_index(), output, check_cancelled)
-        .map_err(|error| error.to_string())
+    extract_compressed_blob(
+        &mut decoder,
+        width,
+        item.blob_index(),
+        resource,
+        output,
+        check_cancelled,
+    )
+    .map_err(|error| error.to_string())
 }
 
-fn extract_pdf_blob(
+fn extract_compressed_blob(
     input: &mut impl Read,
     width: usize,
     blob: u32,
+    resource: CompressedResource,
     output: &mut impl Write,
     check_cancelled: impl Fn() -> io::Result<()>,
 ) -> io::Result<bool> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            "Invalid compressed PDF cluster offsets.",
+            format!("Invalid compressed {} cluster offsets.", resource.name()),
         )
     };
     let mut head = [0; 8];
     input.read_exact(&mut head[..width])?;
     let table_len = u64::from_le_bytes(head);
-    if table_len > MAX_COMPRESSED_PDF_CLUSTER_BYTES || table_len % width as u64 != 0 {
+    if table_len > MAX_STREAMED_CLUSTER_BYTES || table_len % width as u64 != 0 {
         return Err(invalid());
     }
     let words = table_len / width as u64;
@@ -187,7 +245,7 @@ fn extract_pdf_blob(
             head.fill(0);
             head[..width].copy_from_slice(offset);
             let next = u64::from_le_bytes(head);
-            if next < previous || next > MAX_COMPRESSED_PDF_CLUSTER_BYTES {
+            if next < previous || next > MAX_STREAMED_CLUSTER_BYTES {
                 return Err(invalid());
             }
             if index == u64::from(blob) {
@@ -200,7 +258,7 @@ fn extract_pdf_blob(
             index += 1;
         }
     }
-    if end - start <= MAX_RESOURCE_BYTES {
+    if !resource.accepts_length(end - start)? {
         return Ok(false);
     }
 
@@ -489,17 +547,64 @@ pub unsafe extern "C" fn tfk_archive_extract_compressed_pdf(
     context: *mut c_void,
     error: *mut *mut c_char,
 ) -> i32 {
+    extract_compressed_resource_to_fd(
+        archive,
+        path,
+        output_fd,
+        CompressedResource::PDF,
+        should_cancel,
+        context,
+        error,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tfk_archive_extract_compressed_media(
+    archive: &TFKArchive,
+    path: *const c_char,
+    output_fd: i32,
+    maximum_bytes: u64,
+    should_cancel: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
+    context: *mut c_void,
+    error: *mut *mut c_char,
+) -> i32 {
+    extract_compressed_resource_to_fd(
+        archive,
+        path,
+        output_fd,
+        CompressedResource::Media { maximum_bytes },
+        should_cancel,
+        context,
+        error,
+    )
+}
+
+unsafe fn extract_compressed_resource_to_fd(
+    archive: &TFKArchive,
+    path: *const c_char,
+    output_fd: i32,
+    resource: CompressedResource,
+    should_cancel: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
+    context: *mut c_void,
+    error: *mut *mut c_char,
+) -> i32 {
     let check_cancelled = || {
         if should_cancel.is_some_and(|callback| callback(context)) {
-            Err(io::Error::other(
-                "The compressed PDF extraction was cancelled.",
-            ))
+            Err(io::Error::other(format!(
+                "The compressed {} extraction was cancelled.",
+                resource.name()
+            )))
         } else {
             Ok(())
         }
     };
-    let result = if output_fd < 0 {
-        Err("The compressed PDF output file is invalid.".into())
+    let result = if path.is_null() {
+        Err("The archive resource path is missing.".into())
+    } else if output_fd < 0 {
+        Err(format!(
+            "The compressed {} output file is invalid.",
+            resource.name()
+        ))
     } else {
         // Duplicate the caller's borrowed descriptor and let File own the duplicate.
         BorrowedFd::borrow_raw(output_fd)
@@ -509,7 +614,13 @@ pub unsafe extern "C" fn tfk_archive_extract_compressed_pdf(
                 let path = CStr::from_ptr(path)
                     .to_str()
                     .map_err(|error| error.to_string())?;
-                extract_compressed_pdf(&archive.0, path, &mut File::from(fd), check_cancelled)
+                extract_compressed_resource(
+                    &archive.0,
+                    path,
+                    resource,
+                    &mut File::from(fd),
+                    check_cancelled,
+                )
             })
     };
     match result {
@@ -518,6 +629,35 @@ pub unsafe extern "C" fn tfk_archive_extract_compressed_pdf(
         Err(message) => {
             write_error(error, message);
             -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tfk_archive_resource_mime(
+    archive: &TFKArchive,
+    path: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    let result = (|| {
+        if path.is_null() {
+            return Err("The archive resource path is missing.".into());
+        }
+        let path = CStr::from_ptr(path)
+            .to_str()
+            .map_err(|error| error.to_string())?;
+        let item = archive
+            .0
+            .get_entry_by_path(path)
+            .and_then(|entry| entry.get_item(true))
+            .map_err(|error| error.to_string())?;
+        CString::new(item.mimetype()).map_err(|error| error.to_string())
+    })();
+    match result {
+        Ok(value) => value.into_raw(),
+        Err(message) => {
+            write_error(error, message);
+            ptr::null_mut()
         }
     }
 }
@@ -767,7 +907,15 @@ mod tests {
         let mut decoder = zstd::stream::read::Decoder::new(compressed.as_slice()).unwrap();
         decoder.window_log_max(25).unwrap();
         let mut result = Vec::new();
-        assert!(extract_pdf_blob(&mut decoder, 4, 1, &mut result, || Ok(())).unwrap());
+        assert!(extract_compressed_blob(
+            &mut decoder,
+            4,
+            1,
+            CompressedResource::PDF,
+            &mut result,
+            || Ok(())
+        )
+        .unwrap());
         assert_eq!(result.len() as u64, MAX_RESOURCE_BYTES + 3);
         assert_eq!(&result[..3], b"PDF");
         assert_eq!(result.last(), Some(&0));
@@ -775,24 +923,80 @@ mod tests {
         let checksum = compressed.last_mut().unwrap();
         *checksum ^= 1;
         let mut decoder = zstd::stream::read::Decoder::new(compressed.as_slice()).unwrap();
-        assert!(extract_pdf_blob(&mut decoder, 4, 1, &mut io::sink(), || Ok(())).is_err());
+        assert!(extract_compressed_blob(
+            &mut decoder,
+            4,
+            1,
+            CompressedResource::PDF,
+            &mut io::sink(),
+            || Ok(())
+        )
+        .is_err());
     }
 
     #[test]
     fn compressed_pdf_honors_small_fallback_limits_and_cancellation() {
         let mut small = &[16, 0, 0, 0, 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, b'x'][..];
-        assert!(!extract_pdf_blob(&mut small, 8, 0, &mut io::sink(), || Ok(())).unwrap());
-        let invalid_end = MAX_COMPRESSED_PDF_CLUSTER_BYTES as u32 + 1;
+        assert!(!extract_compressed_blob(
+            &mut small,
+            8,
+            0,
+            CompressedResource::PDF,
+            &mut io::sink(),
+            || Ok(())
+        )
+        .unwrap());
+        let invalid_end = MAX_STREAMED_CLUSTER_BYTES as u32 + 1;
         let bad = [8u32.to_le_bytes(), invalid_end.to_le_bytes()].concat();
-        assert!(extract_pdf_blob(&mut bad.as_slice(), 4, 0, &mut io::sink(), || Ok(())).is_err());
-        let cancelled = extract_pdf_blob(
+        assert!(extract_compressed_blob(
+            &mut bad.as_slice(),
+            4,
+            0,
+            CompressedResource::PDF,
+            &mut io::sink(),
+            || Ok(())
+        )
+        .is_err());
+        let cancelled = extract_compressed_blob(
             &mut &[8, 0, 0, 0, 9, 0, 0, 0][..],
             4,
             0,
+            CompressedResource::PDF,
             &mut io::sink(),
             || Err(io::ErrorKind::Interrupted.into()),
         );
         assert_eq!(cancelled.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn compressed_media_accepts_small_blobs_and_checks_budget_before_writing() {
+        let cluster = [
+            12, 0, 0, 0, 13, 0, 0, 0, 16, 0, 0, 0, b'x', b'm', b'p', b'4',
+        ];
+        let mut output = Vec::new();
+        let media = CompressedResource::Media { maximum_bytes: 3 };
+        assert!(media.accepts("audio/aac"));
+        assert!(media.accepts("Video/mp4"));
+        assert!(!media.accepts("application/pdf"));
+        assert!(!media.accepts("audio/"));
+        assert!(
+            extract_compressed_blob(&mut cluster.as_slice(), 4, 1, media, &mut output, || Ok(()))
+                .unwrap()
+        );
+        assert_eq!(output, b"mp4");
+
+        output.clear();
+        let error = extract_compressed_blob(
+            &mut cluster.as_slice(),
+            4,
+            1,
+            CompressedResource::Media { maximum_bytes: 2 },
+            &mut output,
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("storage budget"));
+        assert!(output.is_empty());
     }
 
     #[test]

@@ -76,16 +76,16 @@ final class PackCatalogTests: XCTestCase {
         let reader = ArchiveReader(file: file)
         let url = try XCTUnwrap(ArchiveWebAddress.url(for: path))
         let resource = try await reader.webResource(for: url)
-        guard case let .direct(resolved, info) = resource else {
+        guard case let .direct(_, info) = resource else {
             return XCTFail("The starter is expected to open as a direct resource.")
         }
         XCTAssertEqual(info.mimeType, "text/html")
         let all = try await reader.resource(at: path)
         XCTAssertEqual(info.byteCount, all.data.count)
-        let tail = try await reader.webResourceBytes(at: resolved, offset: info.byteCount - 16, count: 16)
+        let tail = try await reader.webResourceBytes(resource, offset: info.byteCount - 16, count: 16)
         XCTAssertEqual(tail, Data(all.data.suffix(16)))
         do {
-            _ = try await reader.webResourceBytes(at: resolved, offset: info.byteCount, count: 1)
+            _ = try await reader.webResourceBytes(resource, offset: info.byteCount, count: 1)
             XCTFail("A read beyond the resource must fail.")
         } catch {}
     }
