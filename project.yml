@@ -61,13 +61,13 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
-        UIBackgroundModes: [processing]
+        UIBackgroundModes: [processing, location, audio]
         BGTaskSchedulerPermittedIdentifiers: [org.tinfoilkit.ios.library-indexing]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSLocationWhenInUseUsageDescription: Show your position on an installed offline map.
+        NSLocationWhenInUseUsageDescription: Show your position and give spoken directions on an installed offline map.
         NSLocalNetworkUsageDescription: Find nearby Tinfoil Kit devices and share selected household information on your local network.
         NSBonjourServices:
           - _tfk-nearby._tcp
