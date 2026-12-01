@@ -90,6 +90,12 @@ public actor InstalledLibrary {
         try await installArchive(from: source, pack: nil, moving: false, progress: progress)
     }
 
+    /// Moves a completed download into the library after validating its archive format.
+    @discardableResult
+    public func importDownloadedArchive(from source: URL) async throws -> InstalledArchive {
+        try await installArchive(from: source, pack: nil, moving: true, progress: { _ in })
+    }
+
     /// Imports a publisher-approved local file with an exact byte count and SHA-256.
     @discardableResult
     public func importPublishedPack(

@@ -1,0 +1,298 @@
+// Desktop kit wire compatibility is implemented from the MIT desktop sharing gate.
+import CryptoKit
+import Foundation
+import Security
+
+final class DesktopKitConnection: Sendable {
+    struct Catalog: Decodable, Sendable {
+        let name: String
+        let books: [Part]
+        let map: Part?
+    }
+
+    struct Part: Decodable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let files: [Asset]
+        let areas: [[Double]]?
+        let day: String?
+    }
+
+    struct Asset: Decodable, Identifiable, Sendable {
+        let path: String
+        let bytes: Int64
+        let sha256: String?
+
+        var id: String { path }
+        var filename: String { String(path.split(separator: "/").last ?? "") }
+
+        fileprivate var isMap: Bool { path == "downloads/maps/tiles/basemap.pmtiles" }
+
+        fileprivate var isBook: Bool {
+            guard path.hasPrefix("downloads/library/") else { return false }
+            let name = String(path.dropFirst("downloads/library/".count))
+            return name.utf8.count <= 240 && name.range(
+                of: #"^[A-Za-z0-9][A-Za-z0-9._-]*\.zim$"#, options: .regularExpression
+            ) != nil
+        }
+
+        fileprivate var isValid: Bool {
+            guard bytes > 0, isBook || isMap else { return false }
+            if let sha256 {
+                return RegionalBundleManifest.isSHA256(sha256)
+            }
+            return isMap
+        }
+    }
+
+    enum ConnectionError: LocalizedError {
+        case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidLink: "Use a current pairing link from Share with family on the desktop kit."
+            case .rejected: "The desktop kit refused the connection. Check that sharing is on and use its current pairing link."
+            case .invalidResponse: "The desktop kit returned an invalid file list or pairing response."
+            case .invalidAsset: "The desktop kit did not provide valid verification details for this file."
+            case .sizeMismatch: "The copy does not match the size listed by the desktop kit."
+            case .checksumMismatch: "The copy does not match the checksum listed by the desktop kit."
+            }
+        }
+    }
+
+    private let endpoint: URL
+    private let key: String
+    private let session: URLSession
+
+    private init(endpoint: URL, key: String, session: URLSession) {
+        self.endpoint = endpoint
+        self.key = key
+        self.session = session
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    static func pair(link: String, deviceName: String = "Tinfoil Kit for iPhone") async throws -> DesktopKitConnection {
+        let invitation = try Invitation(link)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 45
+        configuration.allowsCellularAccess = false
+        let session = URLSession(configuration: configuration,
+                                 delegate: PinnedSession(host: invitation.host, pin: invitation.pin),
+                                 delegateQueue: nil)
+        do {
+            var request = URLRequest(url: invitation.endpoint.appendingPathComponent("_kit/join"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(
+                PairingRequest(code: invitation.code, name: String(deviceName.prefix(80)))
+            )
+            let data = try await read(request, through: session, limit: 8 * 1024)
+            let result = try JSONDecoder().decode(PairingResponse.self, from: data)
+            guard result.key.utf8.count <= 128,
+                  result.key.range(of: #"^tk_[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
+                throw ConnectionError.invalidResponse
+            }
+            return DesktopKitConnection(endpoint: invitation.endpoint, key: result.key, session: session)
+        } catch {
+            session.invalidateAndCancel()
+            throw error
+        }
+    }
+
+    func catalog() async throws -> Catalog {
+        let data = try await Self.read(request("data/files"), through: session, limit: 2 * 1024 * 1024)
+        let decoded = try JSONDecoder().decode(Catalog.self, from: data)
+        var identifiers = Set<String>()
+        let books = decoded.books.compactMap { part -> Part? in
+            let files = part.files.filter { $0.isBook && $0.isValid }
+            guard !files.isEmpty, identifiers.insert(part.id).inserted else { return nil }
+            return Part(id: part.id, title: part.title, files: files, areas: nil, day: nil)
+        }
+        let map = decoded.map.flatMap { part -> Part? in
+            let files = part.files.filter { $0.isMap && $0.isValid }
+            guard files.count == 1 else { return nil }
+            return Part(id: part.id, title: part.title, files: files, areas: part.areas, day: part.day)
+        }
+        return Catalog(name: decoded.name, books: books, map: map)
+    }
+
+    func download(
+        _ asset: Asset, to destination: URL, progress: (@Sendable (Int64, Int64) -> Void)? = nil
+    ) async throws {
+        guard asset.isValid, destination.isFileURL else { throw ConnectionError.invalidAsset }
+        var downloadRequest = request("data/files/" + asset.path)
+        downloadRequest.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let monitor = DownloadMonitor(expectedBytes: asset.bytes, progress: progress)
+        let (file, response) = try await session.download(for: downloadRequest, delegate: monitor)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Self.validate(response)
+        guard RegionalDownloadState.regularSize(file) == asset.bytes else { throw ConnectionError.sizeMismatch }
+        if let digest = asset.sha256 {
+            let hashed = try RegionalDownloadState.hash(file, byteCount: asset.bytes)
+            guard RegionalDownloadState.hex(hashed) == digest.lowercased() else { throw ConnectionError.checksumMismatch }
+        }
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: file, to: destination)
+    }
+
+    private func request(_ path: String) -> URLRequest {
+        var request = URLRequest(url: endpoint.appendingPathComponent(path))
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private static func read(_ request: URLRequest, through session: URLSession, limit: Int) async throws -> Data {
+        // The async byte stream uses a task delegate for its authentication challenge.
+        let (bytes, response) = try await session.bytes(for: request, delegate: session.delegate as? PinnedSession)
+        try validate(response)
+        guard response.expectedContentLength <= limit else { throw ConnectionError.invalidResponse }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw ConnectionError.invalidResponse }
+            data.append(byte)
+        }
+        return data
+    }
+
+    private static func validate(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { throw ConnectionError.invalidResponse }
+        guard !(400...499).contains(http.statusCode) else { throw ConnectionError.rejected }
+        guard http.statusCode == 200 else { throw ConnectionError.invalidResponse }
+    }
+
+    private struct PairingRequest: Encodable {
+        let code: String
+        let name: String
+    }
+
+    private struct PairingResponse: Decodable {
+        let key: String
+    }
+
+    struct Invitation {
+        let endpoint: URL
+        let host: String
+        let code: String
+        let pin: Data
+
+        init(_ raw: String) throws {
+            let link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard link.utf8.count <= 512, var parts = URLComponents(string: link),
+                  parts.scheme == "http" || parts.scheme == "https",
+                  let host = parts.host, Self.isLocalHost(host),
+                  let port = parts.port, (1...65535).contains(port),
+                  parts.user == nil, parts.password == nil, parts.fragment == nil,
+                  parts.path == "/" || parts.path.isEmpty,
+                  let items = parts.queryItems, items.count == 2,
+                  let code = items.first(where: { $0.name == "code" })?.value,
+                  code.range(of: #"^[A-Za-z0-9]{6,64}$"#, options: .regularExpression) != nil,
+                  let pinText = items.first(where: { $0.name == "pin" })?.value,
+                  pinText.range(of: #"^[A-Za-z0-9_-]{43}$"#, options: .regularExpression) != nil,
+                  let pin = Data(base64Encoded: pinText.replacingOccurrences(of: "-", with: "+")
+                    .replacingOccurrences(of: "_", with: "/") + "="), pin.count == 32 else {
+                throw ConnectionError.invalidLink
+            }
+
+            parts.scheme = "https"
+            parts.query = nil
+            parts.path = ""
+            guard let endpoint = parts.url else { throw ConnectionError.invalidLink }
+            self.endpoint = endpoint
+            self.host = host
+            self.code = code
+            self.pin = pin
+        }
+
+        private static func isLocalHost(_ host: String) -> Bool {
+            let fields = host.split(separator: ".", omittingEmptySubsequences: false)
+            let octets = fields.compactMap { UInt8($0) }
+            if fields.count == 4, octets.count == 4 {
+                let first = octets[0], second = octets[1]
+                return first == 10 || first == 127 || (first == 172 && (16...31).contains(second))
+                    || (first == 192 && second == 168) || (first == 169 && second == 254)
+                    || (first == 100 && (64...127).contains(second))
+            }
+            let label = #"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"#
+            guard host.range(of: "^\(label)(?:\\.\(label))*$", options: .regularExpression) != nil else { return false }
+            let localSuffixes = [".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".fritz.box", ".ts.net"]
+            return !host.contains(".") || localSuffixes.contains { host.lowercased().hasSuffix($0) }
+        }
+    }
+
+    private final class PinnedSession: NSObject, URLSessionTaskDelegate {
+        let host: String
+        let pin: Data
+
+        init(host: String, pin: Data) {
+            self.host = host
+            self.pin = pin
+        }
+
+        func urlSession(
+            _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+            completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        ) {
+            let space = challenge.protectionSpace
+            guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+                  space.host.caseInsensitiveCompare(host) == .orderedSame,
+                  let trust = space.serverTrust,
+                  let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                  let leaf = chain.first, let publicKey = SecCertificateCopyKey(leaf),
+                  let attributes = SecKeyCopyAttributes(publicKey) as? [String: Any],
+                  attributes[kSecAttrKeyType as String] as? String == kSecAttrKeyTypeECSECPrimeRandom as String,
+                  attributes[kSecAttrKeySizeInBits as String] as? Int == 256,
+                  let encoded = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?,
+                  encoded.count == 65, encoded.first == 4 else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+
+            // RFC 5480 SubjectPublicKeyInfo for an uncompressed P-256 public key.
+            let header: [UInt8] = [0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE,
+                                   0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D,
+                                   0x03, 0x01, 0x07, 0x03, 0x42, 0x00]
+            guard Data(SHA256.hash(data: Data(header) + encoded)) == pin else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    private final class DownloadMonitor: NSObject, URLSessionDownloadDelegate {
+        let expectedBytes: Int64
+        let progress: (@Sendable (Int64, Int64) -> Void)?
+
+        init(expectedBytes: Int64, progress: (@Sendable (Int64, Int64) -> Void)?) {
+            self.expectedBytes = expectedBytes
+            self.progress = progress
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+
+        func urlSession(
+            _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+            totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
+        ) {
+            guard totalBytesWritten <= expectedBytes, totalBytesExpectedToWrite <= expectedBytes else {
+                downloadTask.cancel()
+                return
+            }
+            progress?(totalBytesWritten, expectedBytes)
+        }
+    }
+}

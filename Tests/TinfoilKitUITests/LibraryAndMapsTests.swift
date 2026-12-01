@@ -60,6 +60,29 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertFalse(entry.exists)
     }
 
+    func testCopiesBookAndBasemapFromPairedDesktopKit() throws {
+        guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_INVITATION"] else {
+            throw XCTSkip("Start the desktop transfer fixture on a dedicated simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off"]
+        app.launch()
+        app.buttons["Desktop kit"].tap()
+        let field = app.textFields["Desktop invitation link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(invitation)
+        app.buttons["Connect and copy files"].tap()
+        let map = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Copy desktop basemap")).firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 20))
+        let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tinfoil Kit Offline Starter")).firstMatch
+        XCTAssertTrue(book.exists)
+        book.tap()
+        XCTAssertTrue(app.staticTexts["Book added to Library."].waitForExistence(timeout: 30))
+        map.tap()
+        XCTAssertTrue(app.staticTexts["Basemap added to Map."].waitForExistence(timeout: 45))
+    }
+
     func testOfflineChatOpensFromAskOptions() {
         let app = XCUIApplication()
         app.launch()

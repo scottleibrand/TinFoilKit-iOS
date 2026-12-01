@@ -256,6 +256,12 @@ struct OfflineMapView: View {
                 do { routingRegions = try await routeStorage.installedPacks() }
                 catch { errorMessage = error.localizedDescription }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .desktopBasemapImported)) { _ in
+                Task {
+                    do { setMap(try await storage.current()) }
+                    catch { errorMessage = error.localizedDescription }
+                }
+            }
             .task(id: wsdotRouteKey) { await matchWSDOTClosures() }
             .task(id: routeRequest?.id) {
                 if let routeRequest { await calculate(routeRequest) }

@@ -68,6 +68,9 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocationWhenInUseUsageDescription: Show your position and give spoken directions on an installed offline map.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Scan a desktop kit invitation to copy its offline books and maps.
         NSLocalNetworkUsageDescription: Find nearby Tinfoil Kit devices and share selected household information on your local network.
         NSBonjourServices:
           - _tfk-nearby._tcp
