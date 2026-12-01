@@ -293,6 +293,20 @@ struct OnlineAskSourceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(source.citation.title).font(.headline).textSelection(.enabled)
+                if let credit = source.publicWebCredit {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Verified publisher edition", systemImage: "checkmark.seal")
+                            .font(.subheadline.weight(.semibold))
+                        Text(verbatim: credit.publisher)
+                        Text("Edition \(credit.edition)")
+                        Text(verbatim: credit.rights)
+                        Text(credit.origin == .bundled ? "Bundled with Tinfoil Kit" : "Received from Nearby")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.footnote)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("verified-web-credit")
+                }
                 if let draft = publisherShare {
                     NavigationLink {
                         NearbyShareWebComposer(title: draft.title, text: draft.text, url: draft.url)
@@ -320,7 +334,7 @@ struct OnlineAskSourceView: View {
     }
 
     private var publisherShare: (title: String, text: String, url: URL)? {
-        guard let nearbyOrigin, let text = source.text,
+        guard source.publicWebCredit == nil, let nearbyOrigin, let text = source.text,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let url = NearbySharedText.safePublisherURL(source.resolvedURL ?? source.citation.url) else { return nil }
         let host = url.host ?? "Shared publisher source"

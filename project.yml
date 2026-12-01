@@ -38,6 +38,10 @@ targets:
         buildPhase: resources
       - path: Resources/NearbyPublic/neighborhood-status-log-v1.txt
         buildPhase: resources
+      - path: Resources/NearbyPublic/cdc-emergency-water-v1.txt
+        buildPhase: resources
+      - path: Resources/NearbyPublic/fda-power-outage-food-v1.txt
+        buildPhase: resources
       - path: Resources/NearbyPublic/tinfoil-kit-offline-starter_2026-11.zim
         buildPhase: resources
       - path: .build/map-assets

@@ -124,7 +124,7 @@ struct AskLibraryView: View {
                     }
                 } footer: {
                     if indexing.archives.isEmpty {
-                        Text("Search checks saved web sources, saved answers, and installed content packs.")
+                        Text("Search checks saved web sources, verified publisher editions, saved answers, and installed content packs.")
                     } else if indexing.hasPendingIndexes {
                         if let index = indexing.progress {
                             Text("Indexing \(index.title) · \(index.fraction.formatted(.percent.precision(.fractionLength(0))))")
@@ -214,6 +214,10 @@ struct AskLibraryView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .nearbySharedTextChanged)) { _ in
+                let query = currentQuestion
+                if !query.isEmpty { Task { await refreshSavedContent(for: query) } }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .nearbyPublicWebChanged)) { _ in
                 let query = currentQuestion
                 if !query.isEmpty { Task { await refreshSavedContent(for: query) } }
             }
@@ -754,8 +758,9 @@ struct AskLibraryView: View {
                                      lookupQuestion: String? = nil) async {
         let context = requested ?? waterContext
         let answers = (try? await OnlineAskCache.shared.search(question)) ?? []
+        let verifiedSources = NearbyPublicWebCatalog.availableSources()
         let webSources = (try? await OnlineAskCache.shared.searchWebSources(
-            context?.searchQuestion(question) ?? lookupQuestion ?? question)) ?? []
+            context?.searchQuestion(question) ?? lookupQuestion ?? question, verifiedSources: verifiedSources)) ?? []
         let nearbyItems = (try? await NearbySharedTextStore.shared.search(question)) ?? []
         guard !Task.isCancelled, currentQuestion == question else { return }
         savedAnswers = answers

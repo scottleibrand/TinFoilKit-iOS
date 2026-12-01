@@ -1,0 +1,49 @@
+How to Make Water Safe in an Emergency
+
+Source credit: Centers for Disease Control and Prevention (CDC), National Center for Environmental Health.
+Source edition: September 19, 2024. Reviewed December 1, 2026.
+The complete CDC reference is available at no charge:
+https://www.cdc.gov/water-emergency/about/index.html
+CDC, ATSDR, HHS, and the United States Government do not endorse Tinfoil Kit or its use of this material.
+
+CDC excerpt
+
+“Boiling is the best way to kill germs in water.”
+
+Tinfoil Kit’s offline notes on the CDC guidance
+
+Follow the directions of your local health department. Use safe bottled water if you have it. If your tap water may be unsafe, use safe water for drinking, preparing food or infant formula, making ice, washing hands or dishes, and brushing teeth.
+
+If fuel, toxic chemicals, or radioactive material may have contaminated the water, use bottled water or a different safe source and ask your health department for advice. Boiling and disinfecting cannot make that water safe. Water from a radiator or a home heating boiler is unsuitable for drinking, cooking, or hygiene.
+
+If safe bottled water is unavailable and the concern is germs, boil the water. If it looks cloudy, run it through a clean cloth, paper towel, or coffee filter first, or let the particles settle and pour off the clear water. Keep the clear water at a rolling boil for 1 minute, or for 3 minutes if you are above 6,500 feet. Cool it and keep it in sanitized, clean containers with tightly fitting covers.
+
+The complete CDC reference includes instructions for other treatment methods. Check your local advisory and use the current CDC guidance when you can connect.
+
+Reuse notice
+
+The quoted CDC text is in the U.S. public domain under 17 U.S.C. § 105. CDC reuse policy:
+https://www.cdc.gov/other/agencymaterials.html
+The independently written Tinfoil Kit notes are covered by the MIT License below.
+
+MIT License
+
+Copyright (c) 2026 Scott Leibrand
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -5,6 +5,8 @@ struct SavedWebSourcesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
     @State private var sources: [OnlineAskSavedSource] = []
+    @State private var verifiedSources: [OnlineAskSavedSource] = []
+    @State private var hiddenEditions: [NearbyPublicWebCatalog.HiddenEdition] = []
     @State private var requestedURL: URL?
     @State private var status: String?
     @FocusState private var editingLink: Bool
@@ -51,11 +53,53 @@ struct SavedWebSourcesView: View {
                         }
                     }
                 }
+                if !verifiedSources.isEmpty {
+                    Section("Verified publisher editions") {
+                        ForEach(verifiedSources, id: \.verifiedEditionID) { source in
+                            NavigationLink {
+                                OnlineAskSourceView(source: source)
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(source.citation.title)
+                                    if let credit = source.publicWebCredit {
+                                        Text("\(credit.publisher) · \(credit.edition)").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("verified-web-source")
+                            .swipeActions {
+                                if source.publicWebCredit?.origin == .nearby {
+                                    Button("Remove", systemImage: "trash", role: .destructive) { removeVerified(source) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !hiddenEditions.isEmpty {
+                    Section {
+                        ForEach(hiddenEditions, id: \.id) { edition in
+                            HStack {
+                                Text(edition.title)
+                                Spacer()
+                                Button("Allow again") { restoreVerified(edition.id) }
+                                    .buttonStyle(.borderless)
+                            }
+                        }
+                    } header: {
+                        Text("Hidden Nearby editions")
+                    } footer: {
+                        Text("Allow an edition again to receive it from a nearby device.")
+                    }
+                }
             }
             .navigationTitle("Saved web sources")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
-            .task { await reload() }
+            .task {
+                reloadVerified()
+                await reload()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .nearbyPublicWebChanged)) { _ in reloadVerified() }
             .task(id: requestedURL) { if let requestedURL { await save(requestedURL) } }
         }
     }
@@ -113,5 +157,32 @@ struct SavedWebSourcesView: View {
         } catch {
             status = error.localizedDescription
         }
+    }
+
+    private func reloadVerified() {
+        verifiedSources = NearbyPublicWebCatalog.availableSources()
+        hiddenEditions = NearbyPublicWebCatalog.hiddenReceivedEditions()
+    }
+
+    private func removeVerified(_ source: OnlineAskSavedSource) {
+        do {
+            try NearbyPublicWebCatalog.removeReceived(source)
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func restoreVerified(_ id: String) {
+        do {
+            try NearbyPublicWebCatalog.restoreReceived(id)
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+}
+
+private extension OnlineAskSavedSource {
+    var verifiedEditionID: [String] {
+        [id.absoluteString, publicWebCredit?.publisher ?? "", publicWebCredit?.edition ?? ""]
     }
 }

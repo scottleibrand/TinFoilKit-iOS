@@ -80,6 +80,9 @@ struct TinfoilKitApp: App {
                 nwsAlerts.setForeground(scenePhase == .active)
                 wsdotClosures.setForeground(scenePhase == .active)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .nearbyPublicWebChanged)) { notification in
+                if let id = notification.object as? String { nearby.discovery.refreshPublicReference(id) }
+            }
             .environmentObject(nearby)
             .environmentObject(nearby.discovery)
             .environmentObject(wsdotClosures)

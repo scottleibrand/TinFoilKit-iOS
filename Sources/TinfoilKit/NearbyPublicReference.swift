@@ -41,9 +41,12 @@ struct NearbyPublicReference: Sendable {
         }
     }
 
+    enum Origin { case bundled, received }
+
     let entry: Entry
     private let directory: URL
     private let bundledFile: URL?
+    private let allowsHiding: Bool
     private let availableCapacity: @Sendable (URL) -> Int64?
 
     var resumePin: String { entry.resumePin }
@@ -64,23 +67,56 @@ struct NearbyPublicReference: Sendable {
         entry: Entry,
         directory: URL = NearbyPublicReference.defaultDirectory,
         bundledFile: URL? = nil,
+        allowsHiding: Bool = false,
         availableCapacity: @escaping @Sendable (URL) -> Int64? = { NearbyPublicReference.volumeCapacity(at: $0) }
     ) {
         self.entry = entry
         self.directory = directory
         self.bundledFile = bundledFile
+        self.allowsHiding = allowsHiding
         self.availableCapacity = availableCapacity
     }
 
-    func loadVerified() -> Data? {
-        if let bundledFile, let bytes = readVerified(at: bundledFile) { return bytes }
-        return readVerified(at: receivedFile)
+    func loadVerified() -> Data? { verifiedCopy()?.data }
+
+    func verifiedCopy() -> (data: Data, origin: Origin)? {
+        if let bundledFile, let bytes = readVerified(at: bundledFile) { return (bytes, .bundled) }
+        guard !isHidden, let bytes = readVerified(at: receivedFile) else { return nil }
+        return (bytes, .received)
+    }
+
+    var isHidden: Bool {
+        allowsHiding && FileManager.default.fileExists(atPath: hiddenFile.path)
+    }
+
+    func hideReceived() throws {
+        guard allowsHiding, bundledFile.flatMap(readVerified) == nil else { throw StoreError.invalidReference }
+        try prepareDirectory()
+        try Data().write(to: hiddenFile, options: .atomic)
+        do {
+            try removeIfPresent(receivedFile)
+        } catch {
+            try? removeIfPresent(hiddenFile)
+            throw error
+        }
+        removeCheckpoint()
+    }
+
+    func allowReceiveAgain() throws {
+        guard allowsHiding else { throw StoreError.invalidReference }
+        try removeIfPresent(hiddenFile)
     }
 
     func admission() -> NearbyPublicManifest.Admission {
+        if isHidden, bundledFile.flatMap(readVerified) == nil { return .unlisted }
         let manifest = entry.manifest
         let verified: Set<String> = loadVerified() == nil ? [] : [manifest.sha256]
         return manifest.admit(manifest, verifiedDigests: verified, availableBytes: storageCapacity())
+    }
+
+    private func removeIfPresent(_ file: URL) throws {
+        do { try FileManager.default.removeItem(at: file) }
+        catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {}
     }
 
     private func storageCapacity() -> Int64? {
@@ -136,6 +172,10 @@ struct NearbyPublicReference: Sendable {
 
     func removeCheckpoint() {
         try? FileManager.default.removeItem(at: checkpointFile)
+    }
+
+    private var hiddenFile: URL {
+        directory.appendingPathComponent(resumePin).appendingPathExtension("hidden")
     }
 
     private var receivedFile: URL {

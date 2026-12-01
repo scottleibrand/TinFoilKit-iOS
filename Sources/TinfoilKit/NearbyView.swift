@@ -73,7 +73,7 @@ struct NearbyView: View {
                     }
                 }
             } footer: {
-                Text("Nearby syncs verified public content. Received books appear in Library and regional data in Map. An active transfer can finish if you switch apps.")
+                Text("Nearby syncs verified public content. Received books appear in Library, regional data in Map, and verified web references in Ask. An active transfer can finish if you switch apps.")
             }
             Section("Private sharing") {
                 NavigationLink {

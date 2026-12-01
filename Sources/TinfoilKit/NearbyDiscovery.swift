@@ -26,7 +26,7 @@ final class NearbyDiscovery: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var localID: String?
     @Published private(set) var peers: [Peer] = []
-    struct PublicReference: Identifiable {
+    struct PublicReference: Identifiable, Equatable {
         let id: String
         let title: String
         let text: String
@@ -46,6 +46,7 @@ final class NearbyDiscovery: ObservableObject {
         publicReferences.contains(where: { $0.id == id }) || archiveTransfer?.receivedIDs.contains(id) == true
     }
     var activityDidChange: ((Bool) -> Void)?
+    var publicReferenceReceived: ((String) -> Void)?
 
     private let references: [NearbyPublicReference]
     private let archiveTransfer: NearbyArchiveTransfer?
@@ -70,6 +71,19 @@ final class NearbyDiscovery: ObservableObject {
             return PublicReference(id: reference.entry.id, title: reference.entry.title, text: text)
         }
         archiveTransfer?.activityDidChange = { [weak self] in self?.notifyActivity() }
+    }
+
+    func refreshPublicReference(_ id: String) {
+        guard let reference = references.first(where: { $0.entry.id == id }) else { return }
+        let updated = reference.loadVerified().flatMap { String(data: $0, encoding: .utf8) }.map {
+            PublicReference(id: id, title: reference.entry.title, text: $0)
+        }
+        if publicReferences.first(where: { $0.id == id }) != updated {
+            publicReferences.removeAll { $0.id == id }
+            if let updated { publicReferences.append(updated) }
+            publicReferences.sort { $0.id < $1.id }
+        }
+        publicTransfer?.catalogChanged()
     }
 
     deinit {
@@ -140,6 +154,7 @@ final class NearbyDiscovery: ObservableObject {
                           !publicReferences.contains(where: { $0.id == entry.id }) else { return }
                     publicReferences.append(PublicReference(id: entry.id, title: entry.title, text: text))
                     publicReferences.sort { $0.id < $1.id }
+                    publicReferenceReceived?(entry.id)
                 }
                 transfer.activityDidChange = { [weak self] _ in self?.notifyActivity() }
                 publicTransfer = transfer

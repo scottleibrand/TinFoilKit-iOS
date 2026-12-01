@@ -210,12 +210,14 @@ private struct AskHistorySourceView: View {
     let source: AskHistorySource
     let question: String
     @State private var cachedText: String?
+    @State private var editionCredit: NearbyPublicWebCredit?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(verbatim: source.title).font(.headline)
                 Text(verbatim: source.origin).font(.caption).foregroundStyle(.secondary)
+                if let editionCredit { Text(verbatim: editionCredit.rights).font(.caption).foregroundStyle(.secondary) }
                 Text(verbatim: source.excerpt)
                 if let cachedText, cachedText != source.excerpt {
                     Divider()
@@ -233,7 +235,15 @@ private struct AskHistorySourceView: View {
     }
 
     private func loadCachedPage() async {
-        guard case let .web(url) = source.location else { return }
+        guard !Task.isCancelled, case let .web(url) = source.location else { return }
+        if source.origin.contains(OnlineAskSavedSource.verifiedEditionMarker) {
+            let edition = NearbyPublicWebCatalog.availableSources().first {
+                $0.id == url && $0.verifiedReferenceOrigin == source.origin
+            }
+            cachedText = edition?.text
+            editionCredit = edition?.publicWebCredit
+            return
+        }
         let cache = OnlineAskCache.shared
         let pages = (try? await cache.webSources()) ?? []
         if let text = Self.exactPageText(in: pages, url: url) {
