@@ -571,6 +571,30 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Clear saved tiles"].exists)
     }
 
+    func testMapSymbolsLegendOpensFromMap() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
+        app.launch()
+        app.tabBars.buttons["Map"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        let menu = app.buttons["Import map data"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["Map symbols"].tap()
+        let legend = app.navigationBars["Map symbols"]
+        XCTAssertTrue(legend.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Medical care"].exists)
+        let shelter = app.staticTexts["Mapped shelter"]
+        for _ in 0..<3 where !shelter.isHittable { app.swipeUp() }
+        XCTAssertTrue(shelter.exists)
+        legend.buttons["Done"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    }
+
     func testCompleteWikipediaEditionsAreListedInContentPacks() {
         let app = XCUIApplication()
         app.launch()

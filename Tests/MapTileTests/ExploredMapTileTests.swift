@@ -155,7 +155,7 @@ final class ExploredMapTileTests: XCTestCase {
         XCTAssertNotNil(map.style?.source(withIdentifier: "downloaded-0"))
         let layers: Set<String> = ["downloaded-roads"]
         let names: Set<String> = ["downloaded-street-names"]
-        XCTAssertNotNil(map.style?.layer(withIdentifier: "downloaded-service-names"))
+        XCTAssertNotNil(map.style?.layer(withIdentifier: "downloaded-tfk-service-medical"))
         XCTAssertNotNil(map.style?.layer(withIdentifier: "downloaded-address-numbers"))
         XCTAssertTrue(map.visibleFeatures(in: map.bounds, styleLayerIdentifiers: layers).isEmpty)
         let center = map.centerCoordinate

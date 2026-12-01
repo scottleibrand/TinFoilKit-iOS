@@ -109,6 +109,10 @@ struct OfflineMapStyle: Identifiable {
     let seed: OfflineMap?
     let downloadedTiles: URL
 
+    static let serviceLayerIDs = Set(OfflineServiceIcons.kinds.flatMap { kind in
+        ["downloaded-\(kind.id)", "installed-\(kind.id)"]
+    })
+
     func json(tileRevision: Int) throws -> String {
         let attributes = "© OpenStreetMap contributors · Protomaps"
         let tileTemplate = downloadedTiles.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -144,23 +148,19 @@ struct OfflineMapStyle: Identifiable {
                 ])
             ] as [[String: Any]]
         ]
-        if let fonts = Bundle.main.url(forResource: "glyphs", withExtension: nil, subdirectory: "map-assets") {
+        var layers = style["layers"] as? [[String: Any]] ?? []
+        let fonts = Bundle.main.url(forResource: "glyphs", withExtension: nil, subdirectory: "map-assets")
+        let name = MapServiceSelection.localizedNameExpression
+        if let fonts {
             style["glyphs"] = fonts.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 + "/{fontstack}/{range}.pbf"
-            var layers = style["layers"] as? [[String: Any]] ?? []
-            let language = Locale.current.language.languageCode?.identifier ?? "en"
-            let name: [Any] = ["coalesce", ["get", "name:" + language], ["get", "name"], ["get", "name:en"]]
             layers.append(label("places", sourceLayer: "places", text: name, size: 12))
             layers.append(label("street-names", sourceLayer: "roads", text: name, size: 11,
                                 minimumZoom: 13, placement: "line"))
-            layers.append(label("service-names", sourceLayer: "pois", text: name, size: 11, minimumZoom: 15,
-                                filter: ["in", ["get", "kind"], ["literal", ["hospital", "pharmacy", "clinic",
-                                         "fire_station", "police", "fuel", "grocery", "supermarket"]]]))
             layers.append(label("address-numbers", sourceLayer: "buildings", text: ["get", "addr_housenumber"],
                                 size: 10, minimumZoom: 17, filter: ["==", ["get", "kind"], "address"]))
-            style["layers"] = layers
         }
-        let layers = style["layers"] as? [[String: Any]] ?? []
+        layers.append(contentsOf: OfflineServiceIcons.kinds.map { serviceLayer($0, name: fonts == nil ? nil : name) })
         let drawable = Array(layers.dropFirst())
         let sourceIDs = seed == nil ? ["downloaded"] : ["downloaded", "installed"]
         style["layers"] = Array(layers.prefix(1)) + drawable.flatMap { layer in
@@ -173,6 +173,31 @@ struct OfflineMapStyle: Identifiable {
         }
 
         return String(decoding: try JSONSerialization.data(withJSONObject: style), as: UTF8.self)
+    }
+
+    private func serviceLayer(_ kind: OfflineServiceIcons.Kind, name: [Any]?) -> [String: Any] {
+        let filter: [Any] = ["all",
+            ["in", ["get", "kind"], ["literal", kind.aliases]],
+            ["==", ["geometry-type"], "Point"],
+            ["<=", ["number", ["get", "min_zoom"], kind.minimumZoom], ["zoom"]]
+        ]
+        var layout: [String: Any] = [
+            "icon-image": kind.id, "icon-size": 0.85,
+            "symbol-sort-key": ["number", ["get", "sort_rank"], 1_000]
+        ]
+        if let name {
+            layout["text-field"] = ["step", ["zoom"], "", 15, name]
+            layout["text-font"] = ["Noto Sans Regular"]
+            layout["text-size"] = 11
+            layout["text-anchor"] = "top"
+            layout["text-offset"] = [0, 1.15]
+            layout["text-optional"] = true
+        }
+        return [
+            "id": kind.id, "type": "symbol", "source-layer": "pois",
+            "minzoom": kind.minimumZoom, "filter": filter, "layout": layout,
+            "paint": ["text-color": "#342d26", "text-halo-color": "#f2eee6", "text-halo-width": 1]
+        ]
     }
 
     private func label(_ id: String, sourceLayer: String, text: [Any], size: Int, minimumZoom: Int = 0,
