@@ -595,6 +595,29 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
     }
 
+    func testBasemapCoverageOverlayCanBeShownAndHidden() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
+        app.launch()
+        app.tabBars.buttons["Map"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        let menu = app.buttons["Import map data"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["Show basemap coverage"].tap()
+        let coverage = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH 'Installed basemap coverage'")
+        ).firstMatch
+        XCTAssertTrue(coverage.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["Hide basemap coverage"].tap()
+        XCTAssertFalse(coverage.exists)
+    }
+
     func testCompleteWikipediaEditionsAreListedInContentPacks() {
         let app = XCUIApplication()
         app.launch()

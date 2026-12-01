@@ -10,6 +10,7 @@ struct OfflineReadinessView: View {
     @AppStorage("askUsesOnDeviceModel") private var useModel = true
     @State private var availableBytes: Int64?
     @State private var map: Result<OfflineMap?, Error>?
+    @State private var basemapHomeResult: (check: BasemapHomeCheck, title: String)?
     @State private var places: Result<[RegionalPlaceStorage.Installed]?, Error>?
     @State private var routing: Result<[RegionalRouteStore.Installed]?, Error>?
     @State private var bundles: Result<[RegionalBundleStorage.Installed]?, Error>?
@@ -43,6 +44,7 @@ struct OfflineReadinessView: View {
             OfflineSetupView(packs: packs)
         }
         .task { await refresh() }
+        .task(id: basemapHomeCheck) { await checkBasemapAtHome(basemapHomeCheck) }
         .refreshable { await refresh() }
     }
 
@@ -107,9 +109,7 @@ struct OfflineReadinessView: View {
         Section {
             if let home = household.snapshot.home {
                 let point = MapRoute.Point(latitude: home.latitude, longitude: home.longitude)
-                LabeledContent("Active basemap", value: homeCoverage(map, missing: "No active basemap") {
-                    [$0.contains(home.coordinate)]
-                })
+                LabeledContent("Active basemap", value: basemapHomeStatus)
                 LabeledContent("Regional places", value: homeCoverage(places, missing: "No regional place data") {
                     $0.map { $0.metadata.bounds?.contains(home.coordinate) }
                 })
@@ -123,9 +123,42 @@ struct OfflineReadinessView: View {
             Text("Coverage at Home")
         } footer: {
             if household.snapshot.home != nil {
-                Text("These checks use installed coverage bounds. Offline routes also need coverage at the destination.")
+                Text("The basemap check uses its most detailed tiles. Place search and routing use installed region bounds. Offline routes also need coverage at the destination.")
             }
         }
+    }
+
+    private struct BasemapHomeCheck: Equatable {
+        let map: OfflineMap
+        let point: MapRoute.Point
+    }
+
+    private var basemapHomeCheck: BasemapHomeCheck? {
+        guard case let .success(map?) = map, let home = household.snapshot.home else { return nil }
+        return .init(map: map, point: .init(latitude: home.latitude, longitude: home.longitude))
+    }
+
+    private var basemapHomeStatus: String {
+        switch map {
+        case .success(.some):
+            if let result = basemapHomeResult, result.check == basemapHomeCheck { return result.title }
+            return "Checking…"
+        case .success(nil): return "No active basemap"
+        case .failure: return "Could not check"
+        case nil: return "Checking…"
+        }
+    }
+
+    private func checkBasemapAtHome(_ check: BasemapHomeCheck?) async {
+        guard let check else { return }
+        let title: String
+        do {
+            let covered = try await BasemapTileCoverage.contains(check.point.coordinate, in: check.map)
+            title = OfflineCoverageStatus(candidates: [covered]).title
+        } catch {
+            title = "Could not check"
+        }
+        if !Task.isCancelled, check == basemapHomeCheck { basemapHomeResult = (check, title) }
     }
 
     private var regionalBundlesSection: some View {
