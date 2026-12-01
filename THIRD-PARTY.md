@@ -83,6 +83,8 @@ The app searches the official Kiwix OPDS catalog and reads per-edition Metalink 
 
 The Spanish Wikipedia highlights edition `2026-10` can fall back from FAU to Wikimedia using the same publisher SHA-256. Kiwix lists both locations for the 217,314,941-byte edition. [Kiwix Metalink](https://download.kiwix.org/zim/wikipedia/wikipedia_es_top_mini_2026-10.zim.meta4)
 
+The October 2026 French, German, Italian, and Portuguese Wikipedia selections and the Spanish full-text selection also pin publisher SHA-256 and exact sizes. Both the FAU and Kiwix mirrors returned the advertised sizes in byte-range checks. Individual media and text exceptions retain their terms. [Kiwix archive index](https://lb.download.kiwix.org/zim/wikipedia/) · [Wikimedia licensing terms](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content)
+
 ## Build and test tools
 
 These run on the developer's Mac and aren't shipped in the app.

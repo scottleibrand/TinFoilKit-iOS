@@ -16,8 +16,12 @@ final class PackCatalogTests: XCTestCase {
         XCTAssertTrue(all.contains("wikipedia-en-all-maxi"))
         XCTAssertTrue(all.contains("wikipedia-en-all-nopic"))
         XCTAssertEqual(Set(all).count, all.count)
-        for preset in PackCatalog.Preset.allCases {
-            XCTAssertEqual(PackCatalog.packs(for: preset, language: .spanish).map(\.id), ["wikipedia-es-top-mini"])
+        for language in PackCatalog.Language.allCases where language != .english {
+            let compact = "wikipedia-\(language.rawValue)-top-mini"
+            let fullText = "wikipedia-\(language.rawValue)-top-nopic"
+            XCTAssertEqual(PackCatalog.packs(for: .essentials, language: language).map(\.id), [compact])
+            XCTAssertEqual(PackCatalog.packs(for: .recommended, language: language).map(\.id), [fullText])
+            XCTAssertEqual(Set(PackCatalog.packs(for: .all, language: language).map(\.id)), [compact, fullText])
         }
     }
 

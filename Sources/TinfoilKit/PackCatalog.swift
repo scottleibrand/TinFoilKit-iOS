@@ -17,11 +17,19 @@ enum PackCatalog {
     enum Language: String, CaseIterable, Decodable {
         case english = "en"
         case spanish = "es"
+        case french = "fr"
+        case german = "de"
+        case italian = "it"
+        case portuguese = "pt"
 
         var title: String {
             switch self {
             case .english: "English"
             case .spanish: "Español"
+            case .french: "Français"
+            case .german: "Deutsch"
+            case .italian: "Italiano"
+            case .portuguese: "Português"
             }
         }
     }
@@ -39,18 +47,18 @@ enum PackCatalog {
     }
 
     static func packs(for preset: Preset, language: Language?) -> [PublishedPack] {
-        let hasLargerEnglishWikipedia = entries.contains {
-            $0.isBulkEligible && $0.pack.id == "wikipedia-en-top-nopic"
+        let selected = entries.filter { entry in
+            entry.isDefault && (language == nil || entry.language == language)
+                && (preset == .all || entry.isBulkEligible)
         }
-        return entries.filter { entry in
-            guard entry.isDefault, language == nil || entry.language == language else { return false }
-            if preset != .all && !entry.isBulkEligible { return false }
+        let replaced = Set(selected.compactMap(\.recommendedInsteadOf))
+        return selected.filter { entry in
             switch preset {
             case .essentials:
                 return entry.section == .essentials
             case .recommended:
-                if entry.pack.id == "wikipedia-en-simple-mini" && hasLargerEnglishWikipedia { return false }
-                return entry.section == .essentials || entry.pack.id == "wikipedia-en-top-nopic"
+                if replaced.contains(entry.pack.id) { return false }
+                return entry.section == .essentials || entry.recommendedInsteadOf != nil
                     || entry.pack.id == "ifixit-en-all"
             case .all:
                 return true
@@ -70,6 +78,7 @@ enum PackCatalog {
         let usesPDFDirectory: Bool
         let allowsArchiveSharing: Bool
         let bundledStandardCopy: Bool?
+        let recommendedInsteadOf: String?
 
         var id: String { pack.editionKey }
         var isBulkEligible: Bool { isDefault && individualDownloadOnly != true }
@@ -89,7 +98,8 @@ enum PackCatalog {
                                      sizeEstimate: 2_097_152, attribution: "Synthetic simulator fixture")
             return [Entry(pack: pack, section: .essentials, language: .english, isDefault: true,
                           individualDownloadOnly: nil, detail: nil, termsURL: nil, fallbackMirror: nil,
-                          usesPDFDirectory: false, allowsArchiveSharing: false, bundledStandardCopy: nil)]
+                          usesPDFDirectory: false, allowsArchiveSharing: false, bundledStandardCopy: nil,
+                          recommendedInsteadOf: nil)]
         }
         #endif
         return (try? bundled.get()) ?? []
@@ -123,6 +133,16 @@ enum PackCatalog {
         guard !entries.isEmpty, Set(entries.map(\.id)).count == entries.count,
               Set(defaults) == series, defaults.count == series.count,
               entries.allSatisfy(hasValidMetadata) else {
+            throw CatalogError.invalidMetadata
+        }
+        let choices = Dictionary(uniqueKeysWithValues: entries.filter(\.isDefault).map { ($0.pack.id, $0) })
+        let replacements = entries.filter(\.isDefault).compactMap(\.recommendedInsteadOf)
+        guard Set(replacements).count == replacements.count, entries.allSatisfy({ entry in
+            guard let compact = entry.recommendedInsteadOf else { return true }
+            guard let original = choices[compact] else { return false }
+            return (!entry.isDefault || entry.isBulkEligible) && entry.section == .extended && original.isBulkEligible
+                && original.section == .essentials && original.language == entry.language
+        }) else {
             throw CatalogError.invalidMetadata
         }
         return entries
