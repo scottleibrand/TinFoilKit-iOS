@@ -624,6 +624,109 @@ final class LibraryAndMapsTests: XCTestCase {
                                           export: (destination: "Portable Export Destination", edition: "portland-2026-11-21"))
     }
 
+    func testImportsAndExportsOfflineKitThroughFiles() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use the dedicated simulator for portable kit fixture installs.")
+        #else
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TFK_TEST_PORTABLE_KIT_FILES"] == "1",
+                          "Stage Portable Mixed Fixture and Portable Export Destination in the simulator's Documents folder.")
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
+        app.launch()
+        app.tabBars.buttons["Library"].tap()
+
+        let readiness = app.buttons["Offline readiness"]
+        XCTAssertTrue(readiness.waitForExistence(timeout: 10))
+        readiness.tap()
+        let setupButton = app.buttons["Set up offline"]
+        XCTAssertTrue(setupButton.waitForExistence(timeout: 8))
+        setupButton.tap()
+        let setup = app.navigationBars["Offline setup"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 8))
+
+        let installKit = app.buttons["Install offline kit from Files"]
+        XCTAssertTrue(installKit.waitForExistence(timeout: 8))
+        installKit.tap()
+        let chooseFolder = app.buttons["Choose folder"]
+        XCTAssertTrue(chooseFolder.waitForExistence(timeout: 8))
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: chooseFolder)], timeout: 10)
+        chooseFolder.tap()
+        try pickRegionalFolder("Portable Mixed Fixture", marker: "Portland Bundle", requiresFixture: true, in: app)
+
+        let starterTitle = "Tinfoil Kit Offline Starter"
+        let regionTitle = "Portland area"
+        let starter = portableKitToggle(starterTitle, in: app)
+        let portland = portableKitToggle(regionTitle, in: app)
+        XCTAssertTrue(starter.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(portland.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(portland.isEnabled, "Remove the previous fixture Portland edition before running this test.")
+        let expectedInstalls = starter.isEnabled ? 2 : 1
+        let install = app.buttons["Install selected content"]
+        for _ in 0..<3 where !install.isHittable { app.swipeUp() }
+        XCTAssertTrue(install.isEnabled)
+        install.tap()
+        let completed = app.staticTexts["Installed \(expectedInstalls) of \(expectedInstalls) selected items."]
+        XCTAssertTrue(completed.waitForExistence(timeout: 45), app.debugDescription)
+        XCTAssertFalse(portland.isEnabled)
+        XCTAssertFalse(starter.isEnabled)
+
+        app.navigationBars["Install from Files"].buttons.firstMatch.tap()
+        let exportKit = app.buttons["Export offline kit to Files"]
+        XCTAssertTrue(exportKit.waitForExistence(timeout: 8))
+        exportKit.tap()
+        XCTAssertTrue(portableKitToggle(starterTitle, in: app).waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(portableKitToggle(regionTitle, in: app).waitForExistence(timeout: 8), app.debugDescription)
+        let chooseDestination = app.buttons["Choose destination"]
+        for _ in 0..<4 where !chooseDestination.isHittable { app.swipeUp() }
+        XCTAssertTrue(chooseDestination.isEnabled)
+        chooseDestination.tap()
+        try pickRegionalFolder("Portable Export Destination", marker: "keep", requiresFixture: true, in: app)
+        let saved = app.alerts["Offline kit saved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 45), app.debugDescription)
+        XCTAssertTrue(saved.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("Tinfoil Kit Offline Kit") })
+        saved.buttons["OK"].tap()
+
+        app.navigationBars["Export offline kit"].buttons.firstMatch.tap()
+        setup.buttons["Done"].tap()
+        app.navigationBars["Offline readiness"].buttons.firstMatch.tap()
+        removePortablePortlandFixture(from: app)
+        #endif
+    }
+
+    private func portableKitToggle(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
+    private func removePortablePortlandFixture(from app: XCUIApplication) {
+        app.tabBars.buttons["Map"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        let mapMenu = app.buttons["Import map data"]
+        XCTAssertTrue(mapMenu.waitForExistence(timeout: 10))
+        mapMenu.tap()
+        app.buttons["Installed regional bundles"].tap()
+        let installed = app.staticTexts["Portland area"]
+        XCTAssertTrue(installed.waitForExistence(timeout: 8))
+        let removeButtons = app.buttons.matching(identifier: "Remove regional bundle")
+        for index in 0..<removeButtons.count {
+            let remove = removeButtons.element(boundBy: index)
+            for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
+            guard remove.isHittable else { continue }
+            remove.tap()
+            let confirm = app.buttons["Remove Portland area"]
+            if confirm.waitForExistence(timeout: 2) {
+                confirm.tap()
+                XCTAssertTrue(installed.waitForNonExistence(timeout: 8))
+                return
+            }
+            app.buttons["Cancel"].tap()
+        }
+        XCTFail("No removal action matched the installed Portland fixture.")
+    }
+
     func testImportsAndRemovesRegionalBasemapFromFiles() throws {
         try verifyRegionalBundleFromFiles(folderName: "Synthetic Regional Map Fixture", region: "Synthetic region",
                                           attribution: "Tinfoil Kit synthetic basemap fixture")

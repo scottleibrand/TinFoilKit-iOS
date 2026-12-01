@@ -45,6 +45,19 @@ struct OfflineSetupView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Use Files") {
+                    NavigationLink {
+                        PortableLibraryView(downloads: packs)
+                    } label: {
+                        Label("Install offline kit from Files", systemImage: "folder")
+                    }
+                    NavigationLink {
+                        PortableKitExportView()
+                    } label: {
+                        Label("Export offline kit to Files", systemImage: "square.and.arrow.up")
+                    }
+                }
+                .disabled(region.isRunning)
                 libraryChoices
                 regionChoices
                 if DownloadedLanguageModel.isSupported { modelChoices }

@@ -119,7 +119,7 @@ final class OfflineSetupRegion: ObservableObject {
         }
     }
 
-    private static func selectBasemap(of bundle: RegionalBundleStorage.Installed, in storage: MapStorage) async -> String? {
+    static func selectBasemap(of bundle: RegionalBundleStorage.Installed, in storage: MapStorage) async -> String? {
         guard bundle.manifest.assets.basemap != nil else { return nil }
         do {
             let id = OfflineMap.regionalID(bundle.id)

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct RegionalBundleManifest: Codable, Equatable, Sendable {
@@ -85,7 +86,7 @@ struct RegionalBundleManifest: Codable, Equatable, Sendable {
     let licenseURL: URL
     let assets: Assets
 
-    static func read(from file: URL) throws -> Self {
+    static func read(from file: URL, matchingSHA256: String? = nil) throws -> Self {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         guard file.isFileURL, let values = try? file.resourceValues(forKeys: keys),
               values.isRegularFile == true, values.isSymbolicLink == false,
@@ -95,6 +96,7 @@ struct RegionalBundleManifest: Codable, Equatable, Sendable {
         }
         defer { try? input.close() }
         guard let data = try input.read(upToCount: maximumManifestBytes + 1), data.count == size,
+              matchingSHA256.map({ SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == $0 }) ?? true,
               let manifest = try? JSONDecoder().decode(Self.self, from: data) else {
             throw Error.invalidManifest
         }
