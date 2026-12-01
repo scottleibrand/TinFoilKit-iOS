@@ -38,7 +38,7 @@ struct PacksView: View {
                 }
             }
             Section {
-                Text("Essentials includes compact references. Recommended adds repair guides and a larger English Wikipedia selection. Download all includes all current catalog packs in the selected languages. Bulk downloads use Wi-Fi.")
+                Text("Essentials includes compact references. Recommended uses larger Wikipedia selections and includes repair guides where available. Download all includes all current catalog packs in the selected languages. Bulk downloads use Wi-Fi.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if let error = PackCatalog.loadError {

@@ -203,6 +203,7 @@
     "usesPDFDirectory": false,
     "allowsArchiveSharing": false,
     "detail": "Search full articles from a selection of English Wikipedia without images.",
+    "recommendedInsteadOf": "wikipedia-en-simple-mini",
     "termsURL": "https://en.wikipedia.org/wiki/Wikipedia:Copyrights"
   },
   {
@@ -316,6 +317,182 @@
     "fallbackMirror": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_es_top_mini_2026-10.zim",
     "detail": "Consulta las introducciones y fichas de una selección de artículos populares en español.",
     "termsURL": "https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-es-top-nopic",
+      "title": "Wikipedia destacada en español (solo texto)",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_es_top_nopic_2026-10.zim",
+      "sha256": "88a4cf19f77552b001c8daef26ec760bb70f65869d08808a0679500426274822",
+      "sizeEstimate": 1209173292,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "es",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_es_top_nopic_2026-10.zim",
+    "detail": "Lee artículos completos y sin imágenes de una selección de Wikipedia en español.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content",
+    "recommendedInsteadOf": "wikipedia-es-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-fr-top-mini",
+      "title": "Sélection de Wikipédia en français",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_fr_top_mini_2026-10.zim",
+      "sha256": "a594af26ade685ada0ee8f954ec0c3f15af80afd3e2b5effe982380ffdd6afd6",
+      "sizeEstimate": 153149709,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "fr",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_fr_top_mini_2026-10.zim",
+    "detail": "Consultez les introductions et infoboxes d’une sélection d’articles en français.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-fr-top-nopic",
+      "title": "Sélection de Wikipédia en français (texte intégral)",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_fr_top_nopic_2026-10.zim",
+      "sha256": "7b7da073fe62c73378719568555ed5bcbb484164e45f16e1a5051c8b5e6764ad",
+      "sizeEstimate": 1481903360,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "fr",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_fr_top_nopic_2026-10.zim",
+    "detail": "Lisez les articles complets sans images d’une sélection de Wikipédia en français.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content",
+    "recommendedInsteadOf": "wikipedia-fr-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-de-top-mini",
+      "title": "Auswahl der deutschsprachigen Wikipedia",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_de_top_mini_2026-10.zim",
+      "sha256": "4ce9bfd5140d811535c2f0d7bdc84b3dbb6d01d7a6f4f111d8d0f2e8e815bcef",
+      "sizeEstimate": 136444709,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "de",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_de_top_mini_2026-10.zim",
+    "detail": "Lies Einleitungen und Infoboxen ausgewählter deutschsprachiger Artikel.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-de-top-nopic",
+      "title": "Auswahl der deutschsprachigen Wikipedia (Volltext)",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_de_top_nopic_2026-10.zim",
+      "sha256": "e2c687c07d6729a18502ce6f4a4244e4511588d29d23aeec71efe1acf854d8ef",
+      "sizeEstimate": 1277264387,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "de",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_de_top_nopic_2026-10.zim",
+    "detail": "Lies ausgewählte deutschsprachige Artikel in voller Länge ohne Bilder.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content",
+    "recommendedInsteadOf": "wikipedia-de-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-it-top-mini",
+      "title": "Selezione di Wikipedia in italiano",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_it_top_mini_2026-10.zim",
+      "sha256": "6bf9a19356bfe23f079877c2c4ebd6c3a7b2659a2683bd0f86324777464a122f",
+      "sizeEstimate": 119269753,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "it",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_it_top_mini_2026-10.zim",
+    "detail": "Consulta le introduzioni e le schede di una selezione di voci in italiano.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-it-top-nopic",
+      "title": "Selezione di Wikipedia in italiano (solo testo)",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_it_top_nopic_2026-10.zim",
+      "sha256": "7a2a0dff796e62c3473eb7ffc6f4ee661bcee3706ec61618a855a2adc40c4843",
+      "sizeEstimate": 941812270,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "it",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_it_top_nopic_2026-10.zim",
+    "detail": "Leggi le voci complete senza immagini di una selezione di Wikipedia in italiano.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content",
+    "recommendedInsteadOf": "wikipedia-it-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-pt-top-mini",
+      "title": "Seleção da Wikipédia em português",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_pt_top_mini_2026-10.zim",
+      "sha256": "63fef8a1584c5729580ea13e1c3ae7f6b2f7cbb8421fe3fa80f0e9e9f9cb855c",
+      "sizeEstimate": 152962448,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "pt",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_pt_top_mini_2026-10.zim",
+    "detail": "Consulte as introduções e fichas de uma seleção de artigos em português.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-pt-top-nopic",
+      "title": "Seleção da Wikipédia em português (só texto)",
+      "version": "2026-10",
+      "source": "https://ftp.fau.de/kiwix/zim/wikipedia/wikipedia_pt_top_nopic_2026-10.zim",
+      "sha256": "c37790d98fe5d7689c64faedff7ab457c4d894d10c8fbe51cf897e00df992a3d",
+      "sizeEstimate": 1095015424,
+      "attribution": "Wikipedia contributors · Text CC BY-SA 4.0 · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "pt",
+    "isDefault": true,
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_pt_top_nopic_2026-10.zim",
+    "detail": "Leia os artigos completos, sem imagens, de uma seleção da Wikipédia em português.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use#7._Licensing_of_Content",
+    "recommendedInsteadOf": "wikipedia-pt-top-mini"
   },
   {
     "pack": {
