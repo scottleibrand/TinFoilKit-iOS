@@ -6,6 +6,38 @@ final class LibraryAndMapsTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testHouseholdHostCanTurnFamilyEditingOffDuringAShare() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")
+        #else
+        let app = XCUIApplication()
+        app.launchEnvironment["TFK_TEST_HOUSEHOLD_LOOPBACK"] = "1"
+        app.launch()
+        app.tabBars.buttons["Household"].tap()
+        let sharing = app.buttons["Share on local network"]
+        for _ in 0..<4 where !sharing.isHittable { app.swipeUp() }
+        sharing.tap()
+        let notes = app.switches["Notes"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        notes.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(notes.value as? String, "1")
+        let editing = app.switches["Let family edit shared notes and pins"]
+        for _ in 0..<4 where !editing.isHittable { app.swipeUp() }
+        XCTAssertEqual(editing.value as? String, "0")
+        editing.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(editing.value as? String, "1")
+        let start = app.buttons["Start sharing"]
+        for _ in 0..<3 where !start.isHittable { app.swipeUp() }
+        start.tap()
+        XCTAssertTrue(app.buttons["Stop sharing"].waitForExistence(timeout: 12))
+        for _ in 0..<4 where !editing.isHittable { app.swipeDown() }
+        XCTAssertEqual(editing.value as? String, "1")
+        editing.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(editing.value as? String, "0")
+        XCTAssertTrue(app.buttons["Stop sharing"].exists)
+        #endif
+    }
+
     func testHouseholdHostCanCancelOneInvitation() throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")

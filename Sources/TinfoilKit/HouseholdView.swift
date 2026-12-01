@@ -71,7 +71,8 @@ struct HouseholdView: View {
                         Label("Print the essentials", systemImage: "printer")
                     }
                     NavigationLink {
-                        HouseholdShareView(snapshot: printableSnapshot, canAcceptGuestProposals: household.loadError == nil) { note in
+                        HouseholdShareView(snapshot: printableSnapshot, household: household,
+                                           prepareFamilyEditing: saveDraft) { note in
                             try saveDraft()
                             try household.appendGuestNote(note)
                         } saveGuestPin: { pin in

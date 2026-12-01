@@ -53,6 +53,7 @@ jobs:
           bash Scripts/verify-apple-candidate.sh "$SIMULATOR_UDID" "$RUNNER_TEMP/apple-preview" \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdNotesSurviveSwitchingTabsAndRelaunch \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdHostCanCancelOneInvitation \
+            --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdHostCanTurnFamilyEditingOffDuringAShare \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testOfflineChatOpensFromAskOptions \
             --ui-test TinfoilKitUITests/OfflineReadinessTests
 

@@ -249,10 +249,179 @@ enum VerifyHouseholdSharing {
                 try await Task.sleep(for: .milliseconds(50))
             } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
                 print("Verified invitation redemption, independent browser access, guest revocation, GPX, proposal review, expiry, and manual stop.")
+                try await verifyFamilyEditing(at: loopback)
                 return
             }
         }
         fatalError("An explicitly stopped link still worked")
+    }
+
+    @MainActor private static func verifyFamilyEditing(at address: HouseholdShareAddress) async throws {
+        let files = FileManager.default
+        let output = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: output, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: output) }
+        let sharedPin = HouseholdPlace(name: "Shared meeting place", latitude: 47, longitude: -122)
+        let privatePin = HouseholdPlace(name: "Private fuel cache", latitude: 48, longitude: -123)
+        let home = HouseholdPlace(name: "Private home", latitude: 49, longitude: -124)
+        let storeFile = output.appendingPathComponent("family-editing.json")
+        let store = HouseholdStore(file: storeFile)
+        try store.restore(HouseholdSnapshot(notes: "Original note", home: home, pins: [sharedPin, privatePin]))
+        let shared = HouseholdSnapshot(notes: "Original note", pins: [sharedPin])
+        let editor = HouseholdFamilyEditing(store: store, snapshot: shared, includesNotes: true,
+                                            includesPins: true, enabled: false)
+        let policy = EditingPolicy(editor)
+        let (events, emitter) = AsyncStream<HouseholdShareServer.Event>.makeStream()
+        let server = try HouseholdShareServer(address: address, page: HouseholdSharePage(snapshot: shared), lifetime: 60,
+                                             familyEditing: .init(page: {
+            let (snapshot, form) = policy.editor.view()
+            return HouseholdSharePage(snapshot: snapshot, familyForm: form)
+        }, apply: { policy.editor.apply($0) })) { emitter.yield($0) }
+        let aliceBrowser = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        let bobBrowser = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        let outsider = URLSession(configuration: .ephemeral)
+        defer {
+            server.stop()
+            aliceBrowser.invalidateAndCancel()
+            bobBrowser.invalidateAndCancel()
+            outsider.invalidateAndCancel()
+        }
+        var iterator = events.makeAsyncIterator()
+        server.start()
+        guard case let .listening(link) = await iterator.next() else { fatalError("Could not start family sharing") }
+        server.invite(name: "Alice")
+        let alice = await nextInvitation(&iterator, named: "Alice")
+        _ = try await redeem(requiredInvitation(alice), in: aliceBrowser, at: link)
+        _ = await nextRoster(&iterator)
+        server.invite(name: "Bob")
+        let bob = await nextInvitation(&iterator, named: "Bob")
+        _ = try await redeem(requiredInvitation(bob), in: bobBrowser, at: link)
+        _ = await nextRoster(&iterator)
+
+        let disabledPage = try await familyPage(in: aliceBrowser, at: link)
+        precondition(!disabledPage.contains("data-revision="))
+        editor.enabled = true
+        let alicePage = try await familyPage(in: aliceBrowser, at: link)
+        let bobPage = try await familyPage(in: bobBrowser, at: link)
+        let firstRevision = familyRevision(in: alicePage)
+        precondition(firstRevision == familyRevision(in: bobPage))
+        precondition(alicePage.contains("Original note") && alicePage.contains(sharedPin.name))
+        precondition(!alicePage.contains(privatePin.name) && !alicePage.contains(home.name))
+
+        let notes = ["revision": firstRevision.uuidString, "operation": "notes", "notes": "Alice checked in"]
+        try await familyEdit(notes, expecting: 404, in: outsider, at: link)
+        try await familyEdit(notes, expecting: 404, in: aliceBrowser, at: link, marked: false)
+        try await familyEdit(notes, expecting: 404, in: aliceBrowser, at: link, origin: "https://example.invalid")
+        try await familyEdit(notes, expecting: 200, in: aliceBrowser, at: link)
+        try await familyEdit(["revision": firstRevision.uuidString, "operation": "notes", "notes": "Bob's stale edit"],
+                             expecting: 409, in: bobBrowser, at: link)
+        precondition(store.snapshot.notes == "Alice checked in")
+
+        let updatedBobPage = try await familyPage(in: bobBrowser, at: link)
+        precondition(updatedBobPage.contains("Alice checked in"))
+        let currentRevision = familyRevision(in: updatedBobPage)
+        precondition(currentRevision != firstRevision)
+        try await familyEdit(["revision": currentRevision.uuidString, "operation": "removePin", "pinID": privatePin.id.uuidString],
+                             expecting: 403, in: bobBrowser, at: link)
+        let newPin: [String: Any] = ["name": "Water pickup", "note": "Bring a jug", "latitude": 47.5, "longitude": -122.5]
+        var invalidPin = newPin
+        invalidPin["latitude"] = 100
+        try await familyEdit(["revision": currentRevision.uuidString, "operation": "addPin", "pin": invalidPin],
+                             expecting: 400, in: bobBrowser, at: link)
+        try await familyEdit(["revision": currentRevision.uuidString, "operation": "addPin", "pin": newPin],
+                             expecting: 200, in: bobBrowser, at: link)
+        guard let added = store.snapshot.pins.first(where: { $0.name == "Water pickup" }) else {
+            fatalError("Family edit did not add a pin")
+        }
+        let postAddPage = try await familyPage(in: aliceBrowser, at: link)
+        precondition(postAddPage.contains(added.name) && postAddPage.contains(added.note))
+
+        var movedPin = newPin
+        movedPin["latitude"] = 47.25
+        try await familyEdit(["revision": familyRevision(in: postAddPage).uuidString, "operation": "updatePin",
+                              "pinID": added.id.uuidString, "pin": movedPin],
+                             expecting: 200, in: aliceBrowser, at: link)
+        precondition(store.snapshot.pins.first(where: { $0.id == added.id })?.latitude == 47.25)
+        let postUpdatePage = try await familyPage(in: bobBrowser, at: link)
+        try await familyEdit(["revision": familyRevision(in: postUpdatePage).uuidString, "operation": "removePin",
+                              "pinID": added.id.uuidString], expecting: 200, in: bobBrowser, at: link)
+        precondition(store.snapshot.pins == [sharedPin, privatePin] && store.snapshot.home == home)
+
+        let beforeOptOut = try await familyPage(in: bobBrowser, at: link)
+        editor.enabled = false
+        let cachedEdit = ["revision": familyRevision(in: beforeOptOut).uuidString, "operation": "notes", "notes": "Disabled edit"]
+        try await familyEdit(cachedEdit, expecting: 403, in: aliceBrowser, at: link)
+        try await familyEdit(cachedEdit, expecting: 403, in: bobBrowser, at: link)
+        let afterOptOut = try await familyPage(in: bobBrowser, at: link)
+        precondition(!afterOptOut.contains("data-revision="))
+
+        editor.enabled = true
+        server.revokeGuest(alice.id)
+        let remainingGuests = await nextRoster(&iterator)
+        precondition(remainingGuests.map(\.id) == [bob.id])
+        let resumedPage = try await familyPage(in: bobBrowser, at: link)
+        let resumedRevision = familyRevision(in: resumedPage)
+        precondition(resumedRevision != familyRevision(in: beforeOptOut))
+        let finalEdit = ["revision": resumedRevision.uuidString, "operation": "notes", "notes": "Bob checked in"]
+        try await familyEdit(finalEdit, expecting: 404, in: aliceBrowser, at: link)
+
+        // A directory at the fixture's data path prevents the atomic write even as the test owner.
+        let savedFile = output.appendingPathComponent("family-editing.saved.json")
+        try files.moveItem(at: storeFile, to: savedFile)
+        try files.createDirectory(at: storeFile, withIntermediateDirectories: false)
+        try Data().write(to: storeFile.appendingPathComponent("keep"))
+        try await familyEdit(finalEdit, expecting: 503, in: bobBrowser, at: link)
+        precondition(store.snapshot.notes == "Alice checked in")
+        try files.removeItem(at: storeFile)
+        try files.moveItem(at: savedFile, to: storeFile)
+        try await familyEdit(finalEdit, expecting: 200, in: bobBrowser, at: link)
+        let persisted = HouseholdStore(file: storeFile).snapshot
+        precondition(persisted.notes == "Bob checked in" && persisted.home == home && persisted.pins == [sharedPin, privatePin])
+
+        policy.editor = HouseholdFamilyEditing(store: store, snapshot: HouseholdSnapshot(pins: [sharedPin]),
+                                               includesNotes: false, includesPins: true, enabled: true)
+        let pinsOnly = try await familyPage(in: bobBrowser, at: link)
+        precondition(!pinsOnly.contains(persisted.notes) && !pinsOnly.contains("data-operation=\"notes\""))
+        try await familyEdit(["revision": familyRevision(in: pinsOnly).uuidString, "operation": "notes", "notes": "Hidden edit"],
+                             expecting: 403, in: bobBrowser, at: link)
+        precondition(store.snapshot.notes == persisted.notes)
+        print("Verified two-browser family editing, conflict recovery, pin CRUD, server-side opt-out, private fields, revocation, and failed-write recovery.")
+    }
+
+    @MainActor private final class EditingPolicy {
+        var editor: HouseholdFamilyEditing
+
+        init(_ editor: HouseholdFamilyEditing) {
+            self.editor = editor
+        }
+    }
+
+    private static func familyPage(in browser: URLSession, at link: URL) async throws -> String {
+        let (data, response) = try await browser.data(from: link)
+        precondition((response as? HTTPURLResponse)?.statusCode == 200)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func familyRevision(in html: String) -> UUID {
+        guard let attribute = html.range(of: "data-revision=\""),
+              let end = html[attribute.upperBound...].firstIndex(of: "\""),
+              let revision = UUID(uuidString: String(html[attribute.upperBound..<end])) else {
+            fatalError("Missing family editor revision")
+        }
+        return revision
+    }
+
+    private static func familyEdit(_ fields: [String: Any], expecting status: Int, in browser: URLSession,
+                                   at link: URL, marked: Bool = true, origin: String? = nil) async throws {
+        var request = URLRequest(url: link)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        if marked { request.setValue("1", forHTTPHeaderField: "X-Tinfoil-Family-Edit") }
+        let (data, response) = try await browser.data(for: request)
+        let actual = (response as? HTTPURLResponse)?.statusCode
+        precondition(actual == status, "Expected family edit HTTP \(status), got \(actual ?? 0): \(String(decoding: data, as: UTF8.self))")
     }
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
