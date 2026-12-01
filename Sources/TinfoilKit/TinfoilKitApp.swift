@@ -50,6 +50,7 @@ struct TinfoilKitApp: App {
                 ActiveDownloadsBanner(packs: packs)
             }
             .task { await packs.restore() }
+            .task { await RegionalDownloadController.shared.refresh() }
             .task(id: packs.installedRevision) { await indexing.refresh() }
             .onChange(of: indexing.hasPendingIndexes) { LibraryIndexingLifecycle.shared.scheduleIfNeeded() }
             .onChange(of: scenePhase, initial: true) { deferredAsk.setForeground(scenePhase == .active) }

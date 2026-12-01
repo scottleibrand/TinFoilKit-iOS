@@ -220,7 +220,7 @@ struct PortableLibraryView: View {
             }
             current = nil
             if let firstRegion {
-                mapNotice = await OfflineSetupRegion.selectBasemap(of: firstRegion, in: MapStorage())
+                mapNotice = await RegionalDownloadController.selectBasemap(of: firstRegion, in: MapStorage())
                 NotificationCenter.default.post(name: .offlineSetupRegionalBundleInstalled, object: nil)
             }
             if Task.isCancelled {

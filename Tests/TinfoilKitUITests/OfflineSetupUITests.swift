@@ -112,7 +112,60 @@ final class OfflineSetupUITests: XCTestCase {
         )
         wait(for: [installed], timeout: 25)
         app.navigationBars["Offline setup"].buttons["Done"].tap()
+        verifySyntheticRegionInMap(in: app)
+    }
 
+    func testRegionalDownloadContinuesAcrossTabsAndResumesFromDownloads() throws {
+        guard let configuration = ProcessInfo.processInfo.environment["TFK_REGIONAL_GLOBAL_FIXTURE"] else {
+            throw XCTSkip("Pass the --hold-first-transfer HTTPS fixture configuration in TEST_RUNNER_TFK_REGIONAL_GLOBAL_FIXTURE.")
+        }
+        let fixture = try JSONDecoder().decode(RegionFixture.self, from: Data(configuration.utf8))
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments + fixture.arguments
+        app.launch()
+        openSetup(in: app)
+        set(false, on: app.switches["setup-books"])
+        setOptionalModel(false, in: app)
+        selectRegion("Synthetic region", in: app)
+
+        let start = app.buttons["setup-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        let setupDone = app.navigationBars["Offline setup"].buttons["Done"]
+        XCTAssertTrue(setupDone.isEnabled, "The regional download must be able to continue after leaving setup.")
+        setupDone.tap()
+
+        app.tabBars.buttons["Ask"].tap()
+        let banner = app.buttons["active-downloads-banner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertEqual(banner.label, "Synthetic region")
+        let receiving = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value ENDSWITH %@", "%"), object: banner
+        )
+        wait(for: [receiving], timeout: 12)
+        banner.tap()
+
+        let pause = app.buttons["global-pause-region"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        XCTAssertTrue(pause.isEnabled)
+        pause.tap()
+        let resume = app.buttons["global-resume-region"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        app.navigationBars["Downloads"].buttons["Done"].tap()
+
+        app.tabBars.buttons["Household"].tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 10), "The paused regional download should still be reachable.")
+        XCTAssertEqual(banner.label, "Synthetic region")
+        banner.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        resume.tap()
+        app.navigationBars["Downloads"].buttons["Done"].tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 25), "The fixture requires a valid range request to finish.")
+        verifySyntheticRegionInMap(in: app)
+    }
+
+    private func verifySyntheticRegionInMap(in app: XCUIApplication) {
         app.tabBars.buttons["Map"].tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let denyLocation = springboard.alerts.buttons.matching(
@@ -120,7 +173,7 @@ final class OfflineSetupUITests: XCTestCase {
         ).firstMatch
         if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
         let credit = app.descendants(matching: .any)["Tinfoil Kit synthetic basemap fixture"].firstMatch
-        XCTAssertTrue(credit.waitForExistence(timeout: 15), "Map should show the bundle installed in setup.")
+        XCTAssertTrue(credit.waitForExistence(timeout: 15), "Map should show the downloaded bundle.")
 
         app.buttons["Import map data"].tap()
         app.buttons["Installed regional bundles"].tap()
