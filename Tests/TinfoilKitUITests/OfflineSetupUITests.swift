@@ -148,6 +148,10 @@ final class OfflineSetupUITests: XCTestCase {
         let banner = app.buttons["active-downloads-banner"]
         XCTAssertTrue(banner.waitForExistence(timeout: 10))
         XCTAssertEqual(banner.label, "Download test archive")
+        let receiving = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value ENDSWITH %@", "%"), object: banner
+        )
+        wait(for: [receiving], timeout: 12)
         banner.tap()
         app.buttons["Pause"].tap()
         XCTAssertTrue(app.buttons["pack-download-download-test-1"].waitForExistence(timeout: 10))

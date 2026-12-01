@@ -122,6 +122,8 @@ struct OfflineSetupView: View {
                 if let selectedRegion {
                     if region.isInstalled(selectedRegion) {
                         Label("Installed", systemImage: "checkmark.circle")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Regional bundle installed")
                             .accessibilityIdentifier("setup-region-status")
                     } else if !region.isRunning {
                         LabeledContent("Download size", value: formatted(selectedRegion.byteCount))
