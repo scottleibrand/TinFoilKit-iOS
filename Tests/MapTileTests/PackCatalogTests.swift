@@ -60,6 +60,9 @@ final class PackCatalogTests: XCTestCase {
         let page = HouseholdSharePage(snapshot: HouseholdSnapshot(), publicReferences: [selected])
         let html = String(decoding: page.body, as: UTF8.self)
         XCTAssertTrue(html.contains(selected.title))
+        XCTAssertTrue(html.contains("data-reference-passage>If the ground is shaking"))
+        XCTAssertTrue(html.contains("https://www.cdc.gov/earthquakes/safety/stay-safe-after-an-earthquake.html"))
+        XCTAssertFalse(html.contains("data-reference-passage>License and credits"))
         XCTAssertFalse(html.contains("offline-starter-prepare-offline"))
     }
 

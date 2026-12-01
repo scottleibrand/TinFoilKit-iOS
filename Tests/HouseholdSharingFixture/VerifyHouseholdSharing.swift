@@ -16,6 +16,7 @@ enum VerifyHouseholdSharing {
         let withoutHome = HouseholdSharePage(snapshot: HouseholdSnapshot(pins: [pin]), directions: directions)
         precondition(!String(decoding: withoutHome.body, as: UTF8.self).contains("Turn onto"))
         let publicReferences = try verifyPublicReferences()
+        try verifyPublicWebReferences()
         let publicPage = HouseholdSharePage(snapshot: HouseholdSnapshot(), publicReferences: publicReferences,
                                             acceptsNotes: true, acceptsPins: true)
         let loopback = HouseholdShareAddress(interface: "lo0", host: "127.0.0.1", address: 0x7f000001, mask: UInt32.max)
@@ -553,6 +554,64 @@ enum VerifyHouseholdSharing {
             try mixed.body.write(to: output.appendingPathComponent("mixed-reference.html"))
         }
         return references
+    }
+
+    private static func verifyPublicWebReferences() throws {
+        let folder = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let editions = NearbyPublicWebEdition.editions
+        guard let water = editions.first(where: { $0.entry.id == "cdc-emergency-water-v1" }),
+              let food = editions.first(where: { $0.entry.id == "fda-power-outage-food-v1" }) else {
+            fatalError("Missing reviewed web editions")
+        }
+        func file(for edition: NearbyPublicWebEdition) -> URL {
+            URL(fileURLWithPath: "Resources/NearbyPublic/\(edition.entry.id).txt")
+        }
+        let waterBytes = try Data(contentsOf: file(for: water))
+        let received = NearbyPublicReference(entry: water.entry, directory: folder,
+                                             allowsHiding: true, availableCapacity: { _ in 1_000_000_000 })
+        let bundled = NearbyPublicReference(entry: food.entry, directory: folder, bundledFile: file(for: food))
+        precondition(HouseholdSharePublicReference.verified(from: [received]).isEmpty)
+        let stored = try received.receiveVerified(waterBytes)
+        precondition(stored)
+        let references = HouseholdSharePublicReference.verified(from: [received, bundled])
+        precondition(references.map(\.id) == [water.entry.id, food.entry.id])
+        precondition(references.first?.text == String(decoding: waterBytes, as: UTF8.self))
+
+        var tampered = waterBytes
+        tampered[tampered.startIndex] ^= 1
+        let tamperedFile = folder.appendingPathComponent("tampered-water.txt")
+        try tampered.write(to: tamperedFile)
+        let invalid = NearbyPublicReference(entry: water.entry, directory: folder.appendingPathComponent("invalid"),
+                                            bundledFile: tamperedFile)
+        let unlisted = NearbyPublicReference(
+            entry: .init(manifest: water.entry.manifest, title: "Unreviewed water title"),
+            directory: folder, bundledFile: file(for: water)
+        )
+        precondition(unlisted.loadVerified() != nil)
+        precondition(HouseholdSharePublicReference.verified(from: [invalid, unlisted]).isEmpty)
+
+        let selected = references.filter { $0.id == water.entry.id }
+        let selectedPage = HouseholdSharePage(snapshot: HouseholdSnapshot(), publicReferences: selected)
+        let html = String(decoding: selectedPage.body, as: UTF8.self)
+        precondition(html.contains(water.publisher) && html.contains(water.source.absoluteString))
+        precondition(html.contains("MIT License") && html.contains("CDC reuse policy"))
+        precondition(!html.contains(food.entry.title) && !html.contains(food.source.absoluteString))
+        precondition(html.contains("id=\"reference-cdc-emergency-water-v1-7\" data-reference-passage"))
+        precondition(!html.contains("id=\"reference-cdc-emergency-water-v1-1\" data-reference-passage"))
+        precondition(!html.contains("id=\"reference-cdc-emergency-water-v1-13\" data-reference-passage"))
+        precondition(!selectedPage.contentSecurityPolicy.contains("connect-src"))
+
+        try received.hideReceived()
+        precondition(HouseholdSharePublicReference.verified(from: [received]).isEmpty)
+        if let outputPath = CommandLine.arguments.dropFirst().first {
+            let output = URL(fileURLWithPath: outputPath, isDirectory: true)
+            try selectedPage.body.write(to: output.appendingPathComponent("selected-web-reference.html"))
+            let both = HouseholdSharePage(snapshot: HouseholdSnapshot(), publicReferences: references)
+            try both.body.write(to: output.appendingPathComponent("public-web-references.html"))
+        }
     }
 
     private static func noteRequest(_ body: String, at url: URL, marked: Bool = true) -> URLRequest {

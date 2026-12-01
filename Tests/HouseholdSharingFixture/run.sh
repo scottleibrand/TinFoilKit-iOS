@@ -14,7 +14,7 @@ xcrun swiftc -module-cache-path "$output/module-cache" -o "$output/verify" \
     Sources/TinfoilKit/Household.swift \
     Sources/TinfoilKit/HouseholdResource.swift \
     Sources/TinfoilKit/MapCoordinateText.swift \
-    Sources/TinfoilKit/Nearby{PublicManifest,PublicReference,PublicResume}.swift
+    Sources/TinfoilKit/Nearby{PublicManifest,PublicReference,PublicResume,PublicWebEdition}.swift
 "$output/verify" "$output"
 
 if command -v node >/dev/null; then
@@ -112,6 +112,25 @@ assert.match(searchSelected.ask('official source confirmed').feedback, /No match
 assert.match(searchBoth.ask('particular purpose warranty').feedback, /No matching quote/);
 assert.match(searchBoth.ask('meeting').feedback, /at least two topic words/);
 assert.match(loadSearch('mixed-reference.html').ask('secret pantry inventory').feedback, /No matching quote/);
+const water = 'How to Make Water Safe in an Emergency';
+const selectedWeb = loadSearch('selected-web-reference.html');
+assert.deepEqual(selectedWeb.filter(''), { titles: [water], hasStatus: false });
+const boil = selectedWeb.ask('rolling boil');
+assert.equal(boil.feedback, 'Matching quotes');
+assert.equal(boil.rows.length, 1);
+const [waterQuote, waterCitation] = boil.rows[0].children;
+assert.match(waterQuote.textContent, /rolling boil/);
+assert.equal(waterCitation.textContent, '[1] ' + water);
+assert.equal(waterCitation.href, '#reference-cdc-emergency-water-v1-7');
+assert.match(selectedWeb.ask('full freezer').feedback, /No matching quote/);
+assert.match(selectedWeb.ask('national environmental health').feedback, /No matching quote/);
+assert.match(selectedWeb.ask('particular purpose warranty').feedback, /No matching quote/);
+const allWeb = loadSearch('public-web-references.html');
+const freezer = allWeb.ask('full freezer');
+assert.equal(freezer.feedback, 'Matching quotes');
+assert.equal(freezer.rows.length, 1);
+assert.match(freezer.rows[0].children[0].textContent, /full freezer/);
+assert.equal(freezer.rows[0].children[1].href, '#reference-fda-power-outage-food-v1-6');
 console.log('Verified search and browser-only quotes with exact citations across selected public references.');
 JS
 fi

@@ -106,6 +106,38 @@ final class LibraryAndMapsTests: XCTestCase {
         #endif
     }
 
+    func testHouseholdHostCanShareOneVerifiedPublisherReference() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")
+        #else
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launchEnvironment["TFK_TEST_HOUSEHOLD_LOOPBACK"] = "1"
+        app.launch()
+        app.tabBars.buttons["Household"].tap()
+        let sharing = app.buttons["Share on local network"]
+        for _ in 0..<4 where !sharing.isHittable { app.swipeUp() }
+        sharing.tap()
+        let water = app.switches["How to Make Water Safe in an Emergency"]
+        let food = app.switches["Food Safety During Power Outages"]
+        for _ in 0..<4 where !food.isHittable { app.swipeUp() }
+        XCTAssertTrue(water.waitForExistence(timeout: 5))
+        XCTAssertEqual(water.value as? String, "0")
+        XCTAssertEqual(food.value as? String, "0")
+        water.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(water.value as? String, "1")
+        XCTAssertEqual(food.value as? String, "0")
+        let start = app.buttons["Start sharing"]
+        for _ in 0..<4 where !start.isHittable { app.swipeUp() }
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        let stop = app.buttons["Stop sharing"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 12))
+        stop.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        #endif
+    }
+
     func testDeferredQuestionSurvivesRelaunchWithoutAProviderKey() {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO"]
