@@ -341,6 +341,7 @@ private struct ArchiveWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        ArchiveCollapsibleSections.install(in: configuration.userContentController)
         configuration.setURLSchemeHandler(context.coordinator, forURLScheme: "zim")
 
         let view = WKWebView(frame: .zero, configuration: configuration)

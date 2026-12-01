@@ -36,6 +36,8 @@ On iOS 27 with a vision-capable Apple model, choose **Attach photo** in Offline 
 
 In an open article, use the archive back and forward buttons to retrace followed links, and **Find on page** to search the current article. In a PDF, use **Find in document** to jump between matches. Both reader searches work offline. Supported audio and video embedded in an installed archive can also play and seek offline, including media stored in XZ and Zstandard clusters.
 
+Use **Show section** and **Hide section** on expandable Wikipedia and Appropedia sections and tables. A link to an anchor inside a folded section opens the section. The reader supplies these controls locally while archive scripts stay off.
+
 Use **Add bookmark** in an article or PDF, then reopen it under **Library → Reading list**. The list also keeps recent reading and reopens PDFs on the page you were viewing. Clearing recent reading keeps your bookmarks.
 
 When local evidence is insufficient, use **Ask online** to search Google or copy the question and open ChatGPT, Claude, or Gemini without an API key. These results open outside Tinfoil Kit. To ask inside Tinfoil Kit, add a provider’s API key under **Ask options → Online providers**. The app sends the question after you choose a provider and keeps API keys in the device’s Keychain. Future offline searches can use saved GPT or Claude answers, citation details, and readable source copies when available. Gemini grounding stays in the online session because Google restricts indexing and reuse of grounded responses and links. [Google grounding terms](https://ai.google.dev/gemini-api/terms#grounding-with-google-search)
@@ -171,6 +173,8 @@ For the Ask-to-Map route UI test, install the synthetic routing graph built from
 For the regional bundle import UI test, copy a valid synthetic bundle folder named `Synthetic Regional Fixture` into the app’s Documents folder on the dedicated simulator. Set the dataset region to `Routing test fixture` when preparing the bundle. The test imports and removes that edition.
 
 Build the two [archive media fixtures](Tests/ArchiveMediaFixture/build.sh) with `ffmpeg` installed and stage them in the dedicated simulator’s Documents as `large-offline-media-zstd.zim` and `large-offline-media-xz.zim`. Run `MapTileTests/ArchiveMediaPlaybackTests` and `MapTileTests/ArchiveReadRangeTests` to check the offline reader with real WAV and MP4 files over 32 MiB.
+
+Build and stage `archive-collapsible-sections.zim` in the same Documents folder, then run `MapTileTests/ArchiveSectionsTests`. This checks table and block controls, navigation to a nested anchor, and disabled archive scripts in the production reader. Stage `wikipedia_en-simple_all_mini_2026-09.zim` to exercise a published article in the same suite. [Collapsible sections fixture](Tests/ArchiveSectionsFixture/build.sh)
 
 To exercise interrupted HTTPS downloads, use a dedicated simulator that trusts a test certificate for `127.0.0.1`. Run `python3 Tests/RegionalDownloadFixture/serve.py BUNDLE CERTIFICATE KEY CONFIGURATION` with the synthetic bundle and its test server certificate and key. Copy the generated configuration into the app’s Documents folder as `RegionalHTTPSFixture.json` and run `MapTileTests/RegionalBundleTransferTests/testResumesInterruptedHTTPSDownload`. Restart the server before each run.
 
