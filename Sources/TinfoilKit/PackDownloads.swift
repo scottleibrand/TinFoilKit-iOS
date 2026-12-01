@@ -157,6 +157,23 @@ final class PackDownloads: ObservableObject {
         case failed(String)
     }
 
+    struct CatalogUpdate: Identifiable {
+        let archive: InstalledArchive
+        let pack: PublishedPack
+
+        var id: String { pack.editionKey }
+    }
+
+    var catalogUpdates: [CatalogUpdate] {
+        let bySeries = Dictionary(grouping: installedPublisherArchives.values) { $0.pack?.id }
+        return bySeries.values.compactMap { editions -> CatalogUpdate? in
+            guard let archive = editions.max(by: {
+                ($0.pack?.version ?? "", $0.id.uuidString) < ($1.pack?.version ?? "", $1.id.uuidString)
+            }), let pack = availableUpdate(for: archive) else { return nil }
+            return CatalogUpdate(archive: archive, pack: pack)
+        }.sorted { ($0.archive.title, $0.id) < ($1.archive.title, $1.id) }
+    }
+
     var trackedDownloads: [(pack: PublishedPack, status: Status)] {
         knownPacks.compactMap { pack in
             guard let status = status(for: pack) else { return nil }
@@ -518,29 +535,23 @@ final class PackDownloads: ObservableObject {
     }
 
     func availableUpdate(for archive: InstalledArchive) -> PublishedPack? {
-        guard !restoring, let previous = archive.pack, !isRepairing(archive) else { return nil }
+        guard !restoring, let previous = archive.pack, !isRepairing(archive),
+              installedPublisherArchives[archive.id] == archive,
+              archive.replacesArchiveID.flatMap({ installedPublisherArchives[$0] }) == nil,
+              !installedPublisherArchives.values.contains(where: { $0.replacesArchiveID == archive.id })
+        else { return nil }
         guard !publisherDownloads.contains(where: { updateTarget($0.editionKey) == archive.id }) else { return nil }
         if let pending = Self.catalog.first(where: { updateTarget($0.editionKey) == archive.id }) {
             return canStart(pending) ? pending : nil
         }
         return Self.catalog.filter {
             $0.id == previous.id && previous.version < $0.version && updateTarget($0.editionKey) == nil
-        }.max { $0.version < $1.version }.flatMap { pack in
-            if case .installed = statuses[pack.editionKey] { return pack }
-            return canStart(pack) ? pack : nil
-        }
+        }.max { $0.version < $1.version }.flatMap { canStart($0) ? $0 : nil }
     }
 
     func update(_ archive: InstalledArchive, to replacement: PublishedPack) async throws {
         guard availableUpdate(for: archive) == replacement else { return }
         let key = replacement.editionKey
-        if case .installed = statuses[key] {
-            statuses[key] = .verifying
-            defer { statuses[key] = .installed }
-            try await library.installPack(replacement, from: transfer.downloadURL(key), replacing: archive.id)
-            installedRevision += 1
-            return
-        }
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         let wasPending = updateTarget(key) != nil
         if !wasPending {

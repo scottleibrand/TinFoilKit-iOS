@@ -343,7 +343,7 @@ final class LibraryAndMapsTests: XCTestCase {
         let outcome = app.descendants(matching: .any).matching(NSPredicate(
             format: "label IN %@", [
                 "Cancel check", "No installed books support an online edition check.",
-                "No newer editions found.", "Newer editions", "Couldn’t check"
+                "Kiwix returned no newer editions.", "Newer editions", "Couldn’t check"
             ]
         )).firstMatch
         XCTAssertTrue(outcome.waitForExistence(timeout: 10))
@@ -352,6 +352,29 @@ final class LibraryAndMapsTests: XCTestCase {
             cancel.tap()
             XCTAssertTrue(check.waitForExistence(timeout: 10))
         }
+    }
+
+    func testCatalogUpdateCanBeReviewedBeforeCheckingKiwix() throws {
+        guard let editionKey = ProcessInfo.processInfo.environment["TFK_TEST_CATALOG_UPDATE_EDITION_KEY"] else {
+            throw XCTSkip("Stage an older installed edition with a pinned catalog replacement.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        let contentPacks = app.buttons["Content packs"]
+        XCTAssertTrue(contentPacks.waitForExistence(timeout: 10))
+        contentPacks.tap()
+        let updateCheck = app.buttons["Check installed books for updates"]
+        XCTAssertTrue(updateCheck.waitForExistence(timeout: 5))
+        updateCheck.tap()
+        let offer = app.buttons["catalog-update-\(editionKey)"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 10), app.debugDescription)
+        offer.tap()
+        let dialog = app.sheets["Update offline archive?"]
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+        XCTAssertTrue(dialog.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "over Wi-Fi")).firstMatch.exists)
+        dialog.buttons["Cancel"].tap()
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
     }
 
     func testCatalogPackCanCheckForNewerPublisherEditions() {
