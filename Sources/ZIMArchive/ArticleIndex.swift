@@ -26,6 +26,11 @@ public struct ArchivePDFReference: Sendable {
     }
 }
 
+public enum ArchiveSearchMode: String, Sendable {
+    case fullText
+    case titlesOnly
+}
+
 public struct ArticleIndex: Sendable {
     public struct Match: Identifiable, Sendable {
         public var id: String { path }
@@ -55,6 +60,19 @@ public struct ArticleIndex: Sendable {
             (directory.appendingPathComponent(".articles-v1-in-progress.sqlite"), true, false)
         ]
     }
+    private var indexFiles: [URL] { [file, staging] + previousIndexes.map(\.file) }
+    private var storageFiles: [URL] {
+        indexFiles.flatMap { index in
+            [index] + ["-wal", "-shm", "-journal"].map { URL(fileURLWithPath: index.path + $0) }
+        }
+    }
+    private var modeFile: URL {
+        file.deletingLastPathComponent().appendingPathComponent("search-mode")
+    }
+    private var selectedMode: ArchiveSearchMode? {
+        guard let text = try? String(contentsOf: modeFile, encoding: .utf8) else { return nil }
+        return ArchiveSearchMode(rawValue: text)
+    }
     private static let buildLock = NSLock()
     private static let publicationLock = NSLock()
     private static let batchSize: UInt32 = 256
@@ -67,11 +85,71 @@ public struct ArticleIndex: Sendable {
     }
 
     public var isReady: Bool {
-        FileManager.default.fileExists(atPath: file.path)
+        selectedMode != .titlesOnly && FileManager.default.fileExists(atPath: file.path)
     }
 
     public var hasSearchableIndex: Bool {
-        ([staging] + previousIndexes.map(\.file)).contains { FileManager.default.fileExists(atPath: $0.path) } || isReady
+        selectedMode != .titlesOnly && indexFiles.contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    public func searchMode(for archive: InstalledArchive) -> ArchiveSearchMode {
+        if let selectedMode { return selectedMode }
+        if hasSearchableIndex { return .fullText }
+        return Self.defaultSearchMode(for: archive.pack)
+    }
+
+    static func defaultSearchMode(for pack: PublishedPack?) -> ArchiveSearchMode {
+        switch pack?.id {
+        case "wikipedia-en-all-maxi", "wikipedia-en-all-nopic": .titlesOnly
+        default: .fullText
+        }
+    }
+
+    public var storedBytes: Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileAllocatedSizeKey, .fileSizeKey]
+        return storageFiles.reduce(Int64(0)) { total, file in
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else {
+                return total
+            }
+            let bytes = Int64(values.fileAllocatedSize ?? values.fileSize ?? 0)
+            let (sum, overflow) = total.addingReportingOverflow(bytes)
+            return overflow ? .max : sum
+        }
+    }
+
+    /// Persist the choice before discarding a rebuildable full-text index.
+    /// Call off the main actor after the indexing queue has stopped its active build.
+    public func setSearchMode(_ mode: ArchiveSearchMode) throws {
+        try Self.buildLock.withLock {
+            try Self.publicationLock.withLock {
+                try Task.checkCancellation()
+                try writeMode(mode)
+                guard mode == .titlesOnly else { return }
+                var failure: Error?
+                for file in storageFiles {
+                    do {
+                        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                        guard values.isRegularFile == true || values.isSymbolicLink == true else {
+                            throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: file])
+                        }
+                        try FileManager.default.removeItem(at: file)
+                    } catch {
+                        let failureCode = error as NSError
+                        if failureCode.domain == NSCocoaErrorDomain,
+                           [CocoaError.fileNoSuchFile.rawValue, CocoaError.fileReadNoSuchFile.rawValue].contains(failureCode.code) {
+                            continue
+                        }
+                        if failure == nil { failure = error }
+                    }
+                }
+                if let failure { throw failure }
+            }
+        }
+    }
+
+    /// The new archive folder is still private to the installer and contains no index.
+    func writeMode(_ mode: ArchiveSearchMode) throws {
+        try Data(mode.rawValue.utf8).write(to: modeFile, options: .atomic)
     }
 
     /// Use a background task. Committed batches survive interruption and can be searched while building.
@@ -85,7 +163,7 @@ public struct ArticleIndex: Sendable {
     }
 
     private func buildLocked(archiveURL: URL, progress: (Double) -> Void) throws {
-        guard !isReady else { return }
+        guard selectedMode != .titlesOnly, !isReady else { return }
         try Task.checkCancellation()
         if try promoteUnchangedIndex() {
             progress(1)
@@ -244,12 +322,10 @@ public struct ArticleIndex: Sendable {
             let quoted = "\"" + token.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             return prefixMatching && token.count >= 3 ? quoted + "*" : quoted
         }.joined(separator: " AND ")
-        if isReady {
-            return try searchIndex(at: file, expression: expression, passageWords: passageWords, hasLabels: true)
-        }
         return try Self.publicationLock.withLock {
             try Task.checkCancellation()
-            if isReady {
+            guard selectedMode != .titlesOnly else { return [] }
+            if FileManager.default.fileExists(atPath: file.path) {
                 return try searchIndex(at: file, expression: expression, passageWords: passageWords, hasLabels: true)
             }
             let staged = Result {

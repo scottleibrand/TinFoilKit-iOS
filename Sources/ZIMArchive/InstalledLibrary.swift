@@ -163,6 +163,7 @@ public actor InstalledLibrary {
         if let previousID, !busyArchives.insert(previousID).inserted { throw ImportError.busy }
         defer { if let previousID { busyArchives.remove(previousID) } }
         let installed = try archives()
+        var previousArchive: InstalledArchive?
         if let previousID {
             guard let entry = installed.first(where: { $0.id == previousID }),
                   let previous = entry.pack,
@@ -170,6 +171,7 @@ public actor InstalledLibrary {
                   previous.id == pack.id, previous.version < pack.version else {
                 throw ImportError.invalidUpdate
             }
+            previousArchive = entry
             if let pending = installed.first(where: { $0.replacesArchiveID == previousID }) {
                 guard pending.pack == pack else { throw ImportError.invalidUpdate }
                 return pending
@@ -193,16 +195,17 @@ public actor InstalledLibrary {
             return replacement
         }
         return try await installArchive(
-            from: source, pack: pack, replacesArchiveID: previousID, moving: movingSource,
+            from: source, pack: pack, replacing: previousArchive, moving: movingSource,
             expectedByteCount: expectedByteCount, progress: progress
         )
     }
 
-    /// An update survives restart as two installed archives until the replacement's index is ready.
+    /// An update survives restart until the replacement supports its selected search mode.
     func finishUpdate(_ replacement: InstalledArchive) throws -> UUID? {
         guard let previousID = replacement.replacesArchiveID,
-              let pack = replacement.pack,
-              ArticleIndex(archiveURL: fileURL(for: replacement.id)).isReady else { return nil }
+              let pack = replacement.pack else { return nil }
+        let index = ArticleIndex(archiveURL: fileURL(for: replacement.id))
+        guard index.isReady || index.searchMode(for: replacement) == .titlesOnly else { return nil }
         let installed = try archives()
         guard installed.contains(replacement),
               let previous = installed.first(where: { $0.id == previousID })?.pack,
@@ -217,14 +220,16 @@ public actor InstalledLibrary {
         expectedByteCount: Int64? = nil
     ) async throws {
         guard source.isFileURL, source.pathExtension.lowercased() == "zim",
-              try archives().contains(where: { $0.id == archiveID && $0.pack == pack }) else {
+              let archive = try archives().first(where: { $0.id == archiveID && $0.pack == pack }) else {
             throw ImportError.invalidRepair
         }
         guard busyArchives.insert(archiveID).inserted else { throw ImportError.busy }
         defer { busyArchives.remove(archiveID) }
 
+        let searchMode = ArticleIndex(archiveURL: fileURL(for: archiveID)).searchMode(for: archive)
         try await withStagedArchive(
-            id: UUID(), source: source, pack: pack, moving: movingSource, expectedByteCount: expectedByteCount
+            id: UUID(), source: source, pack: pack, moving: movingSource, expectedByteCount: expectedByteCount,
+            searchMode: searchMode
         ) { staged, _ in
             let original = fileURL(for: archiveID)
             try staged.withUnsafeFileSystemRepresentation { source in
@@ -238,16 +243,19 @@ public actor InstalledLibrary {
     }
 
     private func installArchive(
-        from source: URL, pack: PublishedPack?, replacesArchiveID: UUID? = nil,
+        from source: URL, pack: PublishedPack?, replacing previous: InstalledArchive? = nil,
         moving: Bool, expectedByteCount: Int64? = nil, importOrigin: InstalledArchive.ImportOrigin? = nil,
         nearbyReceipt: NearbyReceipt? = nil, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> InstalledArchive {
         let id = UUID()
+        let previousIndex = previous.map { ArticleIndex(archiveURL: fileURL(for: $0.id)) }
+        let searchMode = previous.flatMap { previousIndex?.searchMode(for: $0) }
+            ?? ArticleIndex.defaultSearchMode(for: pack)
         return try await withStagedArchive(id: id, source: source, pack: pack, moving: moving,
                                            expectedByteCount: expectedByteCount, nearbySHA256: nearbyReceipt?.sha256,
-                                           progress: progress) {
+                                           searchMode: searchMode, progress: progress) {
             stagedFile, archiveTitle in
-            if replacesArchiveID == nil, let pack, let expectedByteCount {
+            if previous == nil, let pack, let expectedByteCount {
                 if let existing = try await verifiedEdition(matching: pack, byteCount: expectedByteCount) {
                     return existing
                 }
@@ -259,11 +267,15 @@ public actor InstalledLibrary {
                 title: pack?.title ?? nearbyReceipt?.title ?? archiveTitle ?? source.deletingPathExtension().lastPathComponent,
                 byteCount: Int64(values.fileSize ?? 0),
                 pack: pack,
-                replacesArchiveID: replacesArchiveID,
+                replacesArchiveID: previous?.id,
                 importOrigin: importOrigin,
                 receivedSHA256: nearbyReceipt?.sha256
             )
             let staging = stagedFile.deletingLastPathComponent()
+            if let previous, let previousIndex {
+                // The previous archive's mode can change while the new edition is downloading.
+                try ArticleIndex(archiveURL: stagedFile).writeMode(previousIndex.searchMode(for: previous))
+            }
             let manifest = try JSONEncoder().encode(entry)
             try manifest.write(to: staging.appendingPathComponent("manifest.json"))
             try files.moveItem(at: staging, to: directory.appendingPathComponent(id.uuidString))
@@ -325,7 +337,7 @@ public actor InstalledLibrary {
 
     private func withStagedArchive<Result>(
         id: UUID, source: URL, pack: PublishedPack?, moving: Bool, expectedByteCount: Int64? = nil,
-        nearbySHA256: String? = nil,
+        nearbySHA256: String? = nil, searchMode: ArchiveSearchMode = .fullText,
         progress: @escaping @Sendable (Double) -> Void = { _ in },
         publish: (URL, String?) async throws -> Result
     ) async throws -> Result {
@@ -350,7 +362,7 @@ public actor InstalledLibrary {
                 candidate = source
             } else {
                 try Self.stageCopy(source, to: stagedFile, storage: storage,
-                                   expectedByteCount: expectedByteCount, progress: progress)
+                                   expectedByteCount: expectedByteCount, searchMode: searchMode, progress: progress)
                 candidate = stagedFile
             }
             if let pack {
@@ -416,21 +428,22 @@ public actor InstalledLibrary {
         }
     }
 
-    /// Bytes an archive of this size needs: its copy plus room for a search index of similar size.
-    public static func requiredBytes(forArchiveOf size: Int64) -> Int64 {
+    /// Reserve space for the archive copy and its initial search mode.
+    public static func requiredBytes(forArchiveOf size: Int64, searchMode: ArchiveSearchMode = .fullText) -> Int64 {
         let margin: Int64 = 64 * 1024 * 1024
+        if searchMode == .titlesOnly { return min(max(0, size), Int64.max - margin) + margin }
         return min(max(0, size), (Int64.max - margin) / 2) * 2 + margin
     }
 
     private static func stageCopy(
-        _ source: URL, to destination: URL, storage: URL, expectedByteCount: Int64?,
+        _ source: URL, to destination: URL, storage: URL, expectedByteCount: Int64?, searchMode: ArchiveSearchMode,
         progress: @escaping @Sendable (Double) -> Void
     ) throws {
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
         guard accessed else {
             try copy(source, to: destination, storage: storage,
-                     expectedByteCount: expectedByteCount, progress: progress)
+                     expectedByteCount: expectedByteCount, searchMode: searchMode, progress: progress)
             return
         }
         var coordinationError: NSError?
@@ -438,7 +451,7 @@ public actor InstalledLibrary {
         NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordinationError) { file in
             do {
                 try copy(file, to: destination, storage: storage,
-                         expectedByteCount: expectedByteCount, progress: progress)
+                         expectedByteCount: expectedByteCount, searchMode: searchMode, progress: progress)
             } catch {
                 copyError = error
             }
@@ -458,16 +471,16 @@ public actor InstalledLibrary {
     }
 
     private static func copy(
-        _ file: URL, to destination: URL, storage: URL, expectedByteCount: Int64?,
+        _ file: URL, to destination: URL, storage: URL, expectedByteCount: Int64?, searchMode: ArchiveSearchMode,
         progress: @escaping @Sendable (Double) -> Void
     ) throws {
         let size = try regularFileSize(file)
         if let expectedByteCount, size != expectedByteCount { throw ImportError.sizeMismatch }
         let available = try storage.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        let required = requiredBytes(forArchiveOf: size)
+        let required = requiredBytes(forArchiveOf: size, searchMode: searchMode)
         if let available, available < required {
-            throw InsufficientStorage(shortfall: required - available)
+            throw InsufficientStorage(shortfall: required - available, searchMode: searchMode)
         }
 
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
@@ -537,9 +550,12 @@ public actor InstalledLibrary {
 
     private struct InsufficientStorage: LocalizedError {
         let shortfall: Int64
+        let searchMode: ArchiveSearchMode
 
         var errorDescription: String? {
-            "Free up at least \(shortfall.formatted(.byteCount(style: .file))) to import and index this archive."
+            let bytes = shortfall.formatted(.byteCount(style: .file))
+            if searchMode == .titlesOnly { return "Free up at least \(bytes) to import this archive." }
+            return "Free up at least \(bytes) to import and index this archive."
         }
     }
 

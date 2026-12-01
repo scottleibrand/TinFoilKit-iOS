@@ -17,9 +17,12 @@ public final class LibraryIndexing: ObservableObject {
     @Published public private(set) var progress: Progress?
     @Published public private(set) var errors: [UUID: String] = [:]
     @Published public private(set) var refreshError: String?
+    @Published public private(set) var searchModes: [UUID: ArchiveSearchMode] = [:]
+    @Published public private(set) var indexStorageBytes: [UUID: Int64] = [:]
+    @Published public private(set) var changingSearchMode: UUID?
 
     public var hasPendingIndexes: Bool {
-        archives.contains { !completedIndexes.contains($0.id) && errors[$0.id] == nil && !removing.contains($0.id) }
+        nextArchive != nil
     }
 
     private let library: InstalledLibrary
@@ -57,16 +60,25 @@ public final class LibraryIndexing: ObservableObject {
         do {
             let inventory = try await library.inventory()
             var readable: Set<UUID> = []
+            var modes: [UUID: ArchiveSearchMode] = [:]
+            var bytes: [UUID: Int64] = [:]
             for archive in inventory.archives {
                 let file = await library.fileURL(for: archive.id)
-                if ArticleIndex(archiveURL: file).hasSearchableIndex { readable.insert(archive.id) }
+                let index = ArticleIndex(archiveURL: file)
+                let mode = index.searchMode(for: archive)
+                modes[archive.id] = mode
+                bytes[archive.id] = index.storedBytes
+                if mode == .fullText, index.hasSearchableIndex { readable.insert(archive.id) }
             }
             guard revision == inventoryRevision, generation == refreshGeneration else { return }
             let archivesChanged = archives != inventory.archives
             archives = inventory.archives
             damagedArchiveIDs = inventory.damaged
             let ids = Set(archives.map(\.id))
+            searchModes = modes
+            indexStorageBytes = bytes
             let nextSearchable = searchable.intersection(ids).union(readable)
+                .filter { modes[$0] != .titlesOnly }
             if archivesChanged || nextSearchable != searchable {
                 searchable = nextSearchable
                 searchRevision += 1
@@ -89,6 +101,7 @@ public final class LibraryIndexing: ObservableObject {
     }
 
     public func removeArchive(_ id: UUID) async throws {
+        guard changingSearchMode != id else { throw SearchModeChangeUnavailable() }
         guard removing.insert(id).inserted else { return }
         defer {
             removing.remove(id)
@@ -104,6 +117,8 @@ public final class LibraryIndexing: ObservableObject {
         searchable.remove(id)
         searchRevision += 1
         completedIndexes.remove(id)
+        searchModes[id] = nil
+        indexStorageBytes[id] = nil
         errors[id] = nil
         await refresh()
     }
@@ -115,12 +130,54 @@ public final class LibraryIndexing: ObservableObject {
         startIfNeeded()
     }
 
+    public func setSearchMode(_ mode: ArchiveSearchMode, for id: UUID) async throws {
+        guard changingSearchMode == nil, !removing.contains(id),
+              let archive = archives.first(where: { $0.id == id }) else { throw SearchModeChangeUnavailable() }
+        changingSearchMode = id
+        inventoryRevision += 1
+        defer {
+            changingSearchMode = nil
+            startIfNeeded()
+        }
+        // The SQLite builder uses a shared lock. Let any active archive checkpoint
+        // before changing the selected archive's mode and deleting its index.
+        if let activeBuild {
+            activeBuild.task.cancel()
+            _ = await activeBuild.task.result
+        }
+        let file = await library.fileURL(for: id)
+        let index = ArticleIndex(archiveURL: file)
+        let result = await Task.detached(priority: .utility) {
+            try index.setSearchMode(mode)
+        }.result
+        inventoryRevision += 1
+        if archives.contains(where: { $0.id == id }) {
+            let effective = index.searchMode(for: archive)
+            searchModes[id] = effective
+            indexStorageBytes[id] = index.storedBytes
+            if effective == .fullText, index.hasSearchableIndex { searchable.insert(id) }
+            else { searchable.remove(id) }
+            completedIndexes.remove(id)
+            errors[id] = nil
+            searchRevision += 1
+        }
+        try result.get()
+    }
+
+    private struct SearchModeChangeUnavailable: LocalizedError {
+        var errorDescription: String? { "The archive is unavailable or another search storage change is in progress." }
+    }
+
     private var nextArchive: InstalledArchive? {
-        LibraryIndexQueue.next(in: archives, excluding: completedIndexes.union(errors.keys).union(removing))
+        let ids = Set(archives.map(\.id))
+        let candidates = archives.filter { archive in
+            searchModes[archive.id] != .titlesOnly || archive.replacesArchiveID.map(ids.contains) == true
+        }
+        return LibraryIndexQueue.next(in: candidates, excluding: completedIndexes.union(errors.keys).union(removing))
     }
 
     private func startIfNeeded() {
-        guard processingAllowed, worker == nil else { return }
+        guard processingAllowed, changingSearchMode == nil, worker == nil else { return }
         worker = Task { await drainQueue() }
     }
 
@@ -130,13 +187,18 @@ public final class LibraryIndexing: ObservableObject {
             worker = nil
         }
         for archive in archives where completedIndexes.contains(archive.id) {
-            guard processingAllowed else { return }
+            guard processingAllowed, changingSearchMode == nil else { return }
             await finishUpdate(archive)
         }
         // Finish smaller packs first so they are searchable while larger editions keep indexing.
-        while processingAllowed, let archive = nextArchive {
+        while processingAllowed, changingSearchMode == nil, let archive = nextArchive {
+            if searchModes[archive.id] == .titlesOnly {
+                completedIndexes.insert(archive.id)
+                await finishUpdate(archive)
+                continue
+            }
             let url = await library.fileURL(for: archive.id)
-            guard processingAllowed, nextArchive?.id == archive.id else { continue }
+            guard processingAllowed, changingSearchMode == nil, nextArchive?.id == archive.id else { continue }
             let index = ArticleIndex(archiveURL: url)
             if !index.isReady {
                 nextSearchUpdate = .now
@@ -149,6 +211,7 @@ public final class LibraryIndexing: ObservableObject {
                             self.progress = Progress(id: archive.id, title: archive.title, fraction: latest)
                             guard fraction > 0, fraction < 1, ContinuousClock.now >= self.nextSearchUpdate else { return }
                             if !self.searchable.contains(archive.id) { self.searchable.insert(archive.id) }
+                            self.indexStorageBytes[archive.id] = index.storedBytes
                             self.searchRevision += 1
                             self.nextSearchUpdate = .now + .seconds(1)
                         }
@@ -158,7 +221,10 @@ public final class LibraryIndexing: ObservableObject {
                 let result = await build.result
                 activeBuild = nil
                 progress = nil
-                guard !removing.contains(archive.id), archives.contains(where: { $0.id == archive.id }) else { continue }
+                guard !removing.contains(archive.id), changingSearchMode != archive.id,
+                      searchModes[archive.id] != .titlesOnly,
+                      archives.contains(where: { $0.id == archive.id }) else { continue }
+                indexStorageBytes[archive.id] = index.storedBytes
                 if case let .failure(error) = result {
                     if !(error is CancellationError) {
                         errors[archive.id] = "Search index unavailable. \(error.localizedDescription)"
@@ -171,6 +237,7 @@ public final class LibraryIndexing: ObservableObject {
             }
             searchable.insert(archive.id)
             completedIndexes.insert(archive.id)
+            indexStorageBytes[archive.id] = index.storedBytes
             searchRevision += 1
             await finishUpdate(archive)
         }
@@ -179,7 +246,8 @@ public final class LibraryIndexing: ObservableObject {
     private func finishUpdate(_ archive: InstalledArchive) async {
         guard let previousID = archive.replacesArchiveID,
               archives.contains(where: { $0.id == previousID }),
-              !removing.contains(previousID), !removing.contains(archive.id) else { return }
+              !removing.contains(previousID), !removing.contains(archive.id),
+              changingSearchMode != previousID, changingSearchMode != archive.id else { return }
         do {
             guard let removedID = try await library.finishUpdate(archive) else { return }
             inventoryRevision += 1
@@ -187,6 +255,8 @@ public final class LibraryIndexing: ObservableObject {
             searchable.remove(removedID)
             searchRevision += 1
             completedIndexes.remove(removedID)
+            searchModes[removedID] = nil
+            indexStorageBytes[removedID] = nil
             errors[removedID] = nil
             errors[archive.id] = nil
         } catch {

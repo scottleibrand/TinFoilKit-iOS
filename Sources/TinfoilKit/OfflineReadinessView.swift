@@ -27,6 +27,7 @@ struct OfflineReadinessView: View {
                 LabeledContent("Installed archives", value: indexing.archives.reduce(Int64(0)) {
                     $0 + $1.byteCount
                 }.formatted(.byteCount(style: .file)))
+                NavigationLink("Library search storage", destination: ArchiveSearchStorageView(indexing: indexing))
             }
             homeCoverageSection
             librarySection
@@ -89,6 +90,8 @@ struct OfflineReadinessView: View {
     private func archiveStatus(_ archive: InstalledArchive) -> some View {
         if let error = indexing.errors[archive.id] {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+        } else if indexing.searchModes[archive.id] == .titlesOnly {
+            Label("Title search only", systemImage: "text.magnifyingglass").foregroundStyle(.secondary)
         } else if let progress = indexing.progress, progress.id == archive.id {
             ProgressView(value: progress.fraction) {
                 Text("Indexing · \(progress.fraction.formatted(.percent.precision(.fractionLength(0))))")
