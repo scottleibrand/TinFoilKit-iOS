@@ -2,7 +2,8 @@ import XCTest
 
 final class ActiveDownloadsUITests: XCTestCase {
     func testLibraryDownloadCanBePausedFromAnotherTab() throws {
-        guard let fixture = ProcessInfo.processInfo.environment["TFK_PACK_PROGRESS_FIXTURE_URL"] else {
+        guard let fixture = ProcessInfo.processInfo.environment["TFK_PACK_PROGRESS_FIXTURE_URL"],
+              let port = URL(string: fixture)?.port else {
             throw XCTSkip("Start the slow HTTPS fixture on a dedicated simulator.")
         }
         continueAfterFailure = false
@@ -11,7 +12,7 @@ final class ActiveDownloadsUITests: XCTestCase {
         app.launch()
         app.buttons["Content packs"].tap()
 
-        let download = app.buttons["pack-download-download-test-1"]
+        let download = app.buttons["pack-download-download-test-\(port)"]
         for _ in 0..<10 where !download.exists {
             app.swipeUp()
         }
@@ -30,7 +31,7 @@ final class ActiveDownloadsUITests: XCTestCase {
         banner.tap()
         XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
         app.buttons["Pause"].tap()
-        XCTAssertTrue(app.buttons["pack-download-download-test-1"].waitForExistence(timeout: 10))
+        XCTAssertTrue(download.waitForExistence(timeout: 10))
         app.buttons["Done"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
     }

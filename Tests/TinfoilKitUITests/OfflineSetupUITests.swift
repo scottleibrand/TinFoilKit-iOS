@@ -184,7 +184,8 @@ final class OfflineSetupUITests: XCTestCase {
     }
 
     func testEssentialsStartFromSetupAndCanBePausedAfterDismissal() throws {
-        guard let fixture = ProcessInfo.processInfo.environment["TFK_PACK_PROGRESS_FIXTURE_URL"] else {
+        guard let fixture = ProcessInfo.processInfo.environment["TFK_PACK_PROGRESS_FIXTURE_URL"],
+              let port = URL(string: fixture)?.port else {
             throw XCTSkip("Start the slow HTTPS pack fixture on a dedicated simulator.")
         }
         let app = XCUIApplication()
@@ -207,7 +208,7 @@ final class OfflineSetupUITests: XCTestCase {
         wait(for: [receiving], timeout: 12)
         banner.tap()
         app.buttons["Pause"].tap()
-        XCTAssertTrue(app.buttons["pack-download-download-test-1"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pack-download-download-test-\(port)"].waitForExistence(timeout: 10))
         app.buttons["Done"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
     }
