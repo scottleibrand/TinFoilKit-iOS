@@ -185,6 +185,10 @@ final class DesktopKitConnection: Sendable {
             return body
         }
 
+        func matches(_ draft: String) -> Bool {
+            text.utf8.elementsEqual(draft.utf8)
+        }
+
         private init(text: String, version: String) {
             self.text = text
             self.version = version
@@ -211,7 +215,8 @@ final class DesktopKitConnection: Sendable {
             limit: DesktopHouseholdFiles.maxSharedNotesBytes, additionalStatuses: [403, 409])
         guard status != 403 else { throw ConnectionError.notesEditingDisabled }
         let updated = try SharedNotes(response: data)
-        return status == 409 && updated.text != text ? .conflict(updated) : .saved(updated)
+        if status == 409 && !updated.matches(text) { return .conflict(updated) }
+        return .saved(updated)
     }
 
     func download(

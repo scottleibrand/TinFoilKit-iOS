@@ -11,6 +11,9 @@ final class DesktopHouseholdFilesTests: XCTestCase {
         let saved = try DesktopKitConnection.SharedNotes(response: body)
         XCTAssertEqual(saved.text, "北口で会う 🚰")
         XCTAssertEqual(saved.version, loaded.version)
+        let composed = try DesktopKitConnection.SharedNotes(response: loaded.saveBody(text: "é"))
+        XCTAssertTrue(composed.matches("é"))
+        XCTAssertFalse(composed.matches("e\u{301}"))
         let empty = try DesktopKitConnection.SharedNotes(response: Data(#"{"text":"","version":""}"#.utf8))
         XCTAssertEqual(try DesktopKitConnection.SharedNotes(response: empty.saveBody(text: "New notes")).version, "")
     }

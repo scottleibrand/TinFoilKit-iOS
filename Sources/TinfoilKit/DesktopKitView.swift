@@ -403,7 +403,7 @@ private struct DesktopNotesEditor: View {
     @State private var confirmingDiscard = false
 
     private var hasDraft: Bool {
-        base.map { $0.text != draft } ?? false
+        base.map { !$0.matches(draft) } ?? false
     }
 
     var body: some View {
@@ -436,7 +436,7 @@ private struct DesktopNotesEditor: View {
                 }
                 if saving { ProgressView("Saving desktop notes") }
                 if let error { Text(error).foregroundStyle(.secondary) }
-                if saved && base?.text == draft { Label("Saved to desktop kit", systemImage: "checkmark.circle") }
+                if saved && !hasDraft { Label("Saved to desktop kit", systemImage: "checkmark.circle") }
             }
             .navigationTitle("Desktop notes")
             .navigationBarTitleDisplayMode(.inline)
@@ -479,7 +479,7 @@ private struct DesktopNotesEditor: View {
     }
 
     private func save() async {
-        guard !saving, conflict == nil, let base, base.text != draft else { return }
+        guard !saving, conflict == nil, let base, hasDraft else { return }
         editing = false
         error = nil
         saved = false
