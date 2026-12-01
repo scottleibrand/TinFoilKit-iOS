@@ -144,7 +144,7 @@ struct DesktopKitView: View {
                 let capacity = try directory.deletingLastPathComponent()
                     .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                     .volumeAvailableCapacityForImportantUsage
-                if let capacity, capacity < asset.bytes {
+                if let capacity, capacity < asset.requiredStorage {
                     message = "Free up storage before copying this file."
                     return
                 }
