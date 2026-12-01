@@ -123,7 +123,7 @@ final class PortableKitExportTests: XCTestCase {
         XCTAssertTrue(imported.isUsable)
         let indexes = try await RegionalPlaceStorage(bundleDirectory: receivedMapDirectory).installedIndexes()
         let search = RegionalPlaceSearch(regions: indexes)
-        XCTAssertFalse(search.search("Vancouver City Hall", near: nil).isEmpty)
+        XCTAssertFalse(try search.search("Vancouver City Hall", near: nil).isEmpty)
     }
 
     private func starter() throws -> PublishedPack {
