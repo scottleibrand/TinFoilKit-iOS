@@ -45,6 +45,11 @@ struct PacksView: View {
                 Text(error).foregroundStyle(.secondary)
             }
             NavigationLink {
+                InstalledPackUpdatesView(downloads: downloads, library: library, onImport: onPublisherImport)
+            } label: {
+                Label("Check installed books for updates", systemImage: "arrow.clockwise")
+            }
+            NavigationLink {
                 KiwixDiscoveryView(downloads: downloads, library: library, onImport: onPublisherImport)
             } label: {
                 Label("Find publisher books", systemImage: "magnifyingglass")
