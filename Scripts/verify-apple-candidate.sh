@@ -72,6 +72,7 @@ run_logged xcode-version xcodebuild -version
 run_logged simulator xcrun simctl bootstatus "$simulator" -b
 run_logged map-assets bash Scripts/prepare-map-assets.sh
 run_logged apple-routing bash Scripts/routing/prepare-apple-routing.sh
+run_logged offline-model-runtime bash Scripts/prepare-offline-model-runtime.sh
 run_logged simulator-reader bash Scripts/prepare-zim-reader.sh simulator
 
 simulator_build=(-project TinfoilKit.xcodeproj -destination "platform=iOS Simulator,id=$simulator"

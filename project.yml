@@ -10,8 +10,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
 packages:
   LiteRTLM:
-    url: https://github.com/google-ai-edge/LiteRT-LM.git
-    exactVersion: 0.20.0
+    path: .build/offline-model-runtime/0.20.0/LiteRTLM
   SwiftSoup:
     url: https://github.com/scinfu/SwiftSoup.git
     exactVersion: 2.14.4

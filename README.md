@@ -80,12 +80,13 @@ Turn on **Notify me about interrupted downloads** in Nearby to get a rate-limite
 
 ## Build locally
 
-Use an Apple Silicon Mac with Xcode 26 or later, XcodeGen, Rust, Node.js, and Python 3. Build with Xcode 27 or later to enable Offline Chat photo input. Preparation downloads the reader, map and routing dependencies plus a public ZIM test fixture. Generated files and external data are stored in `.build/`.
+Use an Apple Silicon Mac with Xcode 26 or later, XcodeGen, Rust, Node.js, and Python 3. Build with Xcode 27 or later to enable Offline Chat photo input. Preparation downloads the reader, map, routing and model runtime dependencies plus a public ZIM test fixture. Gemma weights are downloaded separately from inside the app. Generated files and external data are stored in `.build/`.
 
 ```sh
 rustup target add aarch64-apple-ios-sim
 bash Scripts/prepare-map-assets.sh
 bash Scripts/routing/prepare-apple-routing.sh
+bash Scripts/prepare-offline-model-runtime.sh
 bash Scripts/prepare-zim-reader.sh
 xcodegen generate
 xcodebuild build -project TinfoilKit.xcodeproj -scheme TinfoilKit \

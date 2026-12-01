@@ -7,6 +7,7 @@ The full license texts that ship inside the app are collected during preparation
 - [Scripts/prepare-zim-reader.sh](Scripts/prepare-zim-reader.sh) writes the Rust crate and SwiftSoup notices to `.build/notices/`.
 - [Scripts/prepare-map-assets.sh](Scripts/prepare-map-assets.sh) copies the MapLibre and Noto Sans licenses to `.build/map-assets/`.
 - [Scripts/routing/prepare-apple-routing.sh](Scripts/routing/prepare-apple-routing.sh) writes the routing engine notices listed in [Scripts/routing/notice-sources.tsv](Scripts/routing/notice-sources.tsv).
+- [Scripts/prepare-offline-model-runtime.sh](Scripts/prepare-offline-model-runtime.sh) verifies the pinned LiteRT-LM source and preserves the notices from Google's official iOS framework archive.
 - The standard build embeds the LiteRT-LM framework with its upstream license and third-party notice bundle, plus [the app's LiteRT-LM source notice](Resources/LiteRTLM-Notices.txt).
 
 ## Linked into the app
