@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-portland-2026-11-21/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -122.362,
+        "north": 45.675,
+        "south": 45.334,
+        "west": -122.965
+      },
+      "byteCount": 61494058,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "de8a1e2fb3ea4b45ef9492ca2dd923bc2932bd6c35e1af66d7cf72516c459b8a",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-portland-2026-11-21/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 131387392,
+      "filename": "places.sqlite",
+      "sha256": "a95949b7a2331b0ebc5fdea369c0302fd86e192707d8da3f0a8a2fae5dcabe11",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-portland-2026-11-21/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 100485820,
+      "filename": "routing.tfkroute",
+      "sha256": "48a681c786cae0c915550bb2595c164c71edc60dd723f7f0578076f55f74df3b",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-portland-2026-11-21/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -122.362,
+    "north": 45.675,
+    "south": 45.334,
+    "west": -122.965
+  },
+  "dataVersion": "2026-11-21T00:00:00Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "Portland area",
+  "schemaVersion": 2,
+  "source": "https://download.bbbike.org/osm/bbbike/Portland/Portland.osm.pbf",
+  "sourceSHA256": "7daa041b05f727fb35541e105ab86e748b1e4b80cb7cefca5de83f9a36e71804"
+}

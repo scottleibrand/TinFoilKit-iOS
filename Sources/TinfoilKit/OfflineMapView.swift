@@ -125,6 +125,18 @@ struct OfflineMapView: View {
     }
 
     var body: some View {
+        navigation
+            .onReceive(NotificationCenter.default.publisher(for: .nearbyRegionalAssetInstalled)) { _ in
+                Task {
+                    do {
+                        placeRegions = try await regionStorage.installedIndexes()
+                        routingRegions = try await routeStorage.installedPacks()
+                    } catch { errorMessage = error.localizedDescription }
+                }
+            }
+    }
+
+    private var navigation: some View {
         NavigationStack {
             mapContent
             .navigationTitle("Map")

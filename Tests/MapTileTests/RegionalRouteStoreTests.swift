@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import TinfoilKit
 
@@ -64,6 +65,147 @@ final class RegionalRouteStoreTests: XCTestCase {
         XCTAssertEqual(Set(packs.map(\.id)), [original.id, eastOnly.id])
     }
 
+    func testNearbyRoutingPreservesOriginalBytesAndLegacySelection() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Synthetic", withExtension: "tfkroute"))
+        let raw = try Data(contentsOf: fixture)
+        let edition = try nearbyEdition(for: raw)
+        let folder = root.appendingPathComponent("Graphs", isDirectory: true)
+        let store = RegionalRouteStore(directory: folder, nearbyAssets: [edition])
+        let easternSubset = root.appendingPathComponent("East.tfkroute")
+        try makeEasternSubset(of: fixture, at: easternSubset)
+        let legacy = try await store.install(easternSubset)
+        let legacySelection = folder.appendingPathComponent("current")
+        let installedFolder = folder.appendingPathComponent("Installed")
+        try FileManager.default.moveItem(at: installedFolder.appendingPathComponent(legacy.id.uuidString),
+                                         to: folder.appendingPathComponent(legacy.id.uuidString))
+        let selected = Data(legacy.id.uuidString.utf8)
+        try selected.write(to: legacySelection)
+        let oldStage = installedFolder.appendingPathComponent(UUID().uuidString).appendingPathExtension("partial")
+        try FileManager.default.createDirectory(at: oldStage, withIntermediateDirectories: false)
+
+        let checkpoint = root.appendingPathComponent("transfer.zim")
+        try raw.write(to: checkpoint)
+        try await store.installNearbyPack(edition, from: checkpoint)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: checkpoint.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldStage.path))
+        XCTAssertEqual(try Data(contentsOf: legacySelection), selected)
+
+        let reopened = RegionalRouteStore(directory: folder, nearbyAssets: [edition])
+        let candidates = try await reopened.nearbyRoutingFolders(for: edition)
+        XCTAssertEqual(candidates.count, 1)
+        let relayFolder = try XCTUnwrap(candidates.first)
+        let manifestEnd = routingManifestEnd(in: raw)
+        XCTAssertEqual(try Data(contentsOf: relayFolder.appendingPathComponent("manifest.json")), raw[12..<manifestEnd])
+        XCTAssertEqual(try Data(contentsOf: relayFolder.appendingPathComponent("tiles.tar")), raw[manifestEnd...])
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: relayFolder.path)), ["manifest.json", "tiles.tar"])
+
+        try raw.write(to: checkpoint)
+        try await reopened.installNearbyPack(edition, from: checkpoint)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: checkpoint.path))
+        let afterRetry = try await reopened.nearbyRoutingFolders(for: edition)
+        XCTAssertEqual(afterRetry, candidates)
+        let east = MapRoute.Point(latitude: 47.50002, longitude: -122.0004)
+        let west = MapRoute.Point(latitude: 47.50003, longitude: -122.0035)
+        let walk = try await reopened.route(from: east, to: west, mode: .walking)
+        XCTAssertFalse(walk.steps.isEmpty)
+    }
+
+    func testNearbyRoutingRejectsModifiedOrUnlistedPacksWithoutConsumingTransfers() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Synthetic", withExtension: "tfkroute"))
+        let raw = try Data(contentsOf: fixture)
+        let known = try nearbyEdition(for: raw)
+        var damaged = raw
+        damaged[damaged.count - 1] ^= 1
+        let damagedEdition = try nearbyEdition(for: damaged)
+        let folder = root.appendingPathComponent("Graphs", isDirectory: true)
+        let store = RegionalRouteStore(directory: folder, nearbyAssets: [known, damagedEdition])
+        let checkpoint = root.appendingPathComponent("transfer.zim")
+        try damaged.write(to: checkpoint)
+
+        // First reject a raw checksum mismatch, then reject a graph mismatch inside a pinned container.
+        for edition in [known, damagedEdition] {
+            do {
+                try await store.installNearbyPack(edition, from: checkpoint)
+                XCTFail("A modified pack must never be published")
+            } catch RouteError.invalidPack {}
+            XCTAssertEqual(try Data(contentsOf: checkpoint), damaged)
+        }
+        let noAssets = RegionalRouteStore(directory: folder, nearbyAssets: [])
+        do {
+            try await noAssets.installNearbyPack(damagedEdition, from: checkpoint)
+            XCTFail("A pack outside the catalog must never be published")
+        } catch RouteError.invalidPack {}
+        XCTAssertEqual(try Data(contentsOf: checkpoint), damaged)
+        let installed = try await store.installedPacks()
+        XCTAssertTrue(installed.isEmpty)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("Installed").path).isEmpty)
+    }
+
+    func testNearbyRoutingSourceFindsAllMatchingStandaloneAndBundleFolders() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Synthetic", withExtension: "tfkroute"))
+        let original = try Data(contentsOf: source)
+        let edition = try nearbyEdition(for: original)
+        let routes = root.appendingPathComponent("Graphs", isDirectory: true)
+        let bundles = root.appendingPathComponent("Bundles", isDirectory: true)
+        let store = RegionalRouteStore(directory: routes, bundleDirectory: bundles, nearbyAssets: [edition])
+
+        // The published manifest serializes differently from this otherwise identical local version.
+        let local = root.appendingPathComponent("Local.tfkroute")
+        var alternate = original
+        let firstSpace = try XCTUnwrap(alternate[12..<routingManifestEnd(in: original)].firstIndex(of: 0x20))
+        alternate[firstSpace] = 0x09
+        try alternate.write(to: local)
+        let standalone = try await store.install(local)
+        let localSource = routes.appendingPathComponent("Installed").appendingPathComponent(standalone.id.uuidString)
+
+        // Build the extracted layout that the normal regional bundle installer publishes.
+        let bundleFolder = bundles.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleFolder, withIntermediateDirectories: true)
+        let bundleSource = bundleFolder.appendingPathComponent("routing", isDirectory: true)
+        try RegionalRouteStore.stagePack(source, at: bundleSource) { try edition.manifest.validate(routing: $0) }
+        try JSONEncoder().encode(edition.manifest).write(to: bundleFolder.appendingPathComponent("manifest.json"))
+        try Data([0]).write(to: bundleFolder.appendingPathComponent("places.sqlite"))
+
+        let sources = try await store.nearbyRoutingFolders(for: edition)
+        XCTAssertEqual(Set(sources.map(\.path)), [localSource.path, bundleSource.path])
+    }
+
+    func testPublishedPortlandRoutingInstallsAndRoutesOffline() async throws {
+        let fixture = URL.documentsDirectory.appendingPathComponent("NearbyRoutingFixture.tfkroute")
+        guard FileManager.default.fileExists(atPath: fixture.path) else {
+            throw XCTSkip("Copy the published Portland routing pack as NearbyRoutingFixture.tfkroute into the test simulator's Documents folder.")
+        }
+        let edition = try XCTUnwrap(NearbyRegionalCatalog.assets.first { $0.pin.id == "routing-portland-2026-11-21" })
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let checkpoint = root.appendingPathComponent("transfer.zim")
+        try FileManager.default.copyItem(at: fixture, to: checkpoint)
+        let directory = root.appendingPathComponent("Graphs", isDirectory: true)
+        try await RegionalRouteStore(directory: directory).installNearbyPack(edition, from: checkpoint)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: checkpoint.path))
+
+        let reopened = RegionalRouteStore(directory: directory)
+        let origin = MapRoute.Point(latitude: 45.5155, longitude: -122.6786)
+        let destination = MapRoute.Point(latitude: 45.5225, longitude: -122.6815)
+        for mode in MapTravelMode.allCases {
+            let result = try await reopened.routeWithSource(from: origin, to: destination, mode: mode)
+            XCTAssertFalse(result.route.steps.isEmpty)
+            XCTAssertGreaterThan(result.route.meters, 100)
+            XCTAssertEqual(result.pack.region, edition.manifest.region)
+            XCTAssertEqual(result.pack.graphSHA256, edition.routeGraphSHA256)
+        }
+    }
+
     func testGuestDirectionsUseTheInstalledEditionAndSelectedPins() async throws {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -102,5 +244,28 @@ final class RegionalRouteStoreTests: XCTestCase {
         result.append(bytes)
         result.append(original.dropFirst(12 + length))
         try result.write(to: destination)
+    }
+
+    private func routingManifestEnd(in file: Data) -> Int {
+        12 + file.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: 8, as: UInt32.self).littleEndian) }
+    }
+
+    private func nearbyEdition(for raw: Data) throws -> NearbyRegionalAsset {
+        let pack = try JSONDecoder().decode(RoutingPack.self, from: raw[12..<routingManifestEnd(in: raw)])
+        let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        let base = try XCTUnwrap(URL(string: "https://example.invalid/nearby-routing/"))
+        let places = RegionalBundleManifest.Asset(filename: "places.sqlite", url: base.appendingPathComponent("places.sqlite"),
+                                                   byteCount: 1, sha256: String(repeating: "0", count: 64))
+        let routing = RegionalBundleManifest.Asset(filename: "routing.tfkroute", url: base.appendingPathComponent("routing.tfkroute"),
+                                                    byteCount: Int64(raw.count), sha256: digest)
+        let manifest = RegionalBundleManifest(
+            schemaVersion: 1, region: pack.region, dataVersion: pack.dataVersion, source: pack.source,
+            sourceSHA256: pack.sourceSHA256, bounds: pack.bounds, artifactBaseURL: base, attribution: pack.attribution,
+            license: pack.license, licenseURL: pack.licenseURL, assets: .init(places: places, routing: routing)
+        )
+        return NearbyRegionalAsset(
+            pin: try XCTUnwrap(NearbyPublicManifest(id: "routing-test", byteCount: raw.count, sha256: digest)),
+            kind: .routing, title: pack.region, manifest: manifest, routeGraphSHA256: pack.graphSHA256
+        )
     }
 }

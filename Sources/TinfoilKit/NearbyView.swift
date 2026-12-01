@@ -39,7 +39,8 @@ struct NearbyView: View {
                 ))
                 if nearby.publicSyncEnabled {
                     if let progress = discovery.publicFileReceive {
-                        let title = NearbyBasemapCatalog.edition(for: progress.pin)?.title ?? "Offline reference"
+                        let title = NearbyBasemapCatalog.edition(for: progress.pin)?.title
+                            ?? NearbyRegionalCatalog.asset(for: progress.pin)?.title ?? "Offline reference"
                         if progress.isVerifying {
                             ProgressView("Verifying \(title)")
                         } else {
@@ -72,7 +73,7 @@ struct NearbyView: View {
                     }
                 }
             } footer: {
-                Text("Nearby syncs verified public content. Received books appear in Library and received maps in Map’s Installed basemaps. An active transfer can finish if you switch apps.")
+                Text("Nearby syncs verified public content. Received books appear in Library and regional data in Map. An active transfer can finish if you switch apps.")
             }
         }
         .navigationTitle("Nearby")

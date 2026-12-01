@@ -37,6 +37,7 @@ final class NearbyArchiveTransfer {
         let needs: @MainActor (NearbyPublicManifest) async -> Bool
         let source: @MainActor (NearbyPublicManifest) async -> URL?
         let install: @MainActor (NearbyPublicManifest, URL) async throws -> Void
+        var preparedReader: (@MainActor (NearbyPublicManifest, UInt64) async -> NearbyArchiveReader?)?
         var reservesIndexSpace: @MainActor (NearbyPublicManifest) -> Bool = { _ in true }
     }
 
@@ -114,10 +115,17 @@ final class NearbyArchiveTransfer {
     private func serve(_ link: Link) async {
         let header = await link.read(NearbyArchiveRequest.length)
         guard header.error == nil, let bytes = header.data, let request = NearbyArchiveRequest(bytes),
-              let pin = catalog.pins.first(where: request.matches),
-              let file = await catalog.source(pin), !draining, !link.closed,
-              let reader = try? NearbyArchiveReader(file: file, byteCount: UInt64(pin.byteCount),
-                                                     offset: request.offset) else { return }
+              let pin = catalog.pins.first(where: request.matches) else { return }
+        let prepared = await catalog.preparedReader?(pin, request.offset)
+        let reader: NearbyArchiveReader?
+        if let prepared {
+            reader = prepared
+        } else if let file = await catalog.source(pin) {
+            reader = try? NearbyArchiveReader(file: file, byteCount: UInt64(pin.byteCount), offset: request.offset)
+        } else {
+            reader = nil
+        }
+        guard let reader, !draining, !link.closed else { return }
         link.active = true
         activityDidChange?()
         guard await link.write(Data([1])) else { return }

@@ -74,13 +74,16 @@ actor RegionalRouteStore {
     private static let importLock = NSLock()
     private let directory: URL
     private let bundleDirectory: URL?
+    private let nearbyAssets: [NearbyRegionalAsset]
     private var loadedEngine: (id: UUID, engine: RouteEngine)?
     private var graphs: URL { directory.appendingPathComponent("Installed", isDirectory: true) }
     private var legacySelection: URL { directory.appendingPathComponent("current") }
 
-    init(directory: URL? = nil, bundleDirectory: URL? = nil) {
+    init(directory: URL? = nil, bundleDirectory: URL? = nil,
+         nearbyAssets: [NearbyRegionalAsset] = NearbyRegionalCatalog.assets) {
         self.directory = directory ?? URL.applicationSupportDirectory.appendingPathComponent("RoutingGraphs", isDirectory: true)
         self.bundleDirectory = bundleDirectory ?? (directory == nil ? RegionalBundleStorage.defaultDirectory : nil)
+        self.nearbyAssets = nearbyAssets.filter { $0.kind == .routing }
     }
 
     func current() throws -> Installed? {
@@ -138,6 +141,54 @@ actor RegionalRouteStore {
         if let coordinationError { throw coordinationError }
         guard let result else { throw RouteError.invalidPack }
         return try result.get()
+    }
+
+    func installNearbyPack(_ edition: NearbyRegionalAsset, from file: URL) throws {
+        let asset = edition.manifest.assets.routing
+        guard nearbyAssets.contains(edition), asset.sha256 == edition.pin.sha256,
+              asset.byteCount == Int64(edition.pin.byteCount),
+              let graphDigest = edition.routeGraphSHA256 else { throw RouteError.invalidPack }
+        try asset.validateFile(at: file)
+        let hash = try RegionalDownloadState.hash(file, byteCount: asset.byteCount)
+        guard RegionalDownloadState.hex(hash) == asset.sha256 else { throw RouteError.invalidPack }
+
+        try Self.importLock.withLock {
+            try Task.checkCancellation()
+            let files = FileManager.default
+            if try nearbyRoutingFolders(for: edition).isEmpty {
+                try files.createDirectory(at: graphs, withIntermediateDirectories: true)
+                try removeInterruptedImports()
+                var root = directory
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try root.setResourceValues(values)
+
+                let id = UUID()
+                let staging = graphs.appendingPathComponent(id.uuidString).appendingPathExtension("partial")
+                defer { try? files.removeItem(at: staging) }
+                try Self.stagePack(file, at: staging) { pack in
+                    try edition.manifest.validate(routing: pack)
+                    guard pack.graphSHA256 == graphDigest else { throw RouteError.invalidPack }
+                    if let available = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                        .volumeAvailableCapacityForImportantUsage, available < asset.byteCount {
+                        throw RouteError.storage
+                    }
+                }
+                try Task.checkCancellation()
+                try files.moveItem(at: staging, to: installedFolder(id))
+            }
+            // Preserve the transfer's checkpoint until the graph is already installed or published.
+            try? files.removeItem(at: file)
+        }
+    }
+
+    func nearbyRoutingFolders(for edition: NearbyRegionalAsset) throws -> [URL] {
+        guard nearbyAssets.contains(edition), let graphDigest = edition.routeGraphSHA256 else { return [] }
+        return try installedPacks().compactMap { installed in
+            guard installed.pack.graphSHA256 == graphDigest,
+                  (try? edition.manifest.validate(routing: installed.pack)) != nil else { return nil }
+            return routingFolder(installed)
+        }
     }
 
     func route(_ installed: Installed, from origin: MapRoute.Point, to destination: MapRoute.Point,
