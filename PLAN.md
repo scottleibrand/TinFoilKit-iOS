@@ -152,6 +152,15 @@ Original iOS work is MIT. Review exact dependency and distribution terms before 
 - The household listener is scoped to the local link and requires a user-selected snapshot and an expiring link. The UI and README describe its unencrypted HTTP transport. Online Ask sends the question to the selected provider. Local library passages stay on the phone.
 - Retain the notices and update them when dependencies or content change. [Third-party notices](THIRD-PARTY.md)
 
+## Upstream mobile features
+
+Implement the most useful mobile workflows independently before resuming desktop parity. See the [upstream mobile app](https://github.com/tudor-city-ventures/tinfoil-kit#phone-app).
+
+- Spoken directions follow an installed walking or driving route using location updates. Guidance can recover at a nearby later maneuver after a missed location update. Verify audio with the screen locked on an iPhone and exercise missed turns on real routes.
+- Add a downloadable offline model for iPhones without Apple Intelligence.
+- Pair with a desktop kit by QR code and copy verified books and regional map data over local Wi-Fi.
+- Add individual device revocation and family editing controls where applicable to household sharing.
+
 ## Desktop feature parity
 
 The [nearby disaster-sharing plan](DISASTER-SHARING.md) covers a lightweight install, automatic nearby exchange of verified public content, and explicit approval for private material.

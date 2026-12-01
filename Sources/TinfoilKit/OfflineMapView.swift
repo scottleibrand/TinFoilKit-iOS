@@ -31,6 +31,7 @@ struct OfflineMapView: View {
     @State private var routingRegions: [RegionalRouteStore.Installed] = []
     @State private var bundleStorage = RegionalBundleStorage()
     @StateObject private var location = MapLocation()
+    @StateObject private var spokenGuidance = SpokenRouteGuidance()
     @StateObject private var exploration = MapExploration()
     @AppStorage("lastOfflineMapPosition") private var savedPosition = ""
     @State private var map: OfflineMap?
@@ -207,6 +208,7 @@ struct OfflineMapView: View {
                 location.setVisible(true, centerInitially: savedPosition.isEmpty)
                 exploration.setVisible(true)
             }
+            .onChange(of: route?.id) { spokenGuidance.stop() }
             .task(id: loading ? nil : pendingMapRequest?.id) {
                 if !loading, !Task.isCancelled, let request = pendingMapRequest {
                     pendingMapRequest = nil
@@ -327,6 +329,16 @@ struct OfflineMapView: View {
                             Text(route.summary)
                             if !route.route.steps.isEmpty {
                                 Button("Route steps") { showingSteps = true }
+                                if spokenGuidance.isActive {
+                                    Button("Stop spoken directions", systemImage: "speaker.slash") { spokenGuidance.stop() }
+                                } else {
+                                    Button("Start spoken directions", systemImage: "speaker.wave.2") {
+                                        spokenGuidance.start(route.route, mode: route.mode)
+                                    }
+                                }
+                                if let status = spokenGuidance.status {
+                                    Text(status).font(.caption)
+                                }
                             }
                             Button(wsdotRouteButtonTitle, systemImage: "exclamationmark.triangle") {
                                 showingWSDOTClosures = true

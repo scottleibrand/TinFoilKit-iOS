@@ -232,6 +232,16 @@ final class LibraryAndMapsTests: XCTestCase {
         if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
         let steps = app.buttons["Route steps"]
         XCTAssertTrue(steps.waitForExistence(timeout: 15), "Install the synthetic routing graph before this check.")
+        let spoken = app.buttons["Start spoken directions"]
+        XCTAssertTrue(spoken.waitForExistence(timeout: 5))
+        spoken.tap()
+        let stop = app.buttons["Stop spoken directions"]
+        if stop.waitForExistence(timeout: 3) {
+            stop.tap()
+            XCTAssertTrue(spoken.exists)
+        } else {
+            XCTAssertTrue(app.staticTexts["Allow location access to hear directions."].exists)
+        }
         steps.tap()
         XCTAssertTrue(app.navigationBars["Route steps"].waitForExistence(timeout: 5))
     }
