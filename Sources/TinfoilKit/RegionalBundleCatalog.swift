@@ -58,6 +58,11 @@ enum RegionalBundleCatalog {
             id: "portland-2026-11-21", region: "Portland area", edition: "2026-11-21T00:00:00Z",
             byteCount: 293_367_270, sha256: "c914c7a343e71e313bd8b9e26605622149b65fde713ce82a969b70f120418665",
             bounds: .init(west: -122.965, south: 45.334, east: -122.362, north: 45.675)
+        ),
+        published(
+            id: "seattle-portland-2026-11-29", region: "Seattle–Portland corridor", edition: "2026-11-29T21:21:19Z",
+            byteCount: 1_156_269_356, sha256: "e96a25e1f4d38c8dab6d1e6496dda902cdbd4419f2dca624fadafaa570e326aa",
+            bounds: .init(west: -123.22, south: 45.30, east: -121.90, north: 47.90)
         )
     ].compactMap { $0 }
 
