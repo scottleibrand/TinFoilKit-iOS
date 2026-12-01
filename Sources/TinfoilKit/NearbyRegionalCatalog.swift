@@ -14,7 +14,8 @@ struct NearbyRegionalAsset: Equatable, Sendable {
 struct NearbyRegionalCatalog {
     nonisolated static let assets = [
         (id: "seattle-2026-11-21", graph: "52ec446b23e3f5faa069c36c83d554a24540a4746fbbbb314fa89c394f8ef665"),
-        (id: "portland-2026-11-21", graph: "a777c672a36d05a3ec2a5cbf9ac81e10bc0e013b7f5c27874d8173a242f4c04b")
+        (id: "portland-2026-11-21", graph: "a777c672a36d05a3ec2a5cbf9ac81e10bc0e013b7f5c27874d8173a242f4c04b"),
+        (id: "seattle-portland-2026-11-29", graph: "cdc5d1ba7c54f60caa58f1b570ca128f6144c5413876a55875a8f18f73ffc1d1")
     ].flatMap { item -> [NearbyRegionalAsset] in
         guard let entry = RegionalBundleCatalog.publishedEntries.first(where: { $0.id == item.id }),
               let file = Bundle.main.url(forResource: item.id, withExtension: "json", subdirectory: "NearbyRegional"),
