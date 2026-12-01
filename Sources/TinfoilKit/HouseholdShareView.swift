@@ -313,6 +313,13 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     private func publish(_ page: HouseholdSharePage, attempt id: UUID) {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["TFK_TEST_HOUSEHOLD_LOOPBACK"] == "1" {
+            pathChanged(HouseholdShareAddress(interface: "lo0", host: "127.0.0.1", address: 0x7f000001, mask: .max),
+                        page: page, attempt: id)
+            return
+        }
+        #endif
         // Bound the wait even if path discovery does not report an interface.
         startup = Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
