@@ -104,6 +104,8 @@ If your installed routing data does not cover a trip, **Download for this trip**
 
 When a route has turn instructions, tap **Start spoken directions** and go to the start of the route. Allow location access so the app can announce each step as you approach it, including while the screen is off. Tap **Stop spoken directions** or clear the route to stop location updates.
 
+If you leave the route, spoken directions pause. Return to the route or tap **Update route from here** to calculate a new offline route to the same destination. An installed routing pack must cover both your current position and the destination.
+
 To make a graph available for installation from the app bundle, place its `.tfkroute` file in `.build/routing-packs/` before running XcodeGen. Routing preparation creates this folder even when no graphs are bundled.
 
 Open **Offline readiness** from the Library toolbar to check storage, installed content, indexing, model availability, and installed coverage at saved Home. Use **Run offline checks** to open a sample reference or PDF, retrieve and open a citation for a library topic, try an on-device sample answer, search installed place data, or calculate walking and driving routes. To test a disconnect on your phone, turn on Airplane Mode and turn Wi-Fi off before starting.

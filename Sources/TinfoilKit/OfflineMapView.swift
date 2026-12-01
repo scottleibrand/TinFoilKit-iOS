@@ -237,7 +237,13 @@ struct OfflineMapView: View {
                 location.setVisible(true, centerInitially: savedPosition.isEmpty)
                 exploration.setVisible(true)
             }
-            .onChange(of: route?.id) { spokenGuidance.stop() }
+            .onChange(of: route?.id) {
+                if let route, route.resumesGuidance {
+                    spokenGuidance.start(route.route, mode: route.mode)
+                } else {
+                    spokenGuidance.stop()
+                }
+            }
             .task(id: loading ? nil : pendingMapRequest?.id) {
                 if !loading, !Task.isCancelled, let request = pendingMapRequest {
                     pendingMapRequest = nil
@@ -382,6 +388,9 @@ struct OfflineMapView: View {
                         importProgress
                         if let routeRequest {
                             ProgressView("Finding \(routeRequest.mode.title.lowercased()) route")
+                            if routeRequest.replacesGuidedRoute != nil {
+                                Button("Cancel route update", role: .cancel) { self.routeRequest = nil }
+                            }
                         } else if let route {
                             Text(route.summary)
                             if !route.route.steps.isEmpty {
@@ -395,6 +404,11 @@ struct OfflineMapView: View {
                                 }
                                 if let status = spokenGuidance.status {
                                     Text(status).font(.caption)
+                                }
+                                if spokenGuidance.isOffRoute {
+                                    Button("Update route from here", systemImage: "arrow.triangle.turn.up.right.diamond") {
+                                        updateGuidedRoute(route)
+                                    }
                                 }
                             }
                             Button(wsdotRouteButtonTitle, systemImage: "exclamationmark.triangle") {
@@ -717,6 +731,16 @@ struct OfflineMapView: View {
         )
     }
 
+    private func updateGuidedRoute(_ displayed: DisplayedRoute) {
+        guard route?.id == displayed.id, routeRequest == nil else { return }
+        guard let origin = spokenGuidance.recalculationOrigin else {
+            errorMessage = "A recent location is needed to update the route."
+            return
+        }
+        routeRequest = RouteRequest(origin: origin, destination: displayed.destination, mode: displayed.mode,
+                                    replacesGuidedRoute: displayed.id)
+    }
+
     private func supportsOfflineRoute(from origin: CLLocationCoordinate2D, to destination: CLLocationCoordinate2D? = nil) -> Bool {
         let start = MapRoute.Point(latitude: origin.latitude, longitude: origin.longitude)
         let end = destination.map { MapRoute.Point(latitude: $0.latitude, longitude: $0.longitude) }
@@ -730,7 +754,8 @@ struct OfflineMapView: View {
         defer { if routeRequest?.id == request.id { routeRequest = nil } }
         do {
             let result: MapRoute
-            if request.mode == .driving || supportsOfflineRoute(from: request.origin.coordinate, to: request.destination.coordinate) {
+            if request.replacesGuidedRoute != nil || request.mode == .driving
+                || supportsOfflineRoute(from: request.origin.coordinate, to: request.destination.coordinate) {
                 result = try await routeStorage.route(from: request.origin, to: request.destination, mode: request.mode)
             } else if request.mode == .walking, let index = walkingIndex {
                 let preview = try await Task.detached {
@@ -746,7 +771,9 @@ struct OfflineMapView: View {
                 throw RouteError.outsideRegion
             }
             if routeRequest?.id == request.id, !Task.isCancelled {
-                route = DisplayedRoute(route: result, mode: request.mode)
+                if let original = request.replacesGuidedRoute, route?.id != original { return }
+                route = DisplayedRoute(route: result, destination: request.destination, mode: request.mode,
+                                       resumesGuidance: request.replacesGuidedRoute != nil && spokenGuidance.isActive)
             }
         } catch is CancellationError {
         } catch {
@@ -827,6 +854,7 @@ struct OfflineMapView: View {
         let origin: MapRoute.Point
         let destination: MapRoute.Point
         let mode: MapTravelMode
+        var replacesGuidedRoute: UUID? = nil
     }
 }
 
@@ -862,7 +890,9 @@ private struct MapMarker {
 private struct DisplayedRoute {
     let id = UUID()
     let route: MapRoute
+    let destination: MapRoute.Point
     let mode: MapTravelMode
+    let resumesGuidance: Bool
 
     var summary: String {
         let distance = Measurement(value: route.meters, unit: UnitLength.meters)

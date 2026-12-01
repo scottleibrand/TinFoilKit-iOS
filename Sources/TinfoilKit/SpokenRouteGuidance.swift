@@ -6,12 +6,21 @@ import SwiftUI
 final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     @Published private(set) var isActive = false
     @Published private(set) var status: String?
+    @Published private(set) var isOffRoute = false
 
     private let location = CLLocationManager()
     private let speech = AVSpeechSynthesizer()
     private var route: MapRoute?
     private var nextStep = 0
     private var approachDistance: CLLocationDistance = 25
+    private var deviation: RouteDeviation?
+    private var lastFix: CLLocation?
+
+    var recalculationOrigin: MapRoute.Point? {
+        guard isOffRoute, let fix = deviation?.latestAcceptedFix,
+              abs(fix.timestamp.timeIntervalSinceNow) <= 60 else { return nil }
+        return .init(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
+    }
 
     override init() {
         super.init()
@@ -25,6 +34,7 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
         stop()
         guard !route.steps.isEmpty else { return }
         self.route = route
+        deviation = RouteDeviation(points: route.points, mode: mode)
         approachDistance = mode == .driving ? 90 : 25
         location.activityType = mode == .driving ? .automotiveNavigation : .fitness
         isActive = true
@@ -42,8 +52,11 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
         location.stopUpdatingLocation()
         location.allowsBackgroundLocationUpdates = false
         route = nil
+        deviation = nil
+        lastFix = nil
         nextStep = 0
         isActive = false
+        isOffRoute = false
     }
 
     private func updateAuthorization() {
@@ -69,7 +82,22 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
     func locationManager(_ manager: CLLocationManager, didUpdateLocations fixes: [CLLocation]) {
         guard let route, let fix = fixes.last,
               abs(fix.timestamp.timeIntervalSinceNow) <= 15,
-              fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= approachDistance else { return }
+              CLLocationCoordinate2DIsValid(fix.coordinate),
+              fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= approachDistance,
+              lastFix.map({ fix.timestamp > $0.timestamp }) ?? true else { return }
+        lastFix = fix
+        if nextStep > 0, deviation?.update(fix) == true {
+            if !isOffRoute {
+                isOffRoute = true
+                speech.stopSpeaking(at: .immediate)
+                speak("You are off the route.")
+            }
+            return
+        }
+        if isOffRoute {
+            isOffRoute = false
+            status = "Back on the route"
+        }
         if nextStep == route.steps.count {
             guard let destination = route.points.last, Self.distance(from: fix, to: destination) <= 20 else { return }
             endTracking()
