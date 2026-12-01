@@ -62,6 +62,7 @@ struct OfflineMapView: View {
     @State private var showingRegionalBundles = false
     @State private var downloadingRegionalBundle = false
     @State private var showingMapDownloads = false
+    @State private var showingMapLegend = false
     @State private var showingWSDOTClosures = false
     @State private var wsdotRouteResult: WSDOTRouteResult?
 
@@ -149,7 +150,7 @@ struct OfflineMapView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { mapToolbar }
             .confirmationDialog(
-                pointActions?.coordinateText ?? "Map location",
+                pointActions.map { $0.name == "Dropped pin" ? $0.coordinateText : $0.name } ?? "Map location",
                 isPresented: Binding(get: { pointActions != nil }, set: { if !$0 { pointActions = nil } }),
                 titleVisibility: .visible,
                 presenting: pointActions
@@ -209,6 +210,7 @@ struct OfflineMapView: View {
             .sheet(isPresented: $showingMapDownloads) {
                 MapDownloadsView(exploration: exploration)
             }
+            .sheet(isPresented: $showingMapLegend) { MapServiceLegend() }
             .sheet(isPresented: $showingWSDOTClosures) {
                 WSDOTClosureView(store: wsdotClosures, route: Binding(
                     get: { wsdotRouteStatus }, set: { _ in }
@@ -315,6 +317,9 @@ struct OfflineMapView: View {
                     onHold: { coordinate in
                         pointActions = HouseholdPlace(name: "Dropped pin", latitude: coordinate.latitude,
                                                       longitude: coordinate.longitude)
+                    },
+                    onServiceTap: { service in
+                        pointActions = HouseholdPlace(name: service.name, latitude: service.latitude, longitude: service.longitude)
                     },
                     onError: { errorMessage = $0.localizedDescription }
                 )
@@ -438,6 +443,7 @@ struct OfflineMapView: View {
                 ) { handleLocationButton() }
                 Menu {
                     Button("Map downloads", systemImage: "arrow.down.circle") { showingMapDownloads = true }
+                    Button("Map symbols", systemImage: "map") { showingMapLegend = true }
                     Button("WSDOT road closures", systemImage: "exclamationmark.triangle") { showingWSDOTClosures = true }
                     Button("Installed basemaps", systemImage: "map") { showingBasemaps = true }
                     Button("Installed place data", systemImage: "list.bullet") { showingPlaceRegions = true }
@@ -832,22 +838,22 @@ private struct MapSurface: UIViewRepresentable {
     let tileRevision: Int
     let onViewport: (MapViewport, MapPosition) -> Void
     let onHold: (CLLocationCoordinate2D) -> Void
+    let onServiceTap: (MapPlace) -> Void
     let onError: (Error) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(tileRevision: tileRevision, closureSnapshot: closureSnapshot,
-                    onViewport: onViewport, onHold: onHold, onError: onError)
+                    onViewport: onViewport, onHold: onHold, onServiceTap: onServiceTap, onError: onError)
     }
 
     func makeUIView(context: Context) -> MLNMapView {
-        let viewer: MLNMapView
+        let viewer = MLNMapView(frame: .zero, styleJSON: #"{"version":8,"sources":{},"layers":[]}"#)
+        viewer.delegate = context.coordinator
         do {
-            viewer = MLNMapView(frame: .zero, styleJSON: try style.json(tileRevision: tileRevision))
+            viewer.styleJSON = try style.json(tileRevision: tileRevision)
         } catch {
-            viewer = MLNMapView(frame: .zero, styleJSON: #"{"version":8,"sources":{},"layers":[]}"#)
             DispatchQueue.main.async { onError(error) }
         }
-        viewer.delegate = context.coordinator
         viewer.logoView.isHidden = true
         viewer.attributionButton.isHidden = true
         viewer.minimumZoomLevel = 0
@@ -856,6 +862,13 @@ private struct MapSurface: UIViewRepresentable {
             target: context.coordinator, action: #selector(Coordinator.showPointActions(_:))
         )
         viewer.addGestureRecognizer(longPress)
+        let serviceTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.selectService(_:)))
+        serviceTap.cancelsTouchesInView = false
+        serviceTap.delegate = context.coordinator
+        for case let tap as UITapGestureRecognizer in viewer.gestureRecognizers ?? [] where tap.numberOfTapsRequired > 1 {
+            serviceTap.require(toFail: tap)
+        }
+        viewer.addGestureRecognizer(serviceTap)
         viewer.setCenter(initialPosition.coordinate, zoomLevel: initialPosition.zoom, animated: false)
         return viewer
     }
@@ -864,6 +877,7 @@ private struct MapSurface: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onViewport = onViewport
         coordinator.onHold = onHold
+        coordinator.onServiceTap = onServiceTap
         if coordinator.tileRevision != tileRevision {
             coordinator.tileRevision = tileRevision
             do {
@@ -911,10 +925,11 @@ private struct MapSurface: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, MLNMapViewDelegate {
+    final class Coordinator: NSObject, MLNMapViewDelegate, UIGestureRecognizerDelegate {
         let onError: (Error) -> Void
         var onViewport: (MapViewport, MapPosition) -> Void
         var onHold: (CLLocationCoordinate2D) -> Void
+        var onServiceTap: (MapPlace) -> Void
         var tileRevision: Int
         private var publishedViewport = false
         private var closureSnapshot: WSDOTClosureSnapshot?
@@ -931,11 +946,13 @@ private struct MapSurface: UIViewRepresentable {
         init(tileRevision: Int, closureSnapshot: WSDOTClosureSnapshot?,
              onViewport: @escaping (MapViewport, MapPosition) -> Void,
              onHold: @escaping (CLLocationCoordinate2D) -> Void,
+             onServiceTap: @escaping (MapPlace) -> Void,
              onError: @escaping (Error) -> Void) {
             self.tileRevision = tileRevision
             self.closureSnapshot = closureSnapshot
             self.onViewport = onViewport
             self.onHold = onHold
+            self.onServiceTap = onServiceTap
             self.onError = onError
         }
 
@@ -943,6 +960,17 @@ private struct MapSurface: UIViewRepresentable {
             guard gesture.state == .began, let map = gesture.view as? MLNMapView else { return }
             let coordinate = map.convert(gesture.location(in: map), toCoordinateFrom: map)
             onHold(coordinate)
+        }
+
+        @objc func selectService(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let map = gesture.view as? MLNMapView,
+                  let place = MapServiceSelection.at(gesture.location(in: map), in: map) else { return }
+            onServiceTap(place)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UITapGestureRecognizer
         }
 
         func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: any Error) {
@@ -954,9 +982,14 @@ private struct MapSurface: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            OfflineServiceIcons.install(in: style)
             styleIsLoaded = true
             applyClosureOverlay(to: style)
             publishViewport(mapView)
+        }
+
+        func mapView(_ mapView: MLNMapView, didFailToLoadImage imageName: String) -> UIImage? {
+            OfflineServiceIcons.kinds.first { $0.id == imageName }.map(OfflineServiceIcons.image(for:))
         }
 
         func beginStyleReload() {

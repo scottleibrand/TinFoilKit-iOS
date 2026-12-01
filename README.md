@@ -62,6 +62,8 @@ The Map tab saves tiles as you pan, zoom, or follow your location. Saved tiles s
 
 Open **Map → + → Map downloads** to limit automatic downloads to Wi-Fi or turn them off. The tile provider receives requests for the areas you view. You can check how much space saved tiles use or clear them. Clearing turns automatic downloads off and leaves bundled and imported maps available.
 
+Zoom in to see service symbols from saved tiles. **Map → + → Map symbols** shows the legend for medical care, pharmacies, police, fire stations, fuel, charging, groceries, drinking water, mapped shelters, and restrooms. Tap a symbol to open location actions and directions where offline routing is available. Shelter markers describe mapped structures. Look to local authorities for current emergency shelter status.
+
 Use **Map → + → Import map tiles** to add a regional PMTiles basemap from Files. **Installed basemaps** shows each map’s coverage and lets you switch between regions offline. Swipe a standalone basemap to remove it.
 
 Use **Map → + → Import regional bundle** and select a folder containing `manifest.json`, `places.sqlite`, and `routing.tfkroute`. A version 2 bundle also contains `basemap.pmtiles`. The app verifies and installs the files together and selects a basemap included in the bundle. Use **Installed regional bundles** to see the editions and sources or remove the bundle. You can still import a basemap separately for a version 1 bundle. [Regional bundle builder](Scripts/routing/README.md#regional-catalog-bundle)
@@ -179,6 +181,8 @@ Build the two [archive media fixtures](Tests/ArchiveMediaFixture/build.sh) with 
 Build and stage `archive-collapsible-sections.zim` in the same Documents folder, then run `MapTileTests/ArchiveSectionsTests`. This checks table and block controls, navigation to a nested anchor, and disabled archive scripts in the production reader. Stage `wikipedia_en-simple_all_mini_2026-09.zim` to exercise a published article in the same suite. [Collapsible sections fixture](Tests/ArchiveSectionsFixture/build.sh)
 
 Run `ZIMArchiveTests/ArchiveSearchModeTests` under the `ZIMArchive` scheme to check search modes, index removal and rebuilding, and edition replacement. On a dedicated standard-profile simulator, run `TinfoilKitUITests/SearchStorageUITests` with `TEST_RUNNER_TFK_TEST_SEARCH_STORAGE=1` to switch the bundled Offline Starter to titles only, open an article, relaunch, and restore full-text indexing.
+
+Run `MapTileTests/OfflineServiceMapTests` on the dedicated simulator to check service icons and point selection with the bundled Seattle map, then reload using only saved local tiles.
 
 To exercise interrupted HTTPS downloads, use a dedicated simulator that trusts a test certificate for `127.0.0.1`. Run `python3 Tests/RegionalDownloadFixture/serve.py BUNDLE CERTIFICATE KEY CONFIGURATION` with the synthetic bundle and its test server certificate and key. Copy the generated configuration into the app’s Documents folder as `RegionalHTTPSFixture.json` and run `MapTileTests/RegionalBundleTransferTests/testResumesInterruptedHTTPSDownload`. Restart the server before each run.
 
