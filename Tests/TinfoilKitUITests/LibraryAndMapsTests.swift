@@ -900,7 +900,7 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(mapMenu.waitForExistence(timeout: 10))
         mapMenu.tap()
         app.buttons["Import regional bundle"].tap()
-        try pickRegionalFolder(folderName, marker: "manifest", in: app)
+        try pickRegionalFolder(folderName, marker: "manifest", requiresFixture: export != nil, in: app)
         let installFinished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: mapMenu)
         wait(for: [installFinished], timeout: 15)
         let error = app.alerts["Map error"]
@@ -923,7 +923,7 @@ final class LibraryAndMapsTests: XCTestCase {
             for _ in 0..<3 where !button.isHittable { app.swipeUp() }
             XCTAssertTrue(button.exists)
             button.tap()
-            try pickRegionalFolder(export.destination, marker: "keep", backToAppFolder: true, in: app)
+            try pickRegionalFolder(export.destination, marker: "keep", requiresFixture: true, in: app)
             let result = app.alerts["Bundle saved to Files"]
             XCTAssertTrue(result.waitForExistence(timeout: 30), app.debugDescription)
             XCTAssertTrue(result.staticTexts.allElementsBoundByIndex.contains { $0.label.contains(export.edition) })
@@ -940,18 +940,18 @@ final class LibraryAndMapsTests: XCTestCase {
     }
 
     private func pickRegionalFolder(
-        _ name: String, marker: String, backToAppFolder: Bool = false, in app: XCUIApplication
+        _ name: String, marker: String, requiresFixture: Bool = false, in app: XCUIApplication
     ) throws {
         let remotePicker = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         let picker = app.buttons["Open"].waitForExistence(timeout: 3) ? app : remotePicker
         let destination = picker.staticTexts[name].firstMatch
-        if backToAppFolder, !destination.exists {
-            let back = picker.navigationBars.buttons["Tinfoil Kit"].firstMatch
+        if !destination.exists {
+            let back = picker.buttons["Tinfoil Kit"].firstMatch
             if back.waitForExistence(timeout: 3) { back.tap() }
         }
         if !destination.waitForExistence(timeout: 3) {
             let browse = picker.tabBars.buttons["Browse"].firstMatch
-            if browse.exists, !browse.isSelected { browse.tap() }
+            if browse.exists { browse.tap() }
             let appFolder = picker.staticTexts["Tinfoil Kit"].firstMatch
             if !appFolder.exists {
                 let local = picker.staticTexts["On My iPhone"].firstMatch
@@ -960,7 +960,7 @@ final class LibraryAndMapsTests: XCTestCase {
             if appFolder.waitForExistence(timeout: 4) { appFolder.tap() }
         }
         guard destination.waitForExistence(timeout: 5) else {
-            if backToAppFolder { XCTFail(picker.debugDescription) }
+            if requiresFixture { XCTFail(picker.debugDescription) }
             throw XCTSkip("Stage the fixture folder \(name) in Documents.")
         }
         destination.tap()
