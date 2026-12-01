@@ -24,6 +24,7 @@ struct HouseholdShareView: View {
     @State private var familyEditingError: String?
     @State private var proposalError: String?
     @State private var publicReferences: [HouseholdSharePublicReference] = []
+    @State private var referenceRevision = 0
     @State private var guestName = ""
     @FocusState private var editingGuestName: Bool
     @State private var confirmingRemoveAll = false
@@ -155,11 +156,16 @@ struct HouseholdShareView: View {
         } message: {
             Text("Current guests and unused invitations will lose access. You can create new invitations during this share.")
         }
-        .task {
-            let templates = HouseholdSharePublicReference.verified(from: NearbyPublicReference.catalogReferences)
+        .task(id: referenceRevision) {
+            let verified = HouseholdSharePublicReference.verified(
+                from: NearbyPublicReference.catalogReferences + NearbyPublicWebCatalog.references
+            )
             let starter = await Self.starterReferences()
             guard !Task.isCancelled else { return }
-            publicReferences = templates + starter
+            publicReferences = verified + starter
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nearbyPublicWebChanged)) { _ in
+            referenceRevision += 1
         }
         .onDisappear { session.stop() }
         .onChange(of: scenePhase) {
@@ -245,20 +251,27 @@ struct HouseholdShareView: View {
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == pin.sha256,
               let archive = try? ZIMArchive(fileURL: file) else { return [] }
 
-        func chapterText(_ chapter: String) -> (ZIMArchive.Resource, String)? {
+        func chapterContent(_ chapter: String) -> (ZIMArchive.Resource, Element)? {
             guard let resource = try? archive.resource(at: chapter + ".html"),
                   let html = String(data: resource.data, encoding: .utf8),
                   let document = try? SwiftSoup.parse(html),
-                  let main = try? document.select("main").first(),
-                  let text = try? main.text(), !text.isEmpty else { return nil }
-            return (resource, text)
+                  let main = try? document.select("main").first() else { return nil }
+            return (resource, main)
         }
 
-        guard let (_, license) = chapterText("license") else { return [] }
+        guard let (_, credits) = chapterContent("license"),
+              let license = try? credits.text(), !license.isEmpty else { return [] }
         return ["earthquake-safety", "prepare-offline"].compactMap { chapter in
-            guard let (resource, text) = chapterText(chapter) else { return nil }
+            guard let (resource, main) = chapterContent(chapter),
+                  let paragraphs = try? main.select("p").array().map({ try $0.text() }),
+                  !paragraphs.isEmpty else { return nil }
+            let sourceLinks = (try? main.select("a[href]").array().map {
+                "\(try $0.text())\n\(try $0.attr("href"))"
+            }) ?? []
+            let text = ([resource.title] + paragraphs + sourceLinks + [license]).joined(separator: "\n\n")
             return HouseholdSharePublicReference(id: "offline-starter-" + chapter,
-                                                 title: resource.title, text: text + "\n\n" + license)
+                                                 title: resource.title, text: text,
+                                                 quoteParagraphs: Set(1...paragraphs.count))
         }
     }
 

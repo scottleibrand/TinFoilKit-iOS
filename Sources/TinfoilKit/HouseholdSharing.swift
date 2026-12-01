@@ -61,19 +61,33 @@ struct HouseholdSharePublicReference: Identifiable, Sendable {
     let id: String
     let title: String
     let text: String
+    let quoteParagraphs: Set<Int>?
 
-    init(id: String, title: String, text: String) {
+    init(id: String, title: String, text: String, quoteParagraphs: Set<Int>? = nil) {
         self.id = id
         self.title = title
         self.text = text
+        self.quoteParagraphs = quoteParagraphs
     }
 
     static func verified(from references: [NearbyPublicReference]) -> [Self] {
-        references.compactMap { reference in
-            guard NearbyPublicReference.mainCatalog.contains(reference.entry),
+        let publisherEntries = NearbyPublicWebEdition.editions.map(\.entry)
+        return references.compactMap { reference in
+            let isPublisherEdition = publisherEntries.contains(reference.entry)
+            guard isPublisherEdition || NearbyPublicReference.mainCatalog.contains(reference.entry),
                   let bytes = reference.loadVerified(),
                   let text = String(data: bytes, encoding: .utf8) else { return nil }
-            return Self(id: reference.entry.id, title: reference.entry.title, text: text)
+            var quoteParagraphs: Set<Int>?
+            if isPublisherEdition {
+                let paragraphs = text.components(separatedBy: "\n\n")
+                guard let excerpt = paragraphs.firstIndex(where: { $0 == "CDC excerpt" || $0 == "FDA excerpt" }),
+                      let reuse = paragraphs.firstIndex(of: "Reuse notice"), excerpt < reuse else { return nil }
+                quoteParagraphs = Set(((excerpt + 1)..<reuse).filter {
+                    !paragraphs[$0].hasPrefix("Tinfoil Kit’s offline notes on ")
+                })
+            }
+            return Self(id: reference.entry.id, title: reference.entry.title, text: text,
+                        quoteParagraphs: quoteParagraphs)
         }
     }
 }
@@ -163,7 +177,9 @@ struct HouseholdSharePage: Sendable {
                 includesPassages = false
             }
             let text = escape(paragraph)
-            guard index > 0, includesPassages, !paragraph.hasPrefix("Example:") else { return "<p>\(text)</p>" }
+            let canQuote = reference.quoteParagraphs?.contains(index)
+                ?? (index > 0 && includesPassages && !paragraph.hasPrefix("Example:"))
+            guard canQuote else { return "<p>\(text)</p>" }
             return "<p id=\"reference-\(escape(reference.id))-\(index)\" data-reference-passage>\(text)</p>"
         }
         return "<section data-public-reference><h2>\(escape(reference.title))</h2>\(paragraphs.joined())</section>"
