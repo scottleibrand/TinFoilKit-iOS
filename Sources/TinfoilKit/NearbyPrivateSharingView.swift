@@ -27,6 +27,8 @@ struct NearbyPrivateSendView: View {
         Form {
             if let session {
                 invitationSection(session)
+            } else if sending != nil {
+                ProgressView("Ending transfer")
             } else if let text, preparing == nil {
                 Section {
                     LabeledContent("Selected item", value: text.title)
@@ -143,7 +145,7 @@ struct NearbyPrivateSendView: View {
 
     private func prepare(receiverLink: String, kind: NearbyPrivateOffer.Kind,
                          makeOffer: @escaping () async throws -> Prepared) {
-        guard preparing == nil,
+        guard preparing == nil, sending == nil,
               let invitation = NearbyPrivateInvitation(link: receiverLink), invitation.role == .receiver,
               invitation.version == kind.version else {
             message = kind == .archive

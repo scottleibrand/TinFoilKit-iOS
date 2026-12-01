@@ -16,7 +16,7 @@ app_data() {
 }
 
 support="$(app_data)/Library/Application Support"
-digest=$(python3 - "$support" "$thread" <<'PY'
+digests=$(python3 - "$support" "$thread" <<'PY'
 import base64
 from hashlib import sha256
 import json
@@ -42,8 +42,14 @@ payload = json.dumps({"schemaVersion": 1, "kind": "ask", "title": "Shared cister
                       ]}, separators=(",", ":")).encode()
 digest = sha256(payload).hexdigest()
 received = {"receivedAt": date, "payload": base64.b64encode(payload).decode()}
+source_url = "https://www.epa.gov/water-fixture?private_fixture=hidden#tab"
+source_digest = sha256(source_url.encode()).hexdigest()
+web = {"citation": {"url": source_url, "title": "Fixture publisher guidance",
+                    "excerpt": "Provider-only citation text."},
+       "text": "Independently captured fixture page."}
 fixtures = [(support / "AskHistory" / f"{thread}.json", history),
-            (support / "NearbySharedText" / f"{digest}.json", received)]
+            (support / "NearbySharedText" / f"{digest}.json", received),
+            (support / "SavedOnlineAnswers" / "WebSources" / f"{source_digest}.json", web)]
 if any(path.exists() for path, _ in fixtures):
     raise SystemExit("A fixture already exists. Use a dedicated simulator with those fixture paths free.")
 created = []
@@ -57,19 +63,24 @@ except OSError:
     for path in created:
         path.unlink(missing_ok=True)
     raise
-print(digest)
+print(digest, source_digest)
 PY
 )
+read -r digest source_digest <<< "$digests"
 
 cleanup() {
     local final_support
     final_support="$(app_data)/Library/Application Support" || return
-    rm -f "$final_support/AskHistory/$thread.json" "$final_support/NearbySharedText/$digest.json"
+    rm -f "$final_support/AskHistory/$thread.json" "$final_support/NearbySharedText/$digest.json" \
+        "$final_support/SavedOnlineAnswers/WebSources/$source_digest.json"
 }
 trap cleanup EXIT
 
+result_directory=$(mktemp -d "${TMPDIR:-/tmp}/tfk-nearby-shared-text.XXXXXX")
+result="$result_directory/SharedText.xcresult"
 TEST_RUNNER_TFK_NEARBY_TEXT_UI_FIXTURE=1 xcodebuild test -project TinfoilKit.xcodeproj -scheme TinfoilKit \
     -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$derived_data" \
-    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
-    -only-testing:TinfoilKitUITests/LibraryAndMapsTests/testNearbyTextComposerPreviewsOnlySelectedFields \
-    -only-testing:TinfoilKitUITests/LibraryAndMapsTests/testNearbyReceivedTextIsSearchableAndReopensSelectedCitation
+    -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -resultBundlePath "$result" \
+    -only-testing:TinfoilKitUITests/NearbySharedTextUITests
+xcrun xcresulttool get test-results summary --path "$result" --format json \
+    | python3 -c 'import json, sys; result = json.load(sys.stdin); sys.exit(0 if result.get("passedTests") == 3 else "Expected three passing shared-text UI tests.")'
