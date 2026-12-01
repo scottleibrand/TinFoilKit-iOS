@@ -60,7 +60,8 @@ final class RegionalDownloadController: ObservableObject {
         guard !isRunning, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        if let failure = await reload() { error = failure }
+        let failure = await Task { await self.reload() }.value
+        if let failure { error = failure }
     }
 
     func isInstalled(_ entry: RegionalBundleCatalog.Entry) -> Bool {
@@ -143,7 +144,9 @@ final class RegionalDownloadController: ObservableObject {
             catch is CancellationError {}
             catch { self.error = error.localizedDescription }
             attempt = nil
-            if let failure = await reload(), error == nil { error = failure }
+            // A pause cancels the transfer task. Read the saved manifest in a separate task.
+            let failure = await Task { await self.reload() }.value
+            if let failure, error == nil { error = failure }
             fraction = nil
             activityTitle = nil
             self.phase = .idle

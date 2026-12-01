@@ -151,7 +151,7 @@ final class OfflineSetupUITests: XCTestCase {
         XCTAssertTrue(pause.isEnabled)
         pause.tap()
         let resume = app.buttons["global-resume-region"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
         app.navigationBars["Downloads"].buttons["Done"].tap()
 
         app.tabBars.buttons["Household"].tap()
