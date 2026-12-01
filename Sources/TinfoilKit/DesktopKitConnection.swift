@@ -16,6 +16,21 @@ final class DesktopKitConnection: Sendable {
         let files: [Asset]
         let areas: [[Double]]?
         let day: String?
+
+        var mapAreas: [RoutingPack.Bounds] {
+            let mercatorLimit = 85.05112878
+            return (areas ?? []).prefix(128).flatMap { values -> [RoutingPack.Bounds] in
+                guard values.count == 4, (-90...90).contains(values[1]), (-90...90).contains(values[3]) else { return [] }
+                let area = RoutingPack.Bounds(west: values[0], south: max(-mercatorLimit, values[1]),
+                                              east: values[2], north: min(mercatorLimit, values[3]))
+                guard area.isValid else { return [] }
+                if area.west < area.east { return [area] }
+                return [
+                    RoutingPack.Bounds(west: area.west, south: area.south, east: 180, north: area.north),
+                    RoutingPack.Bounds(west: -180, south: area.south, east: area.east, north: area.north)
+                ].filter(\.isValid)
+            }
+        }
     }
 
     struct Asset: Decodable, Identifiable, Sendable {
@@ -47,6 +62,7 @@ final class DesktopKitConnection: Sendable {
 
     enum ConnectionError: LocalizedError {
         case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch, insufficientStorage, copyInProgress
+        case mapRangesUnavailable
 
         var errorDescription: String? {
             switch self {
@@ -58,6 +74,7 @@ final class DesktopKitConnection: Sendable {
             case .checksumMismatch: "The copy does not match the checksum listed by the desktop kit."
             case .insufficientStorage: "Free up storage before copying this file."
             case .copyInProgress: "This file is already being copied."
+            case .mapRangesUnavailable: "This desktop kit can’t verify individual map ranges. Reconnect after updating the desktop kit, or copy the full basemap."
             }
         }
     }
@@ -163,6 +180,41 @@ final class DesktopKitConnection: Sendable {
         defer { try? FileManager.default.removeItem(at: file) }
         try Self.validate(response)
         try finishCopy(file, asset: asset, to: destination)
+    }
+
+    func copyMapArea(
+        _ part: Part, bounds: RoutingPack.Bounds, to destination: URL,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws {
+        guard let asset = part.files.first, asset.isMap, asset.isValid, destination.isFileURL,
+              bounds.isValid, bounds.west < bounds.east,
+              part.mapAreas.contains(where: {
+                  $0.west <= bounds.west && $0.east >= bounds.east && $0.south <= bounds.south && $0.north >= bounds.north
+              }) else { throw ConnectionError.invalidAsset }
+
+        var request = request("data/files/" + asset.path)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        guard let validator = try await rangeValidator(for: request, size: asset.bytes) else {
+            throw ConnectionError.mapRangesUnavailable
+        }
+        let sourceRequest = request
+        let archive = PMTileArchive { offset, count in
+            guard let start = Int64(exactly: offset), count > 0, Int64(count) <= asset.bytes,
+                  start <= asset.bytes - Int64(count) else { throw ConnectionError.invalidResponse }
+            let end = start + Int64(count) - 1
+            var range = sourceRequest
+            range.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+            range.setValue(validator.value, forHTTPHeaderField: "If-Range")
+            let chunk = try await self.downloadRange(range, length: Int64(count),
+                contentRange: "bytes \(start)-\(end)/\(asset.bytes)", validator: validator)
+            defer { try? FileManager.default.removeItem(at: chunk) }
+            return try Data(contentsOf: chunk)
+        }
+        try await withTaskCancellationHandler {
+            try await PMTileSubset.write(from: archive, bounds: bounds, to: destination, progress: progress)
+        } onCancel: {
+            Task { await archive.cancelPendingReads() }
+        }
     }
 
     private func finishCopy(_ file: URL, asset: Asset, to destination: URL) throws {
@@ -325,6 +377,7 @@ final class DesktopKitConnection: Sendable {
                 let (file, response) = try await session.download(for: request, delegate: monitor)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 206,
                       http.value(forHTTPHeaderField: "Content-Range") == contentRange,
+                      http.value(forHTTPHeaderField: "Content-Encoding").map({ $0.lowercased() == "identity" }) ?? true,
                       http.value(forHTTPHeaderField: validator.header) == validator.value,
                       RegionalDownloadState.regularSize(file) == length else {
                     try? FileManager.default.removeItem(at: file)

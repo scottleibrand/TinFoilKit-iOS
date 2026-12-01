@@ -35,7 +35,8 @@ struct MapTile: Hashable, Sendable {
 
 /// Reads bounded ranges from a single PMTiles v3 MVT archive.
 actor PMTileArchive {
-    private let url: URL
+    private let url: URL?
+    private let rangeReader: (@Sendable (UInt64, Int) async throws -> Data)?
     private var snapshot: Task<Snapshot, Error>?
     private var leaves: [UInt64: Task<[Entry], Error>] = [:]
     private let expectedETag: String?
@@ -57,7 +58,15 @@ actor PMTileArchive {
     init(url: URL, allowsCellular: Bool = true, expectedETag: String? = nil) {
         self.expectedETag = expectedETag
         self.url = url
+        rangeReader = nil
         session = allowsCellular ? Self.cellularSession : Self.nonCellularSession
+    }
+
+    init(rangeReader: @escaping @Sendable (UInt64, Int) async throws -> Data) {
+        self.rangeReader = rangeReader
+        url = nil
+        expectedETag = nil
+        session = Self.nonCellularSession
     }
 
     func contains(_ tile: MapTile) async throws -> Bool {
@@ -85,6 +94,29 @@ actor PMTileArchive {
         }
     }
 
+    func subsetDescription() async throws -> PMTileSubset.Source {
+        let index = try await loadSnapshot()
+        guard let length = Int(exactly: index.metadata.length) else { throw ArchiveError.invalid }
+        let metadata: Data
+        if length == 0 {
+            metadata = Data("{}".utf8)
+        } else {
+            let bytes = try await read(offset: index.metadata.offset, count: length)
+            metadata = try Self.decode(bytes, compression: index.directoryCompression)
+        }
+        return PMTileSubset.Source(metadata: metadata, minZoom: index.minZoom, maxZoom: index.maxZoom,
+                                   tileCompression: index.tileCompression)
+    }
+
+    func subsetBlob(for tile: MapTile) async throws -> PMTileSubset.Blob? {
+        guard let (entry, index) = try await locate(tile, allowOverzoom: false) else { return nil }
+        return PMTileSubset.Blob(offset: try index.tiles.address(of: entry), length: entry.length)
+    }
+
+    func subsetBytes(offset: UInt64, count: Int) async throws -> Data {
+        try await read(offset: offset, count: count)
+    }
+
     private func locate(_ tile: MapTile, allowOverzoom: Bool) async throws -> (Entry, Snapshot)? {
         do {
             let index = try await loadSnapshot()
@@ -96,7 +128,7 @@ actor PMTileArchive {
                 if entry.run > 0 { return (entry, index) }
                 let offset = try index.leaves.address(of: entry)
                 if leaves[offset] == nil {
-                    if leaves.count >= 64 { leaves.removeAll() }
+                    if leaves.count >= (rangeReader == nil ? 64 : 4) { leaves.removeAll() }
                     leaves[offset] = Task {
                         let bytes = try await self.read(offset: offset, count: entry.length)
                         return try Self.entries(in: Self.decode(bytes, compression: index.directoryCompression))
@@ -135,6 +167,7 @@ actor PMTileArchive {
             let root = try await self.read(offset: rootOffset, count: Int(rootLength))
             return Snapshot(
                 root: try Self.entries(in: Self.decode(root, compression: header[97])),
+                metadata: Section(offset: integer(24), length: integer(32)),
                 leaves: Section(offset: integer(40), length: integer(48)),
                 tiles: Section(offset: integer(56), length: integer(64)),
                 directoryCompression: header[97], tileCompression: header[98],
@@ -154,6 +187,12 @@ actor PMTileArchive {
         try Task.checkCancellation()
         guard count > 0, count <= 2 * 1024 * 1024 else { throw ArchiveError.invalid }
         let end = try Self.add(offset, UInt64(count - 1))
+        if let rangeReader {
+            let bytes = try await rangeReader(offset, count)
+            guard bytes.count == count else { throw ArchiveError.invalid }
+            return bytes
+        }
+        guard let url else { throw ArchiveError.invalid }
         if url.isFileURL {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
@@ -281,6 +320,7 @@ actor PMTileArchive {
 
     private struct Snapshot {
         let root: [Entry]
+        let metadata: Section
         let leaves: Section
         let tiles: Section
         let directoryCompression: UInt8

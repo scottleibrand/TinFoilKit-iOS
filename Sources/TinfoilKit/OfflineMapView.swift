@@ -756,7 +756,7 @@ struct OfflineMapView: View {
     }
 }
 
-private struct MapPosition {
+struct MapPosition {
     let coordinate: CLLocationCoordinate2D
     let zoom: Double
 

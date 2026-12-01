@@ -5,7 +5,9 @@ import ZIMArchive
 
 struct DesktopKitView: View {
     let library: InstalledLibrary
+    let home: HouseholdPlace?
     let onImport: () async -> Void
+    @AppStorage("lastOfflineMapPosition") private var lastMapPosition = ""
     @State private var kit: DesktopKitConnection?
     @State private var catalog: DesktopKitConnection.Catalog?
     @State private var operation: Task<Void, Never>?
@@ -15,6 +17,8 @@ struct DesktopKitView: View {
     @State private var address = ""
     @State private var connection: DesktopConnection?
     @State private var invalidAddress = false
+    @State private var choosingMapArea: DesktopKitConnection.Part?
+    @State private var transferID: UUID?
 
     var body: some View {
         Form {
@@ -51,6 +55,10 @@ struct DesktopKitView: View {
                     if let map = catalog.map {
                         ForEach(map.files, id: \.path) { asset in
                             copyButton("Copy desktop basemap", asset: asset)
+                        }
+                        if !map.mapAreas.isEmpty {
+                            Button("Choose a smaller map area", systemImage: "map") { choosingMapArea = map }
+                                .disabled(operation != nil)
                         }
                     }
                 }
@@ -96,6 +104,12 @@ struct DesktopKitView: View {
             DesktopBrowser(url: connection.url)
                 .ignoresSafeArea()
         }
+        .sheet(item: $choosingMapArea) { part in
+            DesktopMapAreaPicker(areas: part.mapAreas, home: home?.coordinate,
+                                 initialCoordinate: MapPosition(lastMapPosition)?.coordinate) { bounds, name in
+                copyArea(part, bounds: bounds, name: name)
+            }
+        }
     }
 
     private func connect() {
@@ -130,45 +144,81 @@ struct DesktopKitView: View {
     }
 
     private func copy(_ asset: DesktopKitConnection.Asset) {
-        guard let kit, operation == nil else { return }
+        guard let kit else { return }
+        startCopy(asset: asset) { directory, progress in
+            let file = directory.appendingPathComponent(asset.filename)
+            try await kit.download(asset, to: file) { received, total in
+                if total > 0 { progress(Double(received) / Double(total)) }
+            }
+            return file
+        }
+    }
+
+    private func copyArea(_ part: DesktopKitConnection.Part, bounds: RoutingPack.Bounds, name: String) {
+        guard let kit else { return }
+        let title = name.replacingOccurrences(of: "/", with: "-")
+        startCopy(mapArea: true) { directory, progress in
+            let file = directory.appendingPathComponent(title + ".pmtiles")
+            try await kit.copyMapArea(part, bounds: bounds, to: file, progress: progress)
+            return file
+        }
+    }
+
+    private func startCopy(
+        mapArea: Bool = false,
+        asset: DesktopKitConnection.Asset? = nil,
+        retrieve: @escaping (URL, @escaping @Sendable (Double) -> Void) async throws -> URL
+    ) {
+        guard operation == nil else { return }
         message = nil
         progress = 0
+        let id = UUID()
+        transferID = id
         operation = Task {
             defer {
                 operation = nil
                 progress = nil
+                transferID = nil
             }
             let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             defer { try? FileManager.default.removeItem(at: directory) }
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                let file = directory.appendingPathComponent(asset.filename)
-                try await kit.download(asset, to: file) { received, total in
+                let file = try await retrieve(directory) { fraction in
                     Task { @MainActor in
-                        if let current = progress, total > 0 { progress = max(current, Double(received) / Double(total)) }
+                        if transferID == id, let current = progress { progress = max(current, fraction) }
                     }
                 }
                 try Task.checkCancellation()
                 if file.pathExtension == "pmtiles" {
-                    _ = try await MapStorage().importMap(from: file, movingSource: true)
-                    NotificationCenter.default.post(name: .desktopBasemapImported, object: nil)
-                    message = "Basemap added to Map."
-                } else {
-                    if let pack = PackCatalog.entries.map(\.pack).first(where: {
-                        $0.sha256 == asset.sha256 && $0.sizeEstimate == asset.bytes
-                    }) {
-                        _ = try await library.installDownloadedPublishedPack(pack, from: file)
-                    } else {
-                        _ = try await library.importDownloadedArchive(from: file)
+                    let map = try await MapStorage().importMap(from: file, movingSource: true)
+                    if mapArea {
+                        let span = max(map.maxLongitude - map.minLongitude, map.maxLatitude - map.minLatitude)
+                        let zoom = min(Double(map.maxZoom), max(0, log2(180 / span)))
+                        lastMapPosition = MapPosition(coordinate: map.center, zoom: zoom).encoded
                     }
-                    await onImport()
-                    message = "Book added to Library."
+                    NotificationCenter.default.post(name: .desktopBasemapImported, object: nil)
+                    message = mapArea ? "Selected area added to Map." : "Basemap added to Map."
+                } else {
+                    try await importBook(file, asset: asset)
                 }
             } catch where Task.isCancelled {
             } catch {
                 message = error.localizedDescription
             }
         }
+    }
+
+    private func importBook(_ file: URL, asset: DesktopKitConnection.Asset?) async throws {
+        if let asset, let pack = PackCatalog.entries.map(\.pack).first(where: {
+            $0.sha256 == asset.sha256 && $0.sizeEstimate == asset.bytes
+        }) {
+            _ = try await library.installDownloadedPublishedPack(pack, from: file)
+        } else {
+            _ = try await library.importDownloadedArchive(from: file)
+        }
+        await onImport()
+        message = "Book added to Library."
     }
 
     private static func localURL(from address: String) -> URL? {
