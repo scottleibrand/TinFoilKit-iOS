@@ -617,6 +617,13 @@ final class LibraryAndMapsTests: XCTestCase {
         try verifyRegionalBundleFromFiles(folderName: "Synthetic Regional Fixture", region: "Routing test fixture")
     }
 
+    func testExportsPublishedRegionalBundleToFiles() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TFK_TEST_REGIONAL_FILES_EXPORT"] == "1",
+                          "Stage the published Portland bundle and an export destination in the dedicated simulator.")
+        try verifyRegionalBundleFromFiles(folderName: "Portable Portland Fixture", region: "Portland area",
+                                          export: (destination: "Portable Export Destination", edition: "portland-2026-11-21"))
+    }
+
     func testImportsAndRemovesRegionalBasemapFromFiles() throws {
         try verifyRegionalBundleFromFiles(folderName: "Synthetic Regional Map Fixture", region: "Synthetic region",
                                           attribution: "Tinfoil Kit synthetic basemap fixture")
@@ -876,7 +883,10 @@ final class LibraryAndMapsTests: XCTestCase {
         wait(for: [removed], timeout: 5)
     }
 
-    private func verifyRegionalBundleFromFiles(folderName: String, region: String, attribution: String? = nil) throws {
+    private func verifyRegionalBundleFromFiles(
+        folderName: String, region: String, attribution: String? = nil,
+        export: (destination: String, edition: String)? = nil
+    ) throws {
         let app = XCUIApplication()
         app.launchArguments = ["-mapDownloadPolicy", "off"]
         app.launch()
@@ -890,32 +900,7 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(mapMenu.waitForExistence(timeout: 10))
         mapMenu.tap()
         app.buttons["Import regional bundle"].tap()
-
-        let remotePicker = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
-        let picker = app.buttons["Open"].waitForExistence(timeout: 3) ? app : remotePicker
-        let fixture = picker.staticTexts[folderName].firstMatch
-        if !fixture.waitForExistence(timeout: 3) {
-            let browse = picker.tabBars.buttons["Browse"].firstMatch
-            if browse.exists, !browse.isSelected { browse.tap() }
-            let folder = picker.staticTexts["Tinfoil Kit"].firstMatch
-            if !folder.exists {
-                let local = picker.staticTexts["On My iPhone"].firstMatch
-                if local.waitForExistence(timeout: 3) { local.tap() }
-            }
-            if folder.waitForExistence(timeout: 4) { folder.tap() }
-        }
-        guard fixture.waitForExistence(timeout: 5) else {
-            throw XCTSkip("Copy a synthetic bundle directory named \(folderName) into Documents.")
-        }
-        fixture.tap()
-        let manifest = picker.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'manifest'")).firstMatch
-        if !manifest.waitForExistence(timeout: 3), fixture.exists {
-            fixture.doubleTap()
-        }
-        XCTAssertTrue(manifest.waitForExistence(timeout: 6), "Open the bundle directory before confirming the selection.")
-        let open = picker.buttons["Open"].firstMatch
-        XCTAssertTrue(open.isEnabled)
-        open.tap()
+        try pickRegionalFolder(folderName, marker: "manifest", requiresFixture: export != nil, in: app)
         let installFinished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: mapMenu)
         wait(for: [installFinished], timeout: 15)
         let error = app.alerts["Map error"]
@@ -933,6 +918,17 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Installed regional bundles"].waitForExistence(timeout: 5))
         let installed = app.staticTexts[region]
         XCTAssertTrue(installed.waitForExistence(timeout: 5))
+        if let export {
+            let button = app.buttons["Export bundle to Files"]
+            for _ in 0..<3 where !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.exists)
+            button.tap()
+            try pickRegionalFolder(export.destination, marker: "keep", requiresFixture: true, in: app)
+            let result = app.alerts["Bundle saved to Files"]
+            XCTAssertTrue(result.waitForExistence(timeout: 30), app.debugDescription)
+            XCTAssertTrue(result.staticTexts.allElementsBoundByIndex.contains { $0.label.contains(export.edition) })
+            result.buttons["OK"].tap()
+        }
         app.buttons["Remove regional bundle"].tap()
         app.buttons["Remove \(region)"].tap()
         let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: installed)
@@ -941,6 +937,39 @@ final class LibraryAndMapsTests: XCTestCase {
             app.buttons["Done"].tap()
             XCTAssertFalse(app.descendants(matching: .any)[attribution].firstMatch.exists)
         }
+    }
+
+    private func pickRegionalFolder(
+        _ name: String, marker: String, requiresFixture: Bool = false, in app: XCUIApplication
+    ) throws {
+        let remotePicker = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        let picker = app.buttons["Open"].waitForExistence(timeout: 3) ? app : remotePicker
+        let destination = picker.staticTexts[name].firstMatch
+        if !destination.exists {
+            let back = picker.buttons["Tinfoil Kit"].firstMatch
+            if back.waitForExistence(timeout: 3) { back.tap() }
+        }
+        if !destination.waitForExistence(timeout: 3) {
+            let browse = picker.tabBars.buttons["Browse"].firstMatch
+            if browse.exists { browse.tap() }
+            let appFolder = picker.staticTexts["Tinfoil Kit"].firstMatch
+            if !appFolder.exists {
+                let local = picker.staticTexts["On My iPhone"].firstMatch
+                if local.waitForExistence(timeout: 3) { local.tap() }
+            }
+            if appFolder.waitForExistence(timeout: 4) { appFolder.tap() }
+        }
+        guard destination.waitForExistence(timeout: 5) else {
+            if requiresFixture { XCTFail(picker.debugDescription) }
+            throw XCTSkip("Stage the fixture folder \(name) in Documents.")
+        }
+        destination.tap()
+        let contents = picker.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", marker)).firstMatch
+        if !contents.waitForExistence(timeout: 3), destination.exists { destination.doubleTap() }
+        XCTAssertTrue(contents.waitForExistence(timeout: 6), "Open the fixture folder before confirming the selection.")
+        let open = picker.buttons["Open"].firstMatch
+        XCTAssertTrue(open.isEnabled)
+        open.tap()
     }
 
     func testImportsAndFindsArticleAfterRelaunch() {

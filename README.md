@@ -64,6 +64,8 @@ Open **Map → + → Download regional bundle**. Choose a region from the built-
 
 The **Seattle–Portland corridor** bundle is about 1.16 GB. It includes a basemap, regional search, and one routing graph that connects the two cities across Washington and Oregon. [Corridor data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-seattle-portland-2026-11-29)
 
+To move a published regional bundle between devices without downloading it again, open **Map → + → Installed regional bundles → Export bundle to Files** and choose a destination folder. The app saves a new edition folder with verified files and the original notice. On the other device, select that folder from **Map → + → Import regional bundle**. The destination needs space for a full copy.
+
 In Map, press and hold a location to copy its coordinates, set it as home, or save a named pin. Map search accepts saved place names and coordinates such as `40.7128, -74.0060`, `40.7128 N 74.0060 W`, and `40°42′46″N 74°0′22″W`. The Household tab keeps notes, home, and pins on the device.
 
 In **Household → Supplies and runway**, enter amounts on hand and your household’s daily use for water, food, fuel, electricity, and medication. The app estimates how many days each supply will last and shows the shortest known estimate. Leave unknown quantities or rates blank and update amounts as supplies change. Turn on **Include supply runway** in **Print the essentials** when you want the inventory on the household sheet.
@@ -171,6 +173,8 @@ To exercise interrupted HTTPS downloads, use a dedicated simulator that trusts a
 Run `python3 Tests/PackDownloadFixture/serve_slow.py CERTIFICATE KEY` with a certificate trusted on the dedicated simulator. Set `TEST_RUNNER_TFK_PACK_PROGRESS_FIXTURE_URL` to its printed HTTPS URL and run `TinfoilKitUITests/ActiveDownloadsUITests`. This uses a simulator-only Debug catalog and pauses the synthetic download from another tab.
 
 For the version 2 UI test, run `python Tests/RegionalBundleFixture/run.py --ui-bundle ".build/Synthetic Regional Map Fixture"` and copy that folder into the same simulator Documents folder. The test verifies automatic basemap selection, visible publisher credit, and removal.
+
+For a portable export check, stage the full corridor edition as described in the corridor verification guide and run `MapTileTests/RegionalBundleExportTests`. On a dedicated simulator, copy the published Portland manifest and three app assets into `Portable Portland Fixture` inside Documents. Add a folder named `Portable Export Destination` with a `keep.txt` marker. Run `TinfoilKitUITests/LibraryAndMapsTests/testExportsPublishedRegionalBundleToFiles` with `TEST_RUNNER_TFK_TEST_REGIONAL_FILES_EXPORT=1` to exercise source and destination selection in Files. [Corridor test files](Scripts/routing/SEATTLE-PORTLAND.md) · [Portland release](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-portland-2026-11-21)
 
 For the regional download recovery UI test, copy the same version 2 fixture into the test app’s `Library/Application Support/PendingRegionalDownload` directory on the simulator. Write `job.json` alongside the assets with `schemaVersion` set to `1`, `manifestSHA256` set to the SHA-256 of `manifest.json`, `cellular` set to `false`, and `started` set to `true`. The test reopens and installs the completed job without reaching a publisher.
 
