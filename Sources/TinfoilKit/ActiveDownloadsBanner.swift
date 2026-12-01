@@ -4,6 +4,7 @@ import ZIMArchive
 struct ActiveDownloadsBanner: View {
     @ObservedObject var packs: PackDownloads
     @ObservedObject private var model = OfflineModelStore.shared
+    @ObservedObject private var region = RegionalDownloadController.shared
     @State private var showingDownloads = false
 
     private var activity: [(title: String, progress: DownloadProgress)] {
@@ -12,6 +13,11 @@ struct ActiveDownloadsBanner: View {
         }
         if let progress = model.status.downloadProgress(byteCount: model.artifact.download.byteCount) {
             result.append((model.artifact.name, progress))
+        }
+        if let title = region.activityTitle {
+            if let progress = region.downloadProgress { result.append((title, progress)) }
+        } else if result.isEmpty, let pending = region.pending {
+            result.append((pending.manifest.region, pending.started ? .paused : .prepared))
         }
         return result
     }
@@ -22,7 +28,7 @@ struct ActiveDownloadsBanner: View {
         }
         .sheet(isPresented: $showingDownloads) {
             NavigationStack {
-                DownloadsList(packs: packs, model: model) { showingDownloads = false }
+                DownloadsList(packs: packs, model: model, region: region) { showingDownloads = false }
             }
         }
     }
@@ -75,6 +81,7 @@ struct ActiveDownloadsBanner: View {
 private struct DownloadsList: View {
     @ObservedObject var packs: PackDownloads
     @ObservedObject var model: OfflineModelStore
+    @ObservedObject var region: RegionalDownloadController
     let done: () -> Void
 
     var body: some View {
@@ -91,6 +98,7 @@ private struct DownloadsList: View {
                     }
                 }
             }
+            regionalDownload
             if DownloadedLanguageModel.isSupported {
                 Section("Ask") {
                     NavigationLink {
@@ -105,7 +113,7 @@ private struct DownloadsList: View {
                     }
                 }
             }
-            if tracked.isEmpty, !DownloadedLanguageModel.isSupported {
+            if tracked.isEmpty, !DownloadedLanguageModel.isSupported, region.pending == nil, !region.isRunning {
                 Text("No downloads in progress.").foregroundStyle(.secondary)
             }
         }
@@ -113,10 +121,42 @@ private struct DownloadsList: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Done", action: done) }
     }
+
+    @ViewBuilder
+    private var regionalDownload: some View {
+        if let title = region.activityTitle ?? region.pending?.manifest.region {
+            Section("Map and directions") {
+                LabeledContent("Region", value: title)
+                if let progress = region.downloadProgress {
+                    if case let .receiving(fraction?) = progress {
+                        ProgressView(value: fraction) { Text(progress.label) }
+                    } else {
+                        Text(progress.label).foregroundStyle(.secondary)
+                    }
+                }
+                if let pending = region.pending {
+                    LabeledContent("Download size", value: pending.manifest.assets.downloadByteCount.formatted(.byteCount(style: .file)))
+                    LabeledContent("Network", value: pending.cellular ? "Wi-Fi and cellular" : "Wi-Fi only")
+                    if !region.isRunning {
+                        Button(pending.started ? "Resume regional download" : "Download and install", action: region.resume)
+                            .accessibilityIdentifier("global-resume-region")
+                    }
+                }
+                if region.canPause {
+                    Button(region.pending == nil ? "Cancel review" : "Pause regional download",
+                           role: .cancel, action: region.pause)
+                        .accessibilityIdentifier("global-pause-region")
+                }
+                if let error = region.error {
+                    Text(error).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
 }
 
 private enum DownloadProgress {
-    case receiving(Double?), retrying, pausing, verifying
+    case receiving(Double?), retrying, pausing, verifying, checking, paused, prepared
 
     var label: String {
         switch self {
@@ -124,12 +164,27 @@ private enum DownloadProgress {
         case .retrying: "Waiting to retry"
         case .pausing: "Pausing"
         case .verifying: "Verifying"
+        case .checking: "Checking manifest"
+        case .paused: "Paused"
+        case .prepared: "Ready to download"
         }
     }
 
     var accessibilityValue: String {
         if case let .receiving(fraction?) = self { return fraction.formatted(.percent.precision(.fractionLength(0))) }
         return label
+    }
+}
+
+private extension RegionalDownloadController {
+    var downloadProgress: DownloadProgress? {
+        switch phase {
+        case .reviewing: .checking
+        case .downloading: .receiving(fraction)
+        case .installing: .verifying
+        case .pausing: .pausing
+        case .idle, .discarding: nil
+        }
     }
 }
 

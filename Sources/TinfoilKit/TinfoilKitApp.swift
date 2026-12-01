@@ -26,30 +26,31 @@ struct TinfoilKitApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $selectedTab) {
-                LibraryView(library: .standard, packs: packs, indexing: indexing, household: household)
-                    .tabItem { Label("Library", systemImage: "books.vertical") }
-                    .tag(Tab.library)
-                OfflineMapView(household: household, pendingMapRequest: $pendingMapRequest)
-                    .tabItem { Label("Map", systemImage: "map") }
-                    .tag(Tab.map)
-                AskLibraryView(library: .standard, indexing: indexing, household: household) { request in
-                    pendingMapRequest = request
-                    selectedTab = .map
-                }
-                    .tabItem { Label("Ask", systemImage: "questionmark.bubble") }
-                    .tag(Tab.ask)
-                HouseholdView(household: household)
-                    .tabItem { Label("Household", systemImage: "house") }
-                    .tag(Tab.household)
-                NWSUpdatesView(store: nwsAlerts, roads: wsdotClosures)
-                    .tabItem { Label("Updates", systemImage: "exclamationmark.triangle") }
-                    .tag(Tab.updates)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
                 ActiveDownloadsBanner(packs: packs)
+                TabView(selection: $selectedTab) {
+                    LibraryView(library: .standard, packs: packs, indexing: indexing, household: household)
+                        .tabItem { Label("Library", systemImage: "books.vertical") }
+                        .tag(Tab.library)
+                    OfflineMapView(household: household, pendingMapRequest: $pendingMapRequest)
+                        .tabItem { Label("Map", systemImage: "map") }
+                        .tag(Tab.map)
+                    AskLibraryView(library: .standard, indexing: indexing, household: household) { request in
+                        pendingMapRequest = request
+                        selectedTab = .map
+                    }
+                        .tabItem { Label("Ask", systemImage: "questionmark.bubble") }
+                        .tag(Tab.ask)
+                    HouseholdView(household: household)
+                        .tabItem { Label("Household", systemImage: "house") }
+                        .tag(Tab.household)
+                    NWSUpdatesView(store: nwsAlerts, roads: wsdotClosures)
+                        .tabItem { Label("Updates", systemImage: "exclamationmark.triangle") }
+                        .tag(Tab.updates)
+                }
             }
             .task { await packs.restore() }
+            .task { await RegionalDownloadController.shared.refresh() }
             .task(id: packs.installedRevision) { await indexing.refresh() }
             .onChange(of: indexing.hasPendingIndexes) { LibraryIndexingLifecycle.shared.scheduleIfNeeded() }
             .onChange(of: scenePhase, initial: true) { deferredAsk.setForeground(scenePhase == .active) }

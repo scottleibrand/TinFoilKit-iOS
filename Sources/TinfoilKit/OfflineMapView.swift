@@ -204,10 +204,7 @@ struct OfflineMapView: View {
                 InstalledRegionalBundlesView(storage: bundleStorage) { try await regionalBundlesChanged() }
             }
             .sheet(isPresented: $downloadingRegionalBundle) {
-                RegionalBundleDownloadView(storage: bundleStorage) { installed in
-                    do { try await regionalBundleInstalled(installed) }
-                    catch { errorMessage = error.localizedDescription }
-                }
+                RegionalBundleDownloadView()
             }
             .sheet(isPresented: $showingMapDownloads) {
                 MapDownloadsView(exploration: exploration)
@@ -513,11 +510,7 @@ struct OfflineMapView: View {
         }
         return MapRoutePlanner(index: placeIndex, regions: placeRegions, savedPlaces: savedPlaces,
                                home: household.snapshot.home, currentLocation: current, destination: selectedPlace,
-                               coverage: routingRegions.map(\.pack.bounds), walkingPreview: walkingIndex == nil ? nil : map?.bounds,
-                               bundleStorage: bundleStorage, onBundleInstall: { installed in
-            do { try await regionalBundleInstalled(installed) }
-            catch { errorMessage = error.localizedDescription }
-        }) {
+                               coverage: routingRegions.map(\.pack.bounds), walkingPreview: walkingIndex == nil ? nil : map?.bounds) {
             origin, destination, mode in
             if location.following { location.toggleFollowing() }
             show(destination)

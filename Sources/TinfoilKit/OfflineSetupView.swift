@@ -3,7 +3,7 @@ import SwiftUI
 struct OfflineSetupView: View {
     @ObservedObject var packs: PackDownloads
     @ObservedObject private var model = OfflineModelStore.shared
-    @StateObject private var region = OfflineSetupRegion()
+    @ObservedObject private var region = RegionalDownloadController.shared
     @Environment(\.dismiss) private var dismiss
     @State private var includeBooks = true
     @State private var includeModel = false
@@ -66,19 +66,17 @@ struct OfflineSetupView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.disabled(region.isRunning)
+                    Button("Done") { dismiss() }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 actions
             }
         }
-        .interactiveDismissDisabled(region.isRunning)
         .task {
             updateCapacity()
             await region.refresh()
         }
-        .onDisappear { region.pause() }
     }
 
     private var libraryChoices: some View {
@@ -146,7 +144,7 @@ struct OfflineSetupView: View {
             if region.isRunning {
                 regionProgress
                 Button(region.isPausing ? "Pausing…" : "Pause regional download") { region.pause() }
-                    .disabled(region.isPausing || isInstallingRegion)
+                    .disabled(!region.canPause)
             } else if region.isRefreshing || (!region.isReady && region.error == nil) {
                 ProgressView("Checking regional downloads")
             } else if !region.isReady {
@@ -162,18 +160,14 @@ struct OfflineSetupView: View {
         }
     }
 
-    private var isInstallingRegion: Bool {
-        if case .installing = region.progress { return true }
-        return false
-    }
-
     @ViewBuilder
     private var regionProgress: some View {
-        switch region.progress {
-        case .receiving(_, let received, let total):
-            ProgressView(value: Double(received), total: Double(total)) { Text("Downloading regional bundle") }
-        case .installing: ProgressView("Verifying and installing regional bundle")
-        case nil: ProgressView("Preparing regional download")
+        if let fraction = region.fraction {
+            ProgressView(value: fraction) { Text("Downloading regional bundle") }
+        } else if region.phase == .installing {
+            ProgressView("Verifying and installing regional bundle")
+        } else {
+            ProgressView("Preparing regional download")
         }
     }
 
