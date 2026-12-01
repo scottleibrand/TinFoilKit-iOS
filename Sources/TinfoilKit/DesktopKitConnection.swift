@@ -63,12 +63,13 @@ final class DesktopKitConnection: Sendable {
     enum ConnectionError: LocalizedError {
         case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch, insufficientStorage, copyInProgress
         case mapRangesUnavailable, invalidDiscoveredAddress, unverifiedDesktop
+        case notesEditingDisabled, notesTooLarge
 
         var errorDescription: String? {
             switch self {
             case .invalidLink: "Use a current pairing link from Share with family on the desktop kit."
             case .rejected: "The desktop kit refused the connection. Check that sharing is on and use its current pairing link."
-            case .invalidResponse: "The desktop kit returned an invalid file list or pairing response."
+            case .invalidResponse: "The desktop kit returned an invalid response."
             case .invalidAsset: "The desktop kit did not provide valid verification details for this file."
             case .sizeMismatch: "The copy does not match the size listed by the desktop kit."
             case .checksumMismatch: "The copy does not match the checksum listed by the desktop kit."
@@ -77,6 +78,8 @@ final class DesktopKitConnection: Sendable {
             case .mapRangesUnavailable: "This desktop kit can’t verify individual map ranges. Reconnect after updating the desktop kit, or copy the full basemap."
             case .invalidDiscoveredAddress: "This desktop kit did not advertise a usable local address."
             case .unverifiedDesktop: "The desktop kit did not match the invitation. Use its current pairing QR code."
+            case .notesEditingDisabled: "The desktop kit refused the edit. Ask the host to enable family editing in Share with family."
+            case .notesTooLarge: "Desktop notes must fit within 100,000 characters and a 1 MB save."
             }
         }
     }
@@ -157,6 +160,58 @@ final class DesktopKitConnection: Sendable {
         async let places = Self.read(request("data/places"), through: session,
                                      limit: DesktopHouseholdFiles.maxPlacesBytes)
         return try await DesktopHouseholdFiles.SharedCopy(notesResponse: notes, placesResponse: places, current: current)
+    }
+
+    struct SharedNotes: Codable, Equatable, Sendable {
+        let text: String
+        let version: String
+
+        private static let maximumCharacters = 100_000
+
+        init(response: Data) throws {
+            let decoded = try JSONDecoder().decode(Self.self, from: response)
+            guard decoded.text.unicodeScalars.count <= Self.maximumCharacters,
+                  decoded.version.isEmpty ||
+                  decoded.version.range(of: #"^[0-9a-f]{16}$"#, options: .regularExpression) != nil else {
+                throw ConnectionError.invalidResponse
+            }
+            self = decoded
+        }
+
+        func saveBody(text: String) throws -> Data {
+            guard text.unicodeScalars.count <= Self.maximumCharacters else { throw ConnectionError.notesTooLarge }
+            let body = try JSONEncoder().encode(Self(text: text, version: version))
+            guard body.count <= 1_000_000 else { throw ConnectionError.notesTooLarge }
+            return body
+        }
+
+        private init(text: String, version: String) {
+            self.text = text
+            self.version = version
+        }
+    }
+
+    enum NotesSaveResult {
+        case saved(SharedNotes)
+        case conflict(SharedNotes)
+    }
+
+    func sharedNotes() async throws -> SharedNotes {
+        let data = try await Self.read(request("data/notes"), through: session,
+                                       limit: DesktopHouseholdFiles.maxSharedNotesBytes)
+        return try SharedNotes(response: data)
+    }
+
+    func saveSharedNotes(_ text: String, basedOn notes: SharedNotes) async throws -> NotesSaveResult {
+        var request = request("data/notes")
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try notes.saveBody(text: text)
+        let (data, status) = try await Self.readResponse(request, through: session,
+            limit: DesktopHouseholdFiles.maxSharedNotesBytes, additionalStatuses: [403, 409])
+        guard status != 403 else { throw ConnectionError.notesEditingDisabled }
+        let updated = try SharedNotes(response: data)
+        return status == 409 && updated.text != text ? .conflict(updated) : .saved(updated)
     }
 
     func download(
@@ -415,16 +470,23 @@ final class DesktopKitConnection: Sendable {
     }
 
     private static func read(_ request: URLRequest, through session: URLSession, limit: Int) async throws -> Data {
+        try await readResponse(request, through: session, limit: limit).0
+    }
+
+    private static func readResponse(
+        _ request: URLRequest, through session: URLSession, limit: Int, additionalStatuses: Set<Int> = []
+    ) async throws -> (Data, Int) {
         // The async byte stream uses a task delegate for its authentication challenge.
         let (bytes, response) = try await session.bytes(for: request, delegate: session.delegate as? PinnedSession)
-        try validate(response)
+        guard let http = response as? HTTPURLResponse else { throw ConnectionError.invalidResponse }
+        if !additionalStatuses.contains(http.statusCode) { try validate(http) }
         guard response.expectedContentLength <= limit else { throw ConnectionError.invalidResponse }
         var data = Data()
         for try await byte in bytes {
             guard data.count < limit else { throw ConnectionError.invalidResponse }
             data.append(byte)
         }
-        return data
+        return (data, http.statusCode)
     }
 
     private static func validate(_ response: URLResponse) throws {

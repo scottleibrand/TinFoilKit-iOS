@@ -3,6 +3,28 @@ import XCTest
 @testable import TinfoilKit
 
 final class DesktopHouseholdFilesTests: XCTestCase {
+    func testSharedNotesSaveCarriesTheDisplayedVersionAndPreservesUnicode() throws {
+        let loaded = try DesktopKitConnection.SharedNotes(response: Data(
+            #"{"text":"Earlier draft","version":"0123456789abcdef"}"#.utf8
+        ))
+        let body = try loaded.saveBody(text: "北口で会う 🚰")
+        let saved = try DesktopKitConnection.SharedNotes(response: body)
+        XCTAssertEqual(saved.text, "北口で会う 🚰")
+        XCTAssertEqual(saved.version, loaded.version)
+        let empty = try DesktopKitConnection.SharedNotes(response: Data(#"{"text":"","version":""}"#.utf8))
+        XCTAssertEqual(try DesktopKitConnection.SharedNotes(response: empty.saveBody(text: "New notes")).version, "")
+    }
+
+    func testSharedNotesRejectMalformedVersionsAndOversizedEdits() throws {
+        XCTAssertThrowsError(try DesktopKitConnection.SharedNotes(response: Data(#"{"text":"Missing version"}"#.utf8)))
+        XCTAssertThrowsError(try DesktopKitConnection.SharedNotes(response: Data(
+            #"{"text":"Unexpected version","version":"old"}"#.utf8
+        )))
+        let loaded = try DesktopKitConnection.SharedNotes(response: Data(#"{"text":"","version":""}"#.utf8))
+        XCTAssertNoThrow(try loaded.saveBody(text: String(repeating: "é", count: 100_000)))
+        XCTAssertThrowsError(try loaded.saveBody(text: String(repeating: "x", count: 100_001)))
+    }
+
     func testPairedCopyAppliesOnlySelectedChangesAndKeepsPhoneOnlyData() throws {
         let phonePin = HouseholdPlace(name: "Phone pin", latitude: 1, longitude: 2)
         let supply = HouseholdResource(name: "Water", category: .water, quantity: 10, quantityUnit: .liters,
