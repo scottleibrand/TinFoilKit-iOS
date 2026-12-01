@@ -12,6 +12,9 @@ struct AskLibraryView: View {
     @FocusState private var questionFocused: Bool
     @FocusState private var serviceAreaFocused: Bool
     @State private var question = ""
+    @StateObject private var dictation = AskDictation()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
     @State private var waterServiceArea = ""
     @State private var request: Request?
     @State private var searchedQuestion: String?
@@ -54,7 +57,7 @@ struct AskLibraryView: View {
                         .lineLimit(2...5)
                         .accessibilityIdentifier("ask-question")
                         .focused($questionFocused)
-                        .disabled(request != nil)
+                        .disabled(request != nil || dictation.isActive)
                     if let context = WaterOutageContext(question: currentQuestion), context.serviceArea == nil {
                         TextField("Water utility or service area", text: $waterServiceArea)
                             .textInputAutocapitalization(.words)
@@ -65,10 +68,33 @@ struct AskLibraryView: View {
                         Button("Ask", systemImage: "sparkles") { start(.ask) }
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("ask-submit")
+                            .disabled(request != nil || dictation.isActive || currentQuestion.isEmpty)
                         Button("Search", systemImage: "magnifyingglass") { start(.search) }
                             .buttonStyle(.bordered)
+                            .disabled(request != nil || dictation.isActive || currentQuestion.isEmpty)
+                        if !dictation.isActive {
+                            Button("Dictate question", systemImage: "mic") {
+                                questionFocused = false
+                                serviceAreaFocused = false
+                                let prefix = currentQuestion
+                                dictation.start(locale: locale) { spoken in
+                                    question = prefix.isEmpty ? spoken : "\(prefix) \(spoken)"
+                                }
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.bordered)
+                            .disabled(request != nil)
+                        }
                     }
-                    .disabled(request != nil || currentQuestion.isEmpty)
+                    if dictation.isActive {
+                        Button(dictation.isListening ? "Stop dictation" : "Cancel dictation", systemImage: "stop.circle") {
+                            dictation.finish()
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    if let dictationMessage = dictation.message {
+                        Text(dictationMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
                     if modelEnabled, waterContext == nil, !householdNotes.isEmpty,
                        OfflineAskIntent.parse(currentQuestion).canUseHouseholdNotes {
                         Toggle("Include household notes in the on-device answer", isOn: $includeHouseholdNotes)
@@ -94,6 +120,10 @@ struct AskLibraryView: View {
                 results
             }
             .scrollDismissesKeyboard(.interactively)
+            .onDisappear { dictation.cancel() }
+            .onChange(of: scenePhase) {
+                if scenePhase == .background { dictation.cancel() }
+            }
             .onChange(of: question) {
                 homeRoutes = []
                 nearbyResult = nil
