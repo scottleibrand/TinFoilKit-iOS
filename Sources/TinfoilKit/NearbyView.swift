@@ -75,6 +75,18 @@ struct NearbyView: View {
             } footer: {
                 Text("Nearby syncs verified public content. Received books appear in Library and regional data in Map. An active transfer can finish if you switch apps.")
             }
+            Section("Private sharing") {
+                NavigationLink {
+                    NearbyPrivateSendView()
+                } label: {
+                    Label("Offer an imported archive", systemImage: "arrow.up.circle")
+                }
+                NavigationLink {
+                    NearbyPrivateReceiveView()
+                } label: {
+                    Label("Receive a private archive", systemImage: "arrow.down.circle")
+                }
+            }
         }
         .navigationTitle("Nearby")
         .navigationBarTitleDisplayMode(.inline)

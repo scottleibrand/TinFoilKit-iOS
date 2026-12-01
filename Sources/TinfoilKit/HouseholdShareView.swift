@@ -1,5 +1,3 @@
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import CryptoKit
 import Foundation
 import Network
@@ -188,7 +186,7 @@ struct HouseholdShareView: View {
                     Label("Share invitation", systemImage: "square.and.arrow.up")
                 }
                 DisclosureGroup("Show QR code") {
-                    if let code = qrCode(for: link) {
+                    if let code = InvitationQRImage.make(link.absoluteString) {
                         Image(decorative: code, scale: 1)
                             .interpolation(.none)
                             .resizable()
@@ -221,15 +219,6 @@ struct HouseholdShareView: View {
         } catch {
             proposalError = error.localizedDescription
         }
-    }
-
-    private static let imageContext = CIContext()
-
-    private func qrCode(for link: URL) -> CGImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(link.absoluteString.utf8)
-        guard let output = filter.outputImage else { return nil }
-        return Self.imageContext.createCGImage(output, from: output.extent)
     }
 
     private var hasNotes: Bool { !snapshot.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

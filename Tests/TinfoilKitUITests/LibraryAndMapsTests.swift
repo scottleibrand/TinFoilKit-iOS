@@ -6,6 +6,33 @@ final class LibraryAndMapsTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testPrivateArchiveReceiverShowsPairingCodeAndCancels() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        app.tabBars.buttons["Library"].tap()
+        app.buttons["Find nearby"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let localNetwork = springboard.alerts.containing(NSPredicate(
+            format: "label CONTAINS[c] %@", "local network"
+        )).firstMatch
+        if localNetwork.waitForExistence(timeout: 3) {
+            let allow = localNetwork.buttons["Allow"]
+            if allow.exists { allow.tap() }
+        }
+        let receive = app.buttons["Receive a private archive"]
+        if !receive.isHittable { app.swipeUp() }
+        XCTAssertTrue(receive.waitForExistence(timeout: 5))
+        receive.tap()
+        app.buttons["Start receiving"].tap()
+        let code = app.images["Receiver pairing QR code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Accept archive"].exists)
+        app.buttons["Cancel receiving"].tap()
+        XCTAssertTrue(app.buttons["Start receiving"].waitForExistence(timeout: 5))
+        XCTAssertFalse(code.exists)
+    }
+
     func testHouseholdHostCanTurnFamilyEditingOffDuringAShare() throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")

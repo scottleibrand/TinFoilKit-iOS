@@ -340,6 +340,8 @@ private struct LibraryView: View {
                             .foregroundStyle(.secondary)
                         if let pack = archive.pack {
                             Text(pack.version).font(.caption).foregroundStyle(.secondary)
+                        } else if archive.importOrigin == .nearby {
+                            Text("Received from a nearby phone").font(.caption).foregroundStyle(.secondary)
                         }
                         if verifyingID == archive.id {
                             ProgressView("Verifying checksum").controlSize(.small)
