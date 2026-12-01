@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 import UIKit
 import ZIMArchive
@@ -146,7 +147,7 @@ final class PackDownloads: ObservableObject {
         Task { @MainActor in self?.handle(event) }
     }
 
-    enum Status {
+    enum Status: Equatable {
         case downloading(Double?)
         case retrying
         case pausing
@@ -274,7 +275,10 @@ final class PackDownloads: ObservableObject {
             } else if let active = sessionTasks[key] {
                 tasks[key] = active
                 let retryCount = PackDownloadAttempt(description: active.task.taskDescription)?.retryCount ?? 0
-                statuses[key] = retryCount > 0 && active.task.countOfBytesReceived == 0 ? .retrying : .downloading(nil)
+                let received = active.task.countOfBytesReceived
+                let expected = active.task.countOfBytesExpectedToReceive
+                let fraction = received > 0 && expected > 0 ? min(1, Double(received) / Double(expected)) : nil
+                statuses[key] = retryCount > 0 && received == 0 ? .retrying : .downloading(fraction)
             } else if FileManager.default.fileExists(atPath: transfer.downloadURL(key).path) {
                 if let update, !installed.contains(where: { $0.id == update }) {
                     statuses[key] = .failed("The installed edition must be readable before its update can continue.")
@@ -719,12 +723,8 @@ final class PackDownloads: ObservableObject {
 
     private func handle(_ event: PackTransfer.Event) {
         switch event {
-        case let .progress(ticket, fraction):
-            guard accepts(ticket) else { return }
-            switch statuses[ticket.key] {
-            case .downloading, .retrying: statuses[ticket.key] = .downloading(fraction)
-            default: break
-            }
+        case let .progress(samples):
+            applyProgress(samples)
         case let .downloaded(ticket):
             guard accepts(ticket), let pack = pack(for: ticket.key) else { return }
             let key = ticket.key
@@ -752,6 +752,20 @@ final class PackDownloads: ObservableObject {
         case let .finishedEvents(network):
             backgroundCompletions.removeValue(forKey: network)?()
         }
+    }
+
+    private func applyProgress(_ samples: [PackTransfer.ProgressSample]) {
+        var updated = statuses
+        for sample in samples {
+            let key = sample.id.key
+            guard let active = tasks[key], active.network == sample.id.network,
+                  active.task.taskIdentifier == sample.id.taskID else { continue }
+            switch statuses[key] {
+            case .retrying, .downloading: updated[key] = .downloading(sample.fraction)
+            default: break
+            }
+        }
+        if updated != statuses { statuses = updated }
     }
 
     private func accepts(_ ticket: PackTransfer.Ticket) -> Bool {
@@ -847,8 +861,40 @@ final class PackTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         }
     }
 
+    struct ProgressSample: Equatable, Sendable {
+        struct ID: Hashable, Sendable {
+            let key: String
+            let network: PackDownloadNetwork
+            let taskID: Int
+        }
+
+        let id: ID
+        let fraction: Double?
+    }
+
+    struct ProgressBatch: Sendable {
+        private let samples = OSAllocatedUnfairLock(initialState: [ProgressSample.ID: ProgressSample]())
+
+        /// Only the first callback in an empty batch schedules delivery.
+        func record(_ sample: ProgressSample) -> Bool {
+            samples.withLock { pending in
+                let needsDelivery = pending.isEmpty
+                pending[sample.id] = sample
+                return needsDelivery
+            }
+        }
+
+        func take() -> [ProgressSample] {
+            samples.withLock { pending in
+                let batch = Array(pending.values)
+                pending.removeAll(keepingCapacity: true)
+                return batch
+            }
+        }
+    }
+
     enum Event: Sendable {
-        case progress(Ticket, Double?)
+        case progress([ProgressSample])
         case downloaded(Ticket)
         case failed(Ticket, String, retryAfter: TimeInterval?, canTryMirror: Bool = false)
         case finishedEvents(PackDownloadNetwork)
@@ -856,6 +902,7 @@ final class PackTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Senda
 
     private let directory: URL
     private let post: @Sendable (Event) -> Void
+    private let progressBatch = ProgressBatch()
     private lazy var wifi = makeSession(.wifiOnly)
     private lazy var cellular = makeSession(.cellularAllowed)
 
@@ -968,7 +1015,13 @@ final class PackTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         guard let ticket = Ticket(session: session, task: downloadTask) else { return }
         let fraction = totalBytesExpectedToWrite > 0
             ? min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) : nil
-        post(.progress(ticket, fraction))
+        let sample = ProgressSample(id: .init(key: ticket.key, network: ticket.network, taskID: ticket.taskID),
+                                    fraction: fraction)
+        guard progressBatch.record(sample) else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(1)) { [weak self] in
+            guard let self else { return }
+            self.post(.progress(self.progressBatch.take()))
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

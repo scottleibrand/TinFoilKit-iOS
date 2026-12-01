@@ -80,9 +80,11 @@ enum PackCatalog {
         let arguments = ProcessInfo.processInfo.arguments
         if let address = arguments.drop(while: { $0 != "-packProgressFixtureURL" }).dropFirst().first,
            let source = URL(string: address), source.scheme == "https", source.host == "127.0.0.1",
+           let port = source.port,
            source.user == nil, source.password == nil, source.query == nil, source.fragment == nil,
            source.lastPathComponent == "sample.zim" {
-            let pack = PublishedPack(id: "download-test", title: "Download test archive", version: "1",
+            // Each ephemeral server gets its own background task and resume checkpoint.
+            let pack = PublishedPack(id: "download-test", title: "Download test archive", version: String(port),
                                      source: source, sha256: "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee",
                                      sizeEstimate: 2_097_152, attribution: "Synthetic simulator fixture")
             return [Entry(pack: pack, section: .essentials, language: .english, isDefault: true,
