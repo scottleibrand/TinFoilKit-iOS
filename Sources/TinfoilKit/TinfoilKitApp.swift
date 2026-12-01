@@ -108,6 +108,7 @@ private struct LibraryView: View {
             !readingShelf.bookmarks.isEmpty || !readingShelf.recent.isEmpty
     }
     @State private var choosingArchive = false
+    @State private var showingSetup = false
     @State private var importTask: Task<Void, Never>?
     @State private var importProgress = 0.0
     @State private var errorMessage: String?
@@ -212,7 +213,7 @@ private struct LibraryView: View {
                 Label("Desktop kit", systemImage: "desktopcomputer")
             }
             NavigationLink {
-                OfflineReadinessView(indexing: indexing, household: household)
+                OfflineReadinessView(indexing: indexing, household: household, packs: packs)
             } label: {
                 Label("Offline readiness", systemImage: "checkmark.circle")
             }
@@ -220,6 +221,9 @@ private struct LibraryView: View {
                 Button("Import archive", systemImage: "plus") { choosingArchive = true }
                     .disabled(importTask != nil)
             }
+        }
+        .sheet(isPresented: $showingSetup) {
+            OfflineSetupView(packs: packs)
         }
         .safeAreaInset(edge: .bottom) {
             if let importTask {
@@ -253,10 +257,12 @@ private struct LibraryView: View {
             ContentUnavailableView {
                 Label("No archives installed", systemImage: "books.vertical")
             } description: {
-                Text("Import a ZIM archive to read it offline.")
+                Text("Download content for offline use, or import your own ZIM archive.")
             } actions: {
-                NavigationLink("Offline starter guide") { DisasterStarterView() }
+                Button("Set up offline") { showingSetup = true }
                     .buttonStyle(.borderedProminent)
+                NavigationLink("Offline starter guide") { DisasterStarterView() }
+                    .buttonStyle(.bordered)
                 NavigationLink("Find nearby") { NearbyView() }
                     .buttonStyle(.bordered)
                 Button("Import from Files") { choosingArchive = true }

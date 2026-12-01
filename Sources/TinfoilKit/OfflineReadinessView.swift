@@ -4,7 +4,9 @@ import ZIMArchive
 struct OfflineReadinessView: View {
     @ObservedObject var indexing: LibraryIndexing
     @ObservedObject var household: HouseholdStore
+    @ObservedObject var packs: PackDownloads
     @ObservedObject private var offlineModel = OfflineModelStore.shared
+    @State private var showingSetup = false
     @AppStorage("askUsesOnDeviceModel") private var useModel = true
     @State private var availableBytes: Int64?
     @State private var map: Result<OfflineMap?, Error>?
@@ -15,6 +17,7 @@ struct OfflineReadinessView: View {
     var body: some View {
         List {
             Section {
+                Button("Set up offline", systemImage: "arrow.down.circle") { showingSetup = true }
                 NavigationLink("Run offline checks", destination: OfflineFunctionalChecksView(indexing: indexing))
             } footer: {
                 Text("Open installed content, search locally, and calculate a route. To rehearse a disconnect, turn on Airplane Mode and turn Wi-Fi off first.")
@@ -35,6 +38,9 @@ struct OfflineReadinessView: View {
         }
         .navigationTitle("Offline readiness")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingSetup, onDismiss: { Task { await refresh() } }) {
+            OfflineSetupView(packs: packs)
+        }
         .task { await refresh() }
         .refreshable { await refresh() }
     }
