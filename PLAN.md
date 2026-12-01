@@ -59,6 +59,7 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 - Complete English Wikipedia is available in text-only and illustrated editions. Both are individual downloads. Measure download recovery, index size, and cold offline search on a device with space for the actual archives.
 - **Beta.** Catalog pack rows can check Kiwix for newer editions with the same filename series and content variant. After review, a matching update targets the installed archive and preserves it through download, verification, and replacement indexing. Refreshing bundled defaults and expanding language, size, and preset choices remain open.
 - Book updates shows eligible replacements pinned in the app catalog as soon as it opens. It can also check supported installed books together for newer Kiwix editions, with per-book errors and a cancel action. Both routes use the verified replacement flow and keep the working edition available while the replacement indexes.
+  Hosted simulator CI passed for the catalog update. The confirmation test with the staged older edition still needs a successful run on the dedicated simulator.
 - **Beta.** Add device acceptance checks for an interrupted edition update and for recovery after failed indexing. The old archive stays in the library until the new index is ready.
 - **Beta.** Bulk pack downloads use Wi-Fi. Individual transfers can allow cellular data after size confirmation. Temporary connection failures retry on the original network policy, using resume data when iOS supplies it. Verify pause and resume on a physical phone and evaluate discretionary transfers for Download All.
 - Editions with a verified fallback mirror retry on that mirror after eligible origin failures. Checksum failures get one clean retry. Reviewed Kiwix downloads can also be repaired in place over Wi-Fi with exact size and SHA-256 verification. Verify publisher recovery and installed-edition preservation on a device.
@@ -139,6 +140,8 @@ The optional Ready.gov download uses the pinned October 2026 edition. Verify the
 - Household sharing is covered in the parity table below.
 
 ## Release decisions
+
+Lightweight release verification checks the unpacked app against a 62 MB budget and rejects bundled archives, map tiles, place databases, route graphs, and model weights. Catalog and regional data downloads remain independent of the release bundle. [Lightweight build and size check](README.md#lightweight-release-profile)
 
 The first beta covers the offline library, pack management, one installed regional basemap, household tools, and setup and readiness. Aim for a starter configuration under 10 GB including indexes and routing data, subject to measuring actual packs. The minimum OS is iOS 17. Set the representative map region and supported devices from dependency and device tests before publishing the beta.
 
