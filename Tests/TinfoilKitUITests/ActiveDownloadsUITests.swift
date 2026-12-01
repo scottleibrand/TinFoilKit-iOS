@@ -7,8 +7,7 @@ final class ActiveDownloadsUITests: XCTestCase {
         }
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
-        app.launchEnvironment["TFK_PACK_PROGRESS_FIXTURE_URL"] = fixture
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-packProgressFixtureURL", fixture]
         app.launch()
         app.buttons["Content packs"].tap()
 
