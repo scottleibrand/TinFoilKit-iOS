@@ -63,6 +63,7 @@ enum LibraryAnswer {
         question: String,
         passages: [(title: String, excerpt: String)],
         householdNotes: String? = nil,
+        previousQuestion: String? = nil,
         onUpdate: @escaping @MainActor (String) -> Void
     ) async throws -> String? {
         guard !passages.isEmpty else { return nil }
@@ -78,10 +79,13 @@ enum LibraryAnswer {
             Give plain text paragraphs with no headings. End each paragraph with its supporting citations.
             If the passages do not support an answer, reply only with INSUFFICIENT_EVIDENCE.
             """
-        let contextInstruction = householdNotes == nil ? "" :
+        let notesInstruction = householdNotes == nil ? "" :
             "\nUse householdNotes only to tailor a supported answer. Cite only the numbered passages."
+        let previousInstruction = previousQuestion == nil ? "" :
+            "\nUse previousQuestion only to interpret the current question. Use only the numbered passages as evidence."
+        let contextInstruction = notesInstruction + previousInstruction
         let prompt = try LibraryAnswerPrompt(question: question, passages: passages,
-                                             householdNotes: householdNotes).encode()
+                                             householdNotes: householdNotes, previousQuestion: previousQuestion).encode()
         var answer = ""
         var published = ""
         let accept: @MainActor @Sendable (String) -> Void = { text in

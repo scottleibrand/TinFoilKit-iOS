@@ -29,6 +29,11 @@ struct AskLibraryView: View {
     @State private var showingSavedSources = false
     @State private var showingOfflineChat = false
     @State private var showingOfflineModel = false
+    @State private var showingHistory = false
+    @State private var conversationID = UUID()
+    @State private var conversationTitle: String?
+    @State private var previousQuestion: String?
+    @State private var historyError: String?
     @ObservedObject private var offlineModel = OfflineModelStore.shared
     @State private var evidence: [AskEvidence] = []
     @State private var cited: AskEvidence?
@@ -58,6 +63,12 @@ struct AskLibraryView: View {
         NavigationStack {
             List {
                 Section {
+                    if let conversationTitle {
+                        Label(conversationTitle, systemImage: "bubble.left.and.bubble.right")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("ask-active-conversation")
+                    }
                     TextField("Question or search terms", text: $question, axis: .vertical)
                         .lineLimit(2...5)
                         .accessibilityIdentifier("ask-question")
@@ -148,6 +159,14 @@ struct AskLibraryView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button("Ask history", systemImage: "clock.arrow.circlepath") {
+                            questionFocused = false
+                            serviceAreaFocused = false
+                            showingHistory = true
+                        }
+                        if conversationTitle != nil || !currentQuestion.isEmpty {
+                            Button("New conversation", systemImage: "square.and.pencil") { selectConversation(nil) }
+                        }
                         Button("Offline Chat", systemImage: "bubble.left.and.bubble.right") {
                             questionFocused = false
                             serviceAreaFocused = false
@@ -188,6 +207,14 @@ struct AskLibraryView: View {
             }
             .sheet(isPresented: $showingOfflineChat) { OfflineChatView() }
             .sheet(isPresented: $showingOfflineModel) { OfflineModelSheet(store: offlineModel) }
+            .sheet(isPresented: $showingHistory) {
+                AskHistoryView(library: library, archives: indexing.archives, onContinue: { thread in
+                    selectConversation(thread)
+                    showingHistory = false
+                }, onDelete: { id in
+                    if id == conversationID { selectConversation(nil) }
+                })
+            }
             .sheet(item: $cited) { reference in
                 NavigationStack {
                     evidenceDestination(reference)
@@ -199,6 +226,7 @@ struct AskLibraryView: View {
 
     @ViewBuilder
     private var results: some View {
+        if let historyError { Section { Text(historyError).foregroundStyle(.secondary) } }
         if let message {
             Section { Text(message) }
         }
@@ -306,6 +334,32 @@ struct AskLibraryView: View {
         }
     }
 
+    private func selectConversation(_ thread: AskHistoryThread?) {
+        dictation.cancel()
+        questionFocused = false
+        serviceAreaFocused = false
+        includeHouseholdNotes = false
+        conversationID = thread?.id ?? UUID()
+        conversationTitle = thread?.title
+        previousQuestion = thread?.turns.last?.question
+        question = ""
+        waterServiceArea = ""
+        searchedQuestion = nil
+        sources = []
+        savedAnswers = []
+        savedWebSources = []
+        evidence = []
+        answer = ""
+        quotedQuestion = nil
+        fallbackQuestion = nil
+        message = nil
+        historyError = nil
+        nearbyResult = nil
+        homeRoutes = []
+        needsMapSetup = false
+        unreadableArchives = 0
+    }
+
     private func nearbyAnswer(_ result: NearbyAnswer) -> some View {
         let match = result.nearby.match
         let place = match.place
@@ -363,6 +417,7 @@ struct AskLibraryView: View {
         quotedQuestion = nil
         fallbackQuestion = nil
         message = nil
+        historyError = nil
         nearbyResult = nil
         needsMapSetup = false
         homeRoutes = []
@@ -385,7 +440,9 @@ struct AskLibraryView: View {
             nil
         }
         request = Request(question: question, mode: mode, useModel: onDevice, waterContext: context,
-                          intent: intent, householdNotes: notes)
+                          intent: intent, householdNotes: notes, conversationID: conversationID,
+                          previousQuestion: mode == .ask && context == nil && intent.canUseHouseholdNotes
+                            ? previousQuestion : nil)
     }
 
     private func prepareKnownRoute(_ question: HomeRouteQuestion) -> Bool {
@@ -431,6 +488,39 @@ struct AskLibraryView: View {
                 progress = nil
             }
         }
+        await resolve(request)
+        guard !Task.isCancelled, self.request?.id == request.id, request.mode != .search else { return }
+        await record(request)
+    }
+
+    private func record(_ request: Request) async {
+        let sourceCount = answer.isEmpty ? evidence.count : min(6, evidence.count)
+        let quotes = answer.isEmpty ? quoteIndices : []
+        guard !quotes.isEmpty || AnswerCitations.isComplete(answer, sourceCount: sourceCount) else { return }
+        let savedSources = evidence.prefix(sourceCount).map { reference in
+            let location: AskHistorySource.Location = switch reference {
+            case let .archive(source): .archive(id: source.archive.id, path: source.match.path)
+            case let .web(source, _): .web(source.id)
+            }
+            return AskHistorySource(title: reference.title, origin: reference.origin, excerpt: reference.excerpt,
+                                    location: location)
+        }
+        let turn = AskHistoryTurn(question: request.question, answer: answer.isEmpty ? nil : answer,
+                                  quoteIndices: quotes, sources: savedSources)
+        do {
+            let thread = try await AskHistoryStore.shared.append(turn, to: request.conversationID,
+                                                         replacingLastQuote: request.mode == .answerFromPassages)
+            if conversationID == thread.id {
+                conversationTitle = thread.title
+                previousQuestion = thread.turns.last?.question
+            }
+        } catch is CancellationError {
+        } catch {
+            historyError = (error as? AskHistoryStore.Error)?.errorDescription ?? "This conversation could not be saved."
+        }
+    }
+
+    private func resolve(_ request: Request) async {
         if case let .destination(destinationRoute) = request.intent {
             if await answerDestinationRoute(destinationRoute, request: request) { return }
             guard self.request?.id == request.id, !Task.isCancelled else { return }
@@ -443,12 +533,13 @@ struct AskLibraryView: View {
         }
         do {
             if request.mode != .answerFromPassages {
-                await refreshSavedContent(for: request.question, waterContext: request.waterContext)
-                let referenceQuery = request.waterContext?.searchQuestion(request.question) ?? request.question
+                await refreshSavedContent(for: request.question, waterContext: request.waterContext,
+                                          lookupQuestion: request.retrievalQuestion)
+                let referenceQuery = request.waterContext?.searchQuestion(request.question) ?? request.retrievalQuestion
                 let hasSavedReferenceText = !AskEvidence.combine([], savedAnswers: savedAnswers,
                     savedWebSources: savedWebSources, question: referenceQuery).isEmpty
                 var found = try await LibraryPassages.search(
-                    question: request.question, waterContext: request.waterContext, archives: indexing.archives, library: library
+                    question: request.retrievalQuestion, waterContext: request.waterContext, archives: indexing.archives, library: library
                 )
                 let retryUntil = ContinuousClock.now + .seconds(12)
                 while found.sources.isEmpty, !hasSavedReferenceText,
@@ -458,17 +549,17 @@ struct AskLibraryView: View {
                     progress = "Waiting for matching articles to finish indexing"
                     try await Task.sleep(for: .seconds(3))
                     found = try await LibraryPassages.search(
-                        question: request.question, waterContext: request.waterContext, archives: indexing.archives, library: library
+                        question: request.retrievalQuestion, waterContext: request.waterContext, archives: indexing.archives, library: library
                     )
                 }
                 if found.sources.isEmpty, !hasSavedReferenceText, !indexing.hasPendingIndexes,
                    request.mode == .ask, request.useModel, request.waterContext == nil {
                     progress = "Checking related search terms"
-                    let queries = (try? await LibraryAnswer.suggestedQueries(for: request.question)) ?? []
+                    let queries = (try? await LibraryAnswer.suggestedQueries(for: request.retrievalQuestion)) ?? []
                     try Task.checkCancellation()
                     if !queries.isEmpty {
                         found = try await LibraryPassages.search(
-                            question: request.question, suggestedQueries: queries, archives: indexing.archives,
+                            question: request.retrievalQuestion, suggestedQueries: queries, archives: indexing.archives,
                             library: library
                         )
                     }
@@ -478,7 +569,7 @@ struct AskLibraryView: View {
                 sources = found.sources
                 searchedQuestion = request.question
                 unreadableArchives = found.unreadableArchives
-                updateEvidence(for: request.question, waterContext: request.waterContext)
+                updateEvidence(for: request.retrievalQuestion, waterContext: request.waterContext)
             }
             if let context = request.waterContext, request.mode != .search {
                 explainWaterOutage(context, question: request.question)
@@ -501,7 +592,8 @@ struct AskLibraryView: View {
                 let answer = try await LibraryAnswer.stream(
                     question: request.question,
                     passages: evidence.prefix(6).map { ($0.title, $0.excerpt) },
-                    householdNotes: request.householdNotes
+                    householdNotes: request.householdNotes,
+                    previousQuestion: request.previousQuestion
                 ) { partial in
                     if self.request?.id == request.id { self.answer = partial }
                 }
@@ -630,10 +722,12 @@ struct AskLibraryView: View {
         fallbackQuestion = question
     }
 
-    private func refreshSavedContent(for question: String, waterContext requested: WaterOutageContext? = nil) async {
+    private func refreshSavedContent(for question: String, waterContext requested: WaterOutageContext? = nil,
+                                     lookupQuestion: String? = nil) async {
         let context = requested ?? waterContext
         let answers = (try? await OnlineAskCache.shared.search(question)) ?? []
-        let webSources = (try? await OnlineAskCache.shared.searchWebSources(context?.searchQuestion(question) ?? question)) ?? []
+        let webSources = (try? await OnlineAskCache.shared.searchWebSources(
+            context?.searchQuestion(question) ?? lookupQuestion ?? question)) ?? []
         guard !Task.isCancelled, currentQuestion == question else { return }
         savedAnswers = answers
         savedWebSources = webSources
@@ -674,6 +768,13 @@ struct AskLibraryView: View {
         let waterContext: WaterOutageContext?
         let intent: OfflineAskIntent
         let householdNotes: String?
+        let conversationID: UUID
+        let previousQuestion: String?
+
+        var retrievalQuestion: String {
+            guard let previousQuestion else { return question }
+            return "\(question.prefix(320)) \(previousQuestion.prefix(180))"
+        }
     }
 
     private struct NearbyAnswer {
