@@ -59,6 +59,15 @@ actor RegionalBundleStorage {
         try storedEditions(in: directory).filter(\.installed.isUsable)
     }
 
+    func withInstalledEdition<Value>(_ installed: Installed, perform: (Edition) throws -> Value) throws -> Value {
+        try Self.lock.withLock {
+            guard let edition = try Self.editions(in: directory).first(where: {
+                $0.installed.id == installed.id && $0.installed.manifest == installed.manifest
+            }) else { throw RegionalBundleManifest.Error.invalidManifest }
+            return try perform(edition)
+        }
+    }
+
     private static func storedEditions(in directory: URL?) throws -> [Edition] {
         let files = FileManager.default
         guard let directory, files.fileExists(atPath: directory.path) else { return [] }
