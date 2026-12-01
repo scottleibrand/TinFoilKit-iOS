@@ -512,6 +512,40 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Open in Google Maps"].firstMatch.exists)
     }
 
+    func testMapFindsServicesAroundAnExplicitPoint() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TFK_TEST_REGIONAL_PLACES"] == "1",
+                          "Install the synthetic regional place index on the dedicated simulator.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off",
+                               "-lastOfflineMapPosition", "47.641,-122.330,13"]
+        app.launch()
+        app.tabBars.buttons["Map"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+
+        XCTAssertTrue(app.buttons["Installed place data"].waitForExistence(timeout: 10))
+        let savedPlaces = app.buttons["Saved places"]
+        XCTAssertTrue(savedPlaces.waitForExistence(timeout: 10))
+        savedPlaces.tap()
+        app.buttons["Save map center"].tap()
+        app.buttons["Find services near here"].tap()
+        let category = app.buttons["Hospital"]
+        XCTAssertTrue(category.waitForExistence(timeout: 5))
+        category.tap()
+        let north = app.staticTexts["North Hospital"]
+        let central = app.staticTexts["Central Hospital"]
+        XCTAssertTrue(north.waitForExistence(timeout: 10))
+        XCTAssertTrue(central.exists)
+        XCTAssertLessThan(north.frame.minY, central.frame.minY)
+        north.tap()
+        XCTAssertTrue(app.navigationBars["Map"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["North Hospital"].exists)
+    }
+
     func testAskCoordinatesOfferBothModesAndOpenDrivingSteps() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO", "-mapDownloadPolicy", "off"]

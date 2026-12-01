@@ -55,6 +55,7 @@ struct OfflineMapView: View {
     @State private var importTask: Task<Void, Never>?
     @State private var cancellingImport = false
     @State private var pointActions: HouseholdPlace?
+    @State private var nearbyServiceOrigin: HouseholdPlace?
     @State private var editingPin: HouseholdPlace?
     @State private var showingBasemaps = false
     @State private var showingPlaceRegions = false
@@ -158,6 +159,9 @@ struct OfflineMapView: View {
                 presenting: pointActions
             ) { place in
                 Button("Pin this place") { editingPin = place }
+                if !placeRegions.isEmpty {
+                    Button("Find services near here") { nearbyServiceOrigin = place }
+                }
                 Button("Set as home") {
                     let home = HouseholdPlace(name: "Home", latitude: place.latitude, longitude: place.longitude)
                     do { try household.setHome(home) }
@@ -183,6 +187,12 @@ struct OfflineMapView: View {
             }
             .sheet(item: $editingPin) { place in
                 HouseholdPinEditor(place: place, onSave: household.savePin)
+            }
+            .sheet(item: $nearbyServiceOrigin) { place in
+                MapPlaceSearch(index: nil, regions: placeRegions, origin: place.coordinate,
+                               savedPlaces: [], nearbyOriginName: place.name) { result in
+                    show(result)
+                }
             }
             .sheet(isPresented: $searchingPlaces, onDismiss: { routeOrigin = nil }) {
                 placeSearch
