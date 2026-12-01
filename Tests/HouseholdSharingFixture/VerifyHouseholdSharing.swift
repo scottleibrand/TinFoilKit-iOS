@@ -32,13 +32,37 @@ enum VerifyHouseholdSharing {
             fatalError("Listener did not start: \(String(describing: event))")
         }
         defer { server.stop() }
-        let browser = URLSession(configuration: .ephemeral)
-        defer { browser.invalidateAndCancel() }
+        let browser = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        let outsider = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        defer {
+            browser.invalidateAndCancel()
+            outsider.invalidateAndCancel()
+        }
 
         let unshared = link.deletingLastPathComponent().appendingPathComponent("different-link")
-        let (invalidBody, invalidResponse) = try await browser.data(from: unshared)
+        let (invalidBody, invalidResponse) = try await outsider.data(from: unshared)
         precondition((invalidResponse as? HTTPURLResponse)?.statusCode == 404)
         precondition(!String(decoding: invalidBody, as: UTF8.self).contains("Meet"))
+        try await assertDenied(outsider, at: link)
+        try await assertDenied(outsider, at: downloadURL(link))
+        server.invite(name: "First visitor")
+        let visitor = await nextInvitation(&iterator, named: "First visitor")
+        let invitation = requiredInvitation(visitor)
+        var crossOriginJoin = inviteRequest(at: invitation)
+        crossOriginJoin.setValue("https://outside.example", forHTTPHeaderField: "Origin")
+        let (_, crossOriginJoinResponse) = try await outsider.data(for: crossOriginJoin)
+        precondition((crossOriginJoinResponse as? HTTPURLResponse)?.statusCode == 404)
+        let cookie = try await redeem(invitation, in: browser, at: link)
+        let roster = await nextRoster(&iterator)
+        precondition(roster.contains { $0.id == visitor.id && $0.invitation == nil })
+        try await assertDenied(outsider, at: invitation)
+        let (_, replay) = try await outsider.data(for: inviteRequest(at: invitation))
+        precondition((replay as? HTTPURLResponse)?.statusCode == 404)
+        var malformedAuth = URLRequest(url: link)
+        let cookieName = String(cookie.split(separator: "=", maxSplits: 1)[0])
+        malformedAuth.setValue("\(cookie); \(cookieName)=invalid", forHTTPHeaderField: "Cookie")
+        let (_, malformedAuthResponse) = try await outsider.data(for: malformedAuth)
+        precondition((malformedAuthResponse as? HTTPURLResponse)?.statusCode == 404)
 
         let mutation = noteRequest("note=Being+safe", at: link)
         let (_, mutationResponse) = try await browser.data(for: mutation)
@@ -83,19 +107,23 @@ enum VerifyHouseholdSharing {
         headerRequest.httpMethod = "HEAD"
         let (headBody, headResponse) = try await browser.data(for: headerRequest)
         precondition(headBody.isEmpty && (headResponse as? HTTPURLResponse)?.statusCode == 200)
-        let (_, unauthorizedDownload) = try await browser.data(from: downloadURL(unshared))
-        precondition((unauthorizedDownload as? HTTPURLResponse)?.statusCode == 404)
-        server.replaceLink()
-        guard case let .listening(replacedLink) = await iterator.next() else { fatalError("Could not replace the GPX link") }
-        let (_, revokedDownload) = try await browser.data(from: waypoints)
-        precondition((revokedDownload as? HTTPURLResponse)?.statusCode == 404)
-        let (newGPX, newGPXResponse) = try await browser.data(from: downloadURL(replacedLink))
+        try await assertDenied(outsider, at: waypoints)
+        server.revokeGuest(visitor.id)
+        let remaining = await nextRoster(&iterator)
+        precondition(remaining.isEmpty)
+        try await assertDenied(browser, at: waypoints)
+        try await assertDenied(outsider, at: invitation)
+        server.invite(name: "Expiry visitor")
+        let expiryVisitor = await nextInvitation(&iterator, named: "Expiry visitor")
+        _ = try await redeem(requiredInvitation(expiryVisitor), in: browser, at: link)
+        _ = await nextRoster(&iterator)
+        let (newGPX, newGPXResponse) = try await browser.data(from: waypoints)
         precondition((newGPXResponse as? HTTPURLResponse)?.statusCode == 200 && newGPX == gpx)
 
         guard case .expired = await iterator.next() else { fatalError("Unconfirmed expiry") }
         do {
-            _ = try await browser.data(from: downloadURL(replacedLink))
-            fatalError("An expired link still worked")
+            let (_, response) = try await browser.data(from: waypoints)
+            precondition((response as? HTTPURLResponse)?.statusCode == 404, "An expired session still worked")
         } catch is URLError {}
 
         let (newEvents, newEmitter) = AsyncStream<HouseholdShareServer.Event>.makeStream()
@@ -105,8 +133,30 @@ enum VerifyHouseholdSharing {
         var newIterator = newEvents.makeAsyncIterator()
         stoppable.start()
         guard case let .listening(newLink) = await newIterator.next() else { fatalError("Could not restart sharing") }
-        precondition(newLink.lastPathComponent != link.lastPathComponent)
-        let (publicBody, activeResponse) = try await browser.data(from: newLink)
+        try await assertDenied(browser, at: newLink)
+        let guestA = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        let guestB = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        defer {
+            guestA.invalidateAndCancel()
+            guestB.invalidateAndCancel()
+            stoppable.stop()
+        }
+        stoppable.invite(name: "Alice")
+        let alice = await nextInvitation(&newIterator, named: "Alice")
+        let aliceLink = requiredInvitation(alice)
+        let aliceCookie = try await redeem(aliceLink, in: guestA, at: newLink)
+        _ = await nextRoster(&newIterator)
+        stoppable.invite(name: "Bob")
+        let bob = await nextInvitation(&newIterator, named: "Bob")
+        let bobLink = requiredInvitation(bob)
+        let bobCookie = try await redeem(bobLink, in: guestB, at: newLink)
+        let joinedGuests = await nextRoster(&newIterator)
+        precondition(Set(joinedGuests.map(\.id)) == [alice.id, bob.id])
+        precondition(joinedGuests.allSatisfy { $0.invitation == nil })
+        precondition(aliceCookie != bobCookie)
+        let (publicBody, activeResponse) = try await guestA.data(from: newLink)
+        let (bobBody, bobResponse) = try await guestB.data(from: newLink)
+        precondition((bobResponse as? HTTPURLResponse)?.statusCode == 200 && bobBody == publicBody)
         precondition((activeResponse as? HTTPURLResponse)?.statusCode == 200)
         let publicHTML = String(decoding: publicBody, as: UTF8.self)
         precondition(publicHTML.contains("<h2>Household check-in worksheet</h2>"))
@@ -116,23 +166,23 @@ enum VerifyHouseholdSharing {
         precondition(publicHTML.contains("Suggest a map pin"))
         precondition(!publicHTML.contains("<h2>Notes</h2>") && !publicHTML.contains("<h2>Home</h2>"))
         precondition(!publicHTML.contains("Download shared locations (.gpx)"))
-        let (_, disabledDownload) = try await browser.data(from: downloadURL(newLink))
+        let (_, disabledDownload) = try await guestA.data(from: downloadURL(newLink))
         precondition((disabledDownload as? HTTPURLResponse)?.statusCode == 404)
 
         let unmarked = noteRequest("note=Unmarked", at: newLink, marked: false)
-        let (_, unmarkedResponse) = try await browser.data(for: unmarked)
+        let (_, unmarkedResponse) = try await guestA.data(for: unmarked)
         precondition((unmarkedResponse as? HTTPURLResponse)?.statusCode == 404)
         let malformed = noteRequest("note=one&note=two", at: newLink)
-        let (_, malformedResponse) = try await browser.data(for: malformed)
+        let (_, malformedResponse) = try await guestA.data(for: malformed)
         precondition((malformedResponse as? HTTPURLResponse)?.statusCode == 400)
 
         let submission = noteRequest("note=At+the+library", at: newLink)
-        let (_, acceptedResponse) = try await browser.data(for: submission)
+        let (_, acceptedResponse) = try await guestA.data(for: submission)
         precondition((acceptedResponse as? HTTPURLResponse)?.statusCode == 202)
-        guard case let .proposal(.note(note)) = await newIterator.next(), note == "At the library" else {
+        guard case let .proposal(noteGuestID, .note(note)) = await newIterator.next(), noteGuestID == alice.id, note == "At the library" else {
             fatalError("No note reached the host")
         }
-        let (_, busyResponse) = try await browser.data(for: submission)
+        let (_, busyResponse) = try await guestA.data(for: submission)
         precondition((busyResponse as? HTTPURLResponse)?.statusCode == 409)
 
         let homeFile = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -141,57 +191,138 @@ enum VerifyHouseholdSharing {
         try store.saveNotes("Host notes edited since sharing began")
         try store.appendGuestNote(note)
         precondition(store.snapshot.notes == "Host notes edited since sharing began\n\nGuest note\nAt the library")
-        let (_, pinWhileReviewing) = try await browser.data(for: pinRequest(at: newLink))
+        let (_, pinWhileReviewing) = try await guestA.data(for: pinRequest(at: newLink))
         precondition((pinWhileReviewing as? HTTPURLResponse)?.statusCode == 409)
-        stoppable.finishProposalReview()
-        let (_, pinAccepted) = try await browser.data(for: pinRequest(at: newLink))
+        stoppable.finishProposalReview(for: alice.id)
+        let (_, pinAccepted) = try await guestA.data(for: pinRequest(at: newLink))
         precondition((pinAccepted as? HTTPURLResponse)?.statusCode == 202)
-        guard case let .proposal(.pin(pin)) = await newIterator.next(), pin.name == "Library", pin.latitude == 47.6,
+        guard case let .proposal(pinGuestID, .pin(pin)) = await newIterator.next(), pinGuestID == alice.id, pin.name == "Library", pin.latitude == 47.6,
               pin.longitude == -122.3 else { fatalError("No pin reached the host") }
         precondition(store.snapshot.pins.isEmpty)
         try store.savePin(pin)
         precondition(store.snapshot.pins == [pin] && store.snapshot.home == nil)
-        stoppable.finishProposalReview()
+        stoppable.finishProposalReview(for: alice.id)
         let next = noteRequest("note=Second+message", at: newLink)
-        let (_, nextResponse) = try await browser.data(for: next)
+        let (_, nextResponse) = try await guestA.data(for: next)
         precondition((nextResponse as? HTTPURLResponse)?.statusCode == 202)
-        guard case .proposal(.note("Second message")) = await newIterator.next() else {
+        guard case let .proposal(secondGuestID, .note("Second message")) = await newIterator.next(), secondGuestID == alice.id else {
             fatalError("The host could not receive another note")
         }
 
-        stoppable.replaceLink()
-        guard case let .listening(replacement) = await newIterator.next() else {
-            fatalError("Could not replace the active sharing link")
-        }
-        precondition(replacement.host == newLink.host && replacement.port == newLink.port)
-        precondition(replacement.lastPathComponent != newLink.lastPathComponent)
-        let (revokedBody, revokedResponse) = try await browser.data(from: newLink)
-        precondition((revokedResponse as? HTTPURLResponse)?.statusCode == 404)
-        precondition(!String(decoding: revokedBody, as: UTF8.self).contains("Meet"))
-        let (replacementBody, replacementResponse) = try await browser.data(from: replacement)
-        precondition((replacementResponse as? HTTPURLResponse)?.statusCode == 200)
-        precondition(replacementBody == publicBody)
-        let obsolete = noteRequest("note=Outdated+link", at: newLink)
-        let (_, obsoleteResponse) = try await browser.data(for: obsolete)
+        let pending = noteRequest("note=Bob+after+Alice", at: newLink)
+        let (_, blockedBob) = try await guestB.data(for: pending)
+        precondition((blockedBob as? HTTPURLResponse)?.statusCode == 409)
+        stoppable.revokeGuest(alice.id)
+        let afterRevocation = await nextRoster(&newIterator)
+        precondition(afterRevocation.map(\.id) == [bob.id])
+        try await assertDenied(guestA, at: newLink)
+        try await assertDenied(guestA, at: aliceLink)
+        let (_, obsoleteResponse) = try await guestA.data(for: submission)
         precondition((obsoleteResponse as? HTTPURLResponse)?.statusCode == 404)
-        let pending = noteRequest("note=Wait+for+review", at: replacement)
-        let (_, pendingResponse) = try await browser.data(for: pending)
-        precondition((pendingResponse as? HTTPURLResponse)?.statusCode == 409)
+        let (stillShared, stillSharedResponse) = try await guestB.data(from: newLink)
+        precondition((stillSharedResponse as? HTTPURLResponse)?.statusCode == 200 && stillShared == publicBody)
+        let (_, acceptedBob) = try await guestB.data(for: pending)
+        precondition((acceptedBob as? HTTPURLResponse)?.statusCode == 202)
+        guard case let .proposal(finalGuestID, .note("Bob after Alice")) = await newIterator.next(), finalGuestID == bob.id else {
+            fatalError("Bob cannot send a proposal after revoking Alice")
+        }
+
+        stoppable.invite(name: "Unused invitation")
+        let unused = await nextInvitation(&newIterator, named: "Unused invitation")
+        let unusedLink = requiredInvitation(unused)
+        stoppable.removeAllGuests()
+        let emptyRoster = await nextRoster(&newIterator)
+        precondition(emptyRoster.isEmpty)
+        try await assertDenied(guestB, at: newLink)
+        let (_, unusedResponse) = try await outsider.data(for: inviteRequest(at: unusedLink))
+        precondition((unusedResponse as? HTTPURLResponse)?.statusCode == 404)
+        let (_, bobReplay) = try await outsider.data(for: inviteRequest(at: bobLink))
+        precondition((bobReplay as? HTTPURLResponse)?.statusCode == 404)
 
         stoppable.stop()
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(2)
         while clock.now < deadline {
             do {
-                let request = URLRequest(url: replacement, timeoutInterval: 0.5)
-                _ = try await browser.data(for: request)
+                let request = URLRequest(url: newLink, timeoutInterval: 0.5)
+                _ = try await guestB.data(for: request)
                 try await Task.sleep(for: .milliseconds(50))
             } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
-                print("Verified household viewing, public references, note and pin review, link replacement, expiry, and manual stop.")
+                print("Verified invitation redemption, independent browser access, guest revocation, GPX, proposal review, expiry, and manual stop.")
                 return
             }
         }
         fatalError("An explicitly stopped link still worked")
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    @MainActor private static func nextRoster(
+        _ iterator: inout AsyncStream<HouseholdShareServer.Event>.Iterator
+    ) async -> [HouseholdShareServer.Guest] {
+        guard case let .roster(guests) = await iterator.next() else { fatalError("Expected a guest roster") }
+        return guests
+    }
+
+    @MainActor private static func nextInvitation(
+        _ iterator: inout AsyncStream<HouseholdShareServer.Event>.Iterator, named name: String
+    ) async -> HouseholdShareServer.Guest {
+        let guests = await nextRoster(&iterator)
+        guard let guest = guests.first(where: { $0.name == name && $0.invitation != nil }) else {
+            fatalError("Expected an invitation for \(name)")
+        }
+        return guest
+    }
+
+    private static func requiredInvitation(_ guest: HouseholdShareServer.Guest) -> URL {
+        guard let invitation = guest.invitation else { fatalError("Expected a fresh invitation") }
+        return invitation
+    }
+
+    private static func assertDenied(_ browser: URLSession, at url: URL) async throws {
+        let (data, response) = try await browser.data(from: url)
+        precondition((response as? HTTPURLResponse)?.statusCode == 404)
+        precondition(!String(decoding: data, as: UTF8.self).contains("Meet by"))
+    }
+
+    private static func inviteRequest(at invitation: URL) -> URLRequest {
+        var request = URLRequest(url: invitation)
+        request.httpMethod = "POST"
+        request.httpBody = Data()
+        request.setValue("0", forHTTPHeaderField: "Content-Length")
+        return request
+    }
+
+    private static func redeem(_ invitation: URL, in browser: URLSession, at link: URL) async throws -> String {
+        // Repeated previews keep the invitation usable and reveal no household snapshot.
+        for _ in 0..<2 {
+            let (preview, previewResponse) = try await browser.data(from: invitation)
+            let http = previewResponse as? HTTPURLResponse
+            precondition(http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Set-Cookie") == nil)
+            let html = String(decoding: preview, as: UTF8.self)
+            precondition(!html.contains("Meet by") && !html.contains("Household check-in worksheet"))
+        }
+        let (body, response) = try await browser.data(for: inviteRequest(at: invitation))
+        guard let http = response as? HTTPURLResponse,
+              let rawCookie = http.value(forHTTPHeaderField: "Set-Cookie"),
+              let cookie = rawCookie.split(separator: ";").first,
+              let redirect = http.value(forHTTPHeaderField: "Location") else {
+            fatalError("Invitation did not yield a browser session")
+        }
+        precondition(http.statusCode == 303)
+        precondition(URL(string: redirect, relativeTo: invitation)?.absoluteURL == link)
+        precondition(rawCookie.lowercased().contains("httponly"))
+        precondition(rawCookie.lowercased().contains("samesite=strict"))
+        precondition(!String(decoding: body, as: UTF8.self).contains("Meet by"))
+        let (_, pageResponse) = try await browser.data(from: link)
+        precondition((pageResponse as? HTTPURLResponse)?.statusCode == 200, "Browser session did not retain its cookie")
+        return String(cookie)
     }
 
     private static func downloadURL(_ link: URL) -> URL {

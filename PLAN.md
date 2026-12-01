@@ -149,7 +149,7 @@ Original iOS work is MIT. Review exact dependency and distribution terms before 
 
 - Publish with the current Tinfoil Kit name, adapted icon and bundle identifier. The owner will ask the upstream author whether to adopt this port or keep it as a separately branded fork. Revisit the branding before an App Store release.
 - Verify the README's build and test instructions from a fresh clone, including Valhalla preparation. Reuse the tested long-lived Seattle basemap source.
-- The household listener is scoped to the local link and requires a user-selected snapshot and an expiring link. The UI and README describe its unencrypted HTTP transport. Online Ask sends the question to the selected provider. Local library passages stay on the phone.
+- The household listener serves a user-selected snapshot on the local network and issues expiring, one-time invitations for individual guest browsers. The UI and README describe its unencrypted HTTP transport. Online Ask sends the question to the selected provider. Local library passages stay on the phone.
 - Retain the notices and update them when dependencies or content change. [Third-party notices](THIRD-PARTY.md)
 
 ## Upstream mobile features
@@ -160,7 +160,7 @@ Implement the most useful mobile workflows independently before resuming desktop
 - Ask can dictate a question with on-device speech recognition when the current language supports it. Verify microphone permissions and dictation in airplane mode on iPhone.
 - The standard build offers a resumable, checksum-verified Gemma 4 E2B download for cited Ask answers and text chat. Verify live inference, memory and thermals on the oldest supported iPhone and confirm it runs in airplane mode. The lightweight build omits the Gemma runtime.
 - Pair with a desktop kit by QR code or invitation link and copy books and its existing basemap over local Wi-Fi. Verify the desktop key from the invitation and validate file sizes, book checksums and map format. Large copies retry interrupted ranges and keep completed ranges across app launches when the desktop provides a file validator. Choose a smaller basemap area within the desktop’s advertised street coverage. The app copies the intersecting tiles over verified ranges and installs a standalone PMTiles archive. Simulator tests cover both full and smaller-area copies against the desktop sharing service. Verify on a physical iPhone.
-- Add individual device revocation and family editing controls where applicable to household sharing.
+- The phone host creates named, one-time guest invitations and can revoke one browser or every guest during the share. The loopback fixture verifies separate credentials, revocation, and proposal attribution. Verify on two physical devices. Add opt-in family editing with conflict checks for shared notes and pins.
 
 ## Desktop feature parity
 

@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 import Network
-import Security
 
 struct HouseholdShareAddress: Equatable, Sendable {
     let interface: String
@@ -342,7 +341,7 @@ struct HouseholdSharePage: Sendable {
             feedback.textContent = "Sending…";
             try {
                 const reply = await fetch(location.href, {
-                    method: "POST", mode: "same-origin", credentials: "omit", redirect: "error",
+                    method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
                     headers: { [marker]: "1" },
                     body: new URLSearchParams(new FormData(form))
                 });
@@ -392,30 +391,41 @@ struct HouseholdSharePage: Sendable {
     }
 }
 
-/// Owns a single in-memory browser session. Listener state and connection state use the same queue.
+/// Owns one in-memory share with separate guest credentials. All server state uses one queue.
 final class HouseholdShareServer: @unchecked Sendable {
+    struct Guest: Identifiable, Sendable {
+        let id: UUID
+        let name: String
+        let invitation: URL?
+    }
+
     enum Event: Sendable {
         case listening(URL)
+        case roster([Guest])
+        case notice(String)
         case failed(String)
         case expired
-        case proposal(HouseholdGuestProposal)
+        case proposal(UUID, HouseholdGuestProposal)
     }
 
     private static let maximumHeaderBytes = 8_192
     private static let headerEnd = Data([13, 10, 13, 10])
+    private static let householdPath = "/household"
+    private static let guestCookie = "TFKHouseholdGuest"
     static let defaultLifetime: TimeInterval = 10 * 60
 
     private let queue = DispatchQueue(label: "org.tinfoilkit.household-share")
     private let listener: NWListener
     private let address: HouseholdShareAddress
     private let event: @Sendable (Event) -> Void
-    private var resourcePath: String
+    private var access = HouseholdShareAccess()
     private let page: HouseholdSharePage
     private let lifetime: TimeInterval
     private let deadline: ContinuousClock.Instant
     private var connections: [UUID: NWConnection] = [:]
+    private var connectionGuests: [UUID: UUID] = [:]
     private var closed = false
-    private var reviewingProposal = false
+    private var reviewingGuest: UUID?
 
     init(address: HouseholdShareAddress, page: HouseholdSharePage, lifetime: TimeInterval = defaultLifetime,
          event: @escaping @Sendable (Event) -> Void) throws {
@@ -424,7 +434,6 @@ final class HouseholdShareServer: @unchecked Sendable {
         self.event = event
         self.lifetime = lifetime
         self.deadline = ContinuousClock.now + .seconds(lifetime)
-        resourcePath = try Self.makeResourcePath()
         let parameters = NWParameters.tcp
         parameters.acceptLocalOnly = true
         parameters.prohibitedInterfaceTypes = [.cellular]
@@ -437,7 +446,11 @@ final class HouseholdShareServer: @unchecked Sendable {
             guard let self, !self.closed else { return }
             switch state {
             case .ready:
-                self.publishLink()
+                if let url = self.url(for: Self.householdPath) {
+                    self.event(.listening(url))
+                } else {
+                    self.finish(.failed("The phone could not start local sharing."))
+                }
             case let .waiting(error), let .failed(error):
                 self.finish(.failed(error.localizedDescription))
             default:
@@ -452,38 +465,50 @@ final class HouseholdShareServer: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + lifetime) { [weak self] in self?.finish(.expired) }
     }
 
-    func finishProposalReview() {
-        queue.async { [self] in reviewingProposal = false }
+    func finishProposalReview(for guest: UUID) {
+        queue.async { [self] in if reviewingGuest == guest { reviewingGuest = nil } }
     }
 
-    func replaceLink() {
+    func invite(name: String) {
         queue.async { [self] in
-            guard !closed, ContinuousClock.now < deadline else { return }
+            guard !closed, ContinuousClock.now < deadline, listener.port != nil else { return }
             do {
-                resourcePath = try Self.makeResourcePath()
-                for connection in connections.values { connection.cancel() }
-                connections.removeAll()
-                publishLink()
+                try access.invite(name: name)
+                publishRoster()
             } catch {
-                finish(.failed(error.localizedDescription))
+                event(.notice(error.localizedDescription))
             }
         }
     }
 
-    private func publishLink() {
-        if let port = listener.port,
-           let url = URL(string: "http://\(address.host):\(port.rawValue)\(resourcePath)") {
-            event(.listening(url))
-        } else {
-            finish(.failed("The phone could not create a sharing link."))
+    func revokeGuest(_ guest: UUID) {
+        queue.async { [self] in
+            guard !closed, access.revoke(guest) else { return }
+            if reviewingGuest == guest { reviewingGuest = nil }
+            for id in connectionGuests.filter({ $0.value == guest }).keys { close(id) }
+            publishRoster()
         }
     }
 
-    private static func makeResourcePath() throws -> String {
-        var entropy = [UInt8](repeating: 0, count: 32)
-        let status = entropy.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
-        guard status == errSecSuccess else { throw ShareError.tokenUnavailable }
-        return "/household/" + entropy.map { String(format: "%02x", $0) }.joined()
+    func removeAllGuests() {
+        queue.async { [self] in
+            guard !closed else { return }
+            access.removeAll()
+            reviewingGuest = nil
+            closeAllConnections()
+            publishRoster()
+        }
+    }
+
+    private func url(for path: String) -> URL? {
+        guard let port = listener.port else { return nil }
+        return URL(string: "http://\(address.host):\(port.rawValue)\(path)")
+    }
+
+    private func publishRoster() {
+        event(.roster(access.guests.map { guest in
+            Guest(id: guest.id, name: guest.name, invitation: guest.invitationPath.flatMap(url(for:)))
+        }))
     }
 
     func stop() {
@@ -494,9 +519,16 @@ final class HouseholdShareServer: @unchecked Sendable {
         guard !closed else { return }
         closed = true
         listener.cancel()
+        access.removeAll()
+        reviewingGuest = nil
+        closeAllConnections()
+        if let reason { event(reason) }
+    }
+
+    private func closeAllConnections() {
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
-        if let reason { event(reason) }
+        connectionGuests.removeAll()
     }
 
     private func accept(_ connection: NWConnection) {
@@ -545,10 +577,21 @@ final class HouseholdShareServer: @unchecked Sendable {
             return
         }
         let target = request[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let path = target.first, tokenMatches(path) else {
+        let path = target.first.map(String.init) ?? ""
+        let method = request[0]
+        let sameOrigin = (headers["origin"] == nil || headers["origin"] == ["http://\(address.host):\(port.rawValue)"])
+            && headers["sec-fetch-site"]?.contains("cross-site") != true
+        if target.count == 1, access.hasInvitation(path) {
+            handleInvitation(connection, id: id, path: path, method: method,
+                             canJoin: sameOrigin && (headers["content-length"] ?? ["0"]) == ["0"]
+                                && headers["transfer-encoding"] == nil && initialBody.isEmpty)
+            return
+        }
+        guard path == Self.householdPath, let guest = authorizedGuest(headers["cookie"]) else {
             send(connection, id: id, text: "Not found", status: "404 Not Found")
             return
         }
+        connectionGuests[id] = guest
         if target.count == 2 {
             if (request[0] == "GET" || request[0] == "HEAD"), target[1] == HouseholdSharePage.waypointQuery,
                let waypoints = page.waypointDownload {
@@ -566,7 +609,7 @@ final class HouseholdShareServer: @unchecked Sendable {
                 status: "200 OK", type: "text/html; charset=utf-8", body: page.body,
                 headOnly: request[0] == "HEAD", contentSecurityPolicy: page.contentSecurityPolicy
             ))
-        } else if request[0] == "POST", let kind = HouseholdGuestProposal.Kind.permitted(
+        } else if request[0] == "POST", sameOrigin, let kind = HouseholdGuestProposal.Kind.permitted(
             headers: headers, acceptsNotes: page.acceptsNotes, acceptsPins: page.acceptsPins),
                   let length = HouseholdNoteProposal.bodyLength(headers: headers, marker: kind.marker) {
             receiveProposal(connection, id: id, kind: kind, body: initialBody, length: length, complete: complete)
@@ -575,20 +618,65 @@ final class HouseholdShareServer: @unchecked Sendable {
         }
     }
 
+    private func handleInvitation(_ connection: NWConnection, id: UUID, path: String, method: Substring, canJoin: Bool) {
+        switch method {
+        case "GET", "HEAD":
+            let html = """
+                <!doctype html><html lang="en"><meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <title>Join household share</title><main><h1>Join household share</h1>
+                <p>This one-time invitation opens shared information on this browser.</p>
+                <form method="post"><button type="submit">Join household share</button></form></main></html>
+                """
+            send(connection, id: id, data: response(status: "200 OK", type: "text/html; charset=utf-8",
+                body: Data(html.utf8), headOnly: method == "HEAD",
+                contentSecurityPolicy: HouseholdSharePage.basePolicy + "; form-action 'self'"))
+        case "POST" where canJoin:
+            do {
+                guard let credential = try access.redeem(path) else {
+                    send(connection, id: id, text: "Not found", status: "404 Not Found")
+                    return
+                }
+                // This browser gets only its own credential. The cookie and invitation expire with the server.
+                connectionGuests[id] = access.guestID(for: credential)
+                let cookie = "\(Self.guestCookie)=\(credential); Path=\(Self.householdPath); HttpOnly; SameSite=Strict"
+                send(connection, id: id, data: response(status: "303 See Other", type: "text/plain", body: Data(),
+                    extraHeaders: ["Location: \(Self.householdPath)", "Set-Cookie: \(cookie)"]))
+                publishRoster()
+            } catch {
+                send(connection, id: id, text: "Could not join. Try again.", status: "503 Service Unavailable")
+            }
+        default:
+            send(connection, id: id, text: "Not found", status: "404 Not Found")
+        }
+    }
+
+    private func authorizedGuest(_ headers: [String]?) -> UUID? {
+        guard let headers, headers.count == 1 else { return nil }
+        let prefix = Self.guestCookie + "="
+        let credentials = headers[0].split(separator: ";").compactMap { item -> String? in
+            let cookie = item.trimmingCharacters(in: .whitespaces)
+            guard cookie.hasPrefix(prefix) else { return nil }
+            return String(cookie.dropFirst(prefix.count))
+        }
+        guard credentials.count == 1 else { return nil }
+        return access.guestID(for: credentials[0])
+    }
+
     private func receiveProposal(_ connection: NWConnection, id: UUID, kind: HouseholdGuestProposal.Kind, body: Data,
                                  length: Int, complete: Bool) {
-        guard !closed, ContinuousClock.now < deadline else { close(id); return }
+        guard !closed, ContinuousClock.now < deadline, let guest = connectionGuests[id] else { close(id); return }
         if body.count == length {
             guard let proposal = kind.parse(body) else {
                 send(connection, id: id, text: "Invalid submission", status: "400 Bad Request")
                 return
             }
-            guard !reviewingProposal else {
+            guard reviewingGuest == nil else {
                 send(connection, id: id, text: "A submission is awaiting review", status: "409 Conflict")
                 return
             }
-            reviewingProposal = true
-            event(.proposal(proposal))
+            reviewingGuest = guest
+            event(.proposal(guest, proposal))
             send(connection, id: id, text: "Sent for review", status: "202 Accepted")
         } else if body.count < length, !complete {
             connection.receive(minimumIncompleteLength: 1, maximumLength: length - body.count) {
@@ -610,15 +698,9 @@ final class HouseholdShareServer: @unchecked Sendable {
         connection.send(content: data, completion: .contentProcessed { [weak self] _ in self?.close(id) })
     }
 
-    private func tokenMatches(_ path: Substring) -> Bool {
-        guard path.utf8.count == resourcePath.utf8.count else { return false }
-        var difference: UInt8 = 0
-        for (candidate, expected) in zip(path.utf8, resourcePath.utf8) { difference |= candidate ^ expected }
-        return difference == 0
-    }
-
     private func response(status: String, type: String, body: Data, headOnly: Bool = false,
-                          contentSecurityPolicy: String = HouseholdSharePage.basePolicy, attachment: String? = nil) -> Data {
+                          contentSecurityPolicy: String = HouseholdSharePage.basePolicy, attachment: String? = nil,
+                          extraHeaders: [String] = []) -> Data {
         var headers = [
             "HTTP/1.1 \(status)", "Content-Type: \(type)", "Content-Length: \(body.count)",
             "Connection: close", "Cache-Control: no-store", "Referrer-Policy: no-referrer",
@@ -626,17 +708,14 @@ final class HouseholdShareServer: @unchecked Sendable {
             "Content-Security-Policy: \(contentSecurityPolicy)"
         ]
         if let attachment { headers.append("Content-Disposition: attachment; filename=\"\(attachment)\"") }
+        headers.append(contentsOf: extraHeaders)
         var response = Data((headers.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         if !headOnly { response.append(body) }
         return response
     }
 
     private func close(_ id: UUID) {
+        connectionGuests.removeValue(forKey: id)
         connections.removeValue(forKey: id)?.cancel()
-    }
-
-    private enum ShareError: LocalizedError {
-        case tokenUnavailable
-        var errorDescription: String? { "Could not create a private sharing link." }
     }
 }
