@@ -75,7 +75,21 @@ enum PackCatalog {
         var isBulkEligible: Bool { isDefault && individualDownloadOnly != true }
     }
 
-    static let entries = (try? bundled.get()) ?? []
+    static let entries: [Entry] = {
+        #if DEBUG && targetEnvironment(simulator)
+        if let address = ProcessInfo.processInfo.environment["TFK_PACK_PROGRESS_FIXTURE_URL"],
+           let source = URL(string: address), source.scheme == "https", source.host == "127.0.0.1",
+           source.user == nil, source.password == nil, source.lastPathComponent == "sample.zim" {
+            let pack = PublishedPack(id: "download-test", title: "Download test archive", version: "1",
+                                     source: source, sha256: "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee",
+                                     sizeEstimate: 2_097_152, attribution: "Synthetic simulator fixture")
+            return [Entry(pack: pack, section: .essentials, language: .english, isDefault: true,
+                          individualDownloadOnly: nil, detail: nil, termsURL: nil, fallbackMirror: nil,
+                          usesPDFDirectory: false, allowsArchiveSharing: false, bundledStandardCopy: nil)]
+        }
+        #endif
+        return (try? bundled.get()) ?? []
+    }()
 
     static func bundledCopy(for pack: PublishedPack, in bundle: Bundle = .main) -> URL? {
         guard entries.contains(where: { $0.pack == pack && $0.bundledStandardCopy == true }) else { return nil }

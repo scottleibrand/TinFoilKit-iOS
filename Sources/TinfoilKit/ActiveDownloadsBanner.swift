@@ -61,6 +61,7 @@ struct ActiveDownloadsBanner: View {
             .buttonStyle(.plain)
             .foregroundStyle(.primary)
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityLabel(count == 1 ? first.title : "\(count) downloads in progress")
             .accessibilityValue(count == 1 ? first.progress.accessibilityValue : "")
             .accessibilityHint("Opens downloads")
