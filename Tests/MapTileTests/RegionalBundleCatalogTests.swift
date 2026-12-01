@@ -21,6 +21,39 @@ final class RegionalBundleCatalogTests: XCTestCase {
         XCTAssertFalse(entry.matches(manifest(placeBytes: .max)))
     }
 
+    func testRouteOffersOnlyBundlesCoveringBothEndpointsInSizeOrder() throws {
+        let releases = RegionalBundleCatalog.publishedEntries
+        let portland = try XCTUnwrap(releases.first { $0.id == "portland-2026-11-21" })
+        let north = MapRoute.Point(latitude: 45.6254, longitude: -122.6755)
+        let south = MapRoute.Point(latitude: 45.6107, longitude: -122.6743)
+        let seattle = MapRoute.Point(latitude: 47.6062, longitude: -122.3321)
+        let alternative = RegionalBundleCatalog.Entry(
+            id: "larger", region: "Larger", edition: "1", byteCount: portland.byteCount + 1,
+            source: portland.source, bounds: portland.bounds
+        )
+        let unknown = RegionalBundleCatalog.Entry(
+            id: "unknown", region: "Unknown extent", edition: "1", byteCount: 1, source: portland.source
+        )
+        XCTAssertEqual(RegionalBundleCatalog.covering(north, south, in: [unknown, alternative, portland]).map(\.id),
+                       [portland.id, alternative.id])
+        XCTAssertTrue(RegionalBundleCatalog.covering(seattle, south, in: [portland]).isEmpty)
+    }
+
+    func testCatalogCoverageMustMatchTheVerifiedManifest() throws {
+        let manifest = manifest()
+        let source = try RegionalBundleDownloadSource(
+            url: base.appendingPathComponent("manifest.json").absoluteString, sha256: digest
+        )
+        let bound = RegionalBundleCatalog.Entry(id: "fixture", region: manifest.region, edition: manifest.dataVersion,
+                                                byteCount: 700, source: source, bounds: manifest.bounds)
+        let wrong = RegionalBundleCatalog.Entry(
+            id: "fixture", region: manifest.region, edition: manifest.dataVersion, byteCount: 700,
+            source: source, bounds: .init(west: -122.010, south: 47.495, east: -121.999, north: 47.51)
+        )
+        XCTAssertTrue(bound.matches(manifest))
+        XCTAssertFalse(wrong.matches(manifest))
+    }
+
     #if DEBUG
     func testOnlyLiteralHTTPSLoopbackCanSupplyDebugFixture() throws {
         func fixture(_ url: String, sha256: String? = nil, bytes: String = "700") -> RegionalBundleCatalog.Entry? {

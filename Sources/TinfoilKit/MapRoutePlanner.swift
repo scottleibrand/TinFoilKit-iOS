@@ -7,6 +7,8 @@ struct MapRoutePlanner: View {
     let currentLocation: MapPlace?
     let coverage: [RoutingPack.Bounds]
     let walkingPreview: RoutingPack.Bounds?
+    let bundleStorage: RegionalBundleStorage
+    let onBundleInstall: (RegionalBundleStorage.Installed) async -> Void
     let onPlan: (MapPlace, MapPlace, MapTravelMode) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -14,10 +16,14 @@ struct MapRoutePlanner: View {
     @State private var destination: MapPlace?
     @State private var mode: MapTravelMode = .walking
     @State private var choosing: Endpoint?
+    @State private var downloading: RegionalBundleCatalog.Entry?
+    @State private var newCoverage: RoutingPack.Bounds?
 
     init(index: URL?, regions: [RegionalPlaceStorage.Installed], savedPlaces: [HouseholdPlace],
          home: HouseholdPlace?, currentLocation: MapPlace?, destination: MapPlace?,
          coverage: [RoutingPack.Bounds], walkingPreview: RoutingPack.Bounds?,
+         bundleStorage: RegionalBundleStorage,
+         onBundleInstall: @escaping (RegionalBundleStorage.Installed) async -> Void,
          onPlan: @escaping (MapPlace, MapPlace, MapTravelMode) -> Void) {
         self.index = index
         self.regions = regions
@@ -25,6 +31,8 @@ struct MapRoutePlanner: View {
         self.currentLocation = currentLocation
         self.coverage = coverage
         self.walkingPreview = walkingPreview
+        self.bundleStorage = bundleStorage
+        self.onBundleInstall = onBundleInstall
         self.onPlan = onPlan
         _origin = State(initialValue: home.map(MapPlace.saved) ?? currentLocation)
         _destination = State(initialValue: destination)
@@ -32,7 +40,12 @@ struct MapRoutePlanner: View {
 
     private var availability: MapRouteDraft.Availability {
         let draft = MapRouteDraft(origin: origin.map(\.routePoint), destination: destination.map(\.routePoint), mode: mode)
-        return draft.availability(coverage: coverage, walkingPreview: walkingPreview)
+        return draft.availability(coverage: coverage + [newCoverage].compactMap { $0 }, walkingPreview: walkingPreview)
+    }
+
+    private var routeBundles: [RegionalBundleCatalog.Entry] {
+        guard availability == .outsideCoverage, let origin, let destination else { return [] }
+        return RegionalBundleCatalog.covering(origin.routePoint, destination.routePoint)
     }
 
     var body: some View {
@@ -43,6 +56,18 @@ struct MapRoutePlanner: View {
                     endpoint(.destination, place: destination)
                     if origin != nil, destination != nil {
                         Button("Swap endpoints", systemImage: "arrow.up.arrow.down") { (origin, destination) = (destination, origin) }
+                    }
+                }
+                if !routeBundles.isEmpty {
+                    Section("Download for this trip") {
+                        ForEach(routeBundles) { bundle in
+                            Button {
+                                downloading = bundle
+                            } label: {
+                                LabeledContent(bundle.region, value: bundle.byteCount.formatted(.byteCount(style: .file)))
+                            }
+                            .accessibilityIdentifier("route-bundle-\(bundle.id)")
+                        }
                     }
                 }
                 Section {
@@ -61,9 +86,11 @@ struct MapRoutePlanner: View {
                     case .needsEndpoints: Text("Choose a starting point and destination.")
                     case .sameLocation: Text("Choose two different locations.")
                     case .outsideCoverage:
-                        Text(coverage.isEmpty && (mode == .driving || walkingPreview == nil)
-                             ? "Install an offline routing pack from Map to plan this route."
-                             : RouteError.outsideRegion.localizedDescription)
+                        if routeBundles.isEmpty {
+                            Text("This trip needs an offline routing pack that covers both endpoints.")
+                        } else {
+                            Text("Download a bundle that covers both endpoints to plan this trip offline.")
+                        }
                     case .ready: EmptyView()
                     }
                 }
@@ -81,6 +108,12 @@ struct MapRoutePlanner: View {
                     case .origin: origin = place
                     case .destination: destination = place
                     }
+                }
+            }
+            .sheet(item: $downloading) { entry in
+                RegionalBundleDownloadView(storage: bundleStorage, initialSelection: entry) { installed in
+                    await onBundleInstall(installed)
+                    if installed.isUsable { newCoverage = installed.manifest.bounds }
                 }
             }
         }
