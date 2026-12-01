@@ -24,6 +24,8 @@ Library and Ask can search article text and PDF pages as indexes build. Indexing
 
 Open **Ask options → Offline Chat** for a conversation with the model on your phone. It can use Apple Intelligence on iOS 26 or later. In the standard build on supported phones, **Ask options → Offline model** offers a 2.59 GB Gemma download for Ask and text chat. You can resume an interrupted download and use the model offline once it has been verified. Use Ask for answers that cite your saved references. [Apple’s on-device models](https://developer.apple.com/foundation-models-framework/) · [Gemma model card](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm)
 
+**Ask options → Ask history** reopens completed local cited answers and quotes, including links to the original installed article, PDF page, or cached web source. Saved excerpts remain available if their source is removed. Continue a conversation to bring its last question into local retrieval, or start a new one from Ask options. Conversations stay on the phone, and you can delete them from history.
+
 On iOS 27 with a vision-capable Apple model, choose **Attach photo** in Offline Chat. Select a photo already on the phone when offline. The app prepares the image locally and passes it to the Apple model. Photos and messages stay in the conversation until you close it.
 
 In an open article, use the archive back and forward buttons to retrace followed links, and **Find on page** to search the current article. In a PDF, use **Find in document** to jump between matches. Both reader searches work offline.

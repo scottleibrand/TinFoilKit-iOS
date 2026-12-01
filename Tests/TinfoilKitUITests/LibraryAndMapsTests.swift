@@ -287,6 +287,56 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Find in document"].waitForExistence(timeout: 10))
     }
 
+    func testLocalAskHistoryReopensPDFAndContinuesAfterRelaunch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "NO", "-mapDownloadPolicy", "off"]
+        app.launch()
+        guard app.staticTexts["Offline Ask PDF Fixture"].waitForExistence(timeout: 8) else {
+            throw XCTSkip("Stage the synthetic PDF fixture as an installed Library archive.")
+        }
+        let original = "ceramic filtration protozoa"
+        let followUp = "ceramic filtration removes protozoa"
+        func ask(_ text: String) {
+            let field = app.descendants(matching: .any)["ask-question"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            field.tap()
+            field.typeText(text)
+            app.buttons["ask-submit"].tap()
+            XCTAssertTrue(app.staticTexts["Quotes from saved sources"].waitForExistence(timeout: 20))
+        }
+        func openHistory() {
+            let options = app.buttons["Ask options"]
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: options)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+            options.tap()
+            app.buttons["Ask history"].tap()
+            XCTAssertTrue(app.navigationBars["Ask history"].waitForExistence(timeout: 8))
+            let row = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "ask-history-thread-"
+            )).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            row.tap()
+            XCTAssertTrue(app.navigationBars["Conversation"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts[original].exists)
+        }
+        app.tabBars.buttons["Ask"].tap()
+        ask(original)
+        XCTAssertTrue(app.descendants(matching: .any)["ask-active-conversation"].firstMatch.waitForExistence(timeout: 8))
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Ask"].tap()
+        openHistory()
+        app.descendants(matching: .any)["ask-history-source"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Find in document"].waitForExistence(timeout: 10))
+        app.navigationBars["Offline Ask PDF Fixture"].buttons.firstMatch.tap()
+        app.buttons["ask-history-continue"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["ask-active-conversation"].firstMatch.waitForExistence(timeout: 8))
+        ask(followUp)
+        openHistory()
+        XCTAssertTrue(app.staticTexts[followUp].exists)
+    }
+
     func testWaterOutageAsksForTheServiceArea() {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO"]
