@@ -83,6 +83,35 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Basemap added to Map."].waitForExistence(timeout: 45))
     }
 
+    func testCopiesSelectedMapAreaFromPairedDesktopKit() throws {
+        guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_INVITATION"] else {
+            throw XCTSkip("Start the desktop transfer fixture with Seattle detail on a dedicated simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off", "-lastOfflineMapPosition", "47.6062,-122.3321,12"]
+        app.launch()
+        app.buttons["Desktop kit"].tap()
+        let field = app.textFields["Desktop invitation link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(invitation)
+        app.buttons["Connect and copy files"].tap()
+        let smallerArea = app.buttons["Choose a smaller map area"]
+        XCTAssertTrue(smallerArea.waitForExistence(timeout: 20))
+        smallerArea.tap()
+        XCTAssertTrue(app.navigationBars["Choose map area"].waitForExistence(timeout: 10))
+        app.segmentedControls["desktop-map-area-size"].buttons["5 km"].tap()
+        let copy = app.buttons["desktop-map-area-copy"]
+        for _ in 0..<4 where !copy.isHittable { app.swipeUp() }
+        XCTAssertTrue(copy.isEnabled)
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["Selected area added to Map."].waitForExistence(timeout: 120))
+        app.navigationBars["Desktop kit"].buttons.firstMatch.tap()
+        app.tabBars.buttons["Map"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "5 km map"))
+            .firstMatch.waitForExistence(timeout: 15))
+    }
+
     func testOfflineChatOpensFromAskOptions() {
         let app = XCUIApplication()
         app.launch()
