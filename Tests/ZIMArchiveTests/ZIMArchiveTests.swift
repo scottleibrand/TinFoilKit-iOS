@@ -271,10 +271,8 @@ final class ZIMArchiveTests: XCTestCase {
         await indexing.refresh()
         let partialRevision = indexing.searchRevision
         XCTAssertEqual(indexing.searchable, [archive.id])
-        let deadline = ContinuousClock.now + .seconds(45)
-        while indexing.hasPendingIndexes, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        await indexing.waitForProcessing()
+        XCTAssertFalse(indexing.hasPendingIndexes)
         XCTAssertTrue(index.isReady)
         XCTAssertEqual(indexing.searchable, [archive.id])
         XCTAssertGreaterThan(indexing.searchRevision, partialRevision)
