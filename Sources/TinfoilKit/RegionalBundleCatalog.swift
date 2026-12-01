@@ -7,10 +7,22 @@ enum RegionalBundleCatalog {
         let edition: String
         let byteCount: Int64
         let source: RegionalBundleDownloadSource
+        let bounds: RoutingPack.Bounds?
+
+        init(id: String, region: String, edition: String, byteCount: Int64,
+             source: RegionalBundleDownloadSource, bounds: RoutingPack.Bounds? = nil) {
+            self.id = id
+            self.region = region
+            self.edition = edition
+            self.byteCount = byteCount
+            self.source = source
+            self.bounds = bounds
+        }
 
         func matches(_ manifest: RegionalBundleManifest) -> Bool {
             guard manifest.schemaVersion == 2, manifest.assets.basemap != nil,
-                  manifest.region == region, manifest.dataVersion == edition else { return false }
+                  manifest.region == region, manifest.dataVersion == edition,
+                  bounds.map({ $0 == manifest.bounds }) ?? true else { return false }
             var total: Int64 = 0
             for asset in manifest.assets.downloadFiles {
                 let (sum, overflow) = total.addingReportingOverflow(asset.byteCount)
@@ -19,6 +31,14 @@ enum RegionalBundleCatalog {
             }
             return total == byteCount
         }
+    }
+
+    static func covering(_ origin: MapRoute.Point, _ destination: MapRoute.Point,
+                         in candidates: [Entry] = entries) -> [Entry] {
+        candidates.filter { entry in
+            guard let bounds = entry.bounds, bounds.isValid else { return false }
+            return bounds.contains(origin) && bounds.contains(destination)
+        }.sorted { ($0.byteCount, $0.id) < ($1.byteCount, $1.id) }
     }
 
     static var entries: [Entry] {
@@ -31,18 +51,21 @@ enum RegionalBundleCatalog {
     static let publishedEntries: [Entry] = [
         published(
             id: "seattle-2026-11-21", region: "Seattle area", edition: "2026-11-21T00:00:00Z",
-            byteCount: 318_339_726, sha256: "3480364f81f25611121baf9a22b9f0ad1a5a9952169e10594caa9ebfac80a352"
+            byteCount: 318_339_726, sha256: "3480364f81f25611121baf9a22b9f0ad1a5a9952169e10594caa9ebfac80a352",
+            bounds: .init(west: -122.462, south: 47.394, east: -122.005, north: 47.831)
         ),
         published(
             id: "portland-2026-11-21", region: "Portland area", edition: "2026-11-21T00:00:00Z",
-            byteCount: 293_367_270, sha256: "c914c7a343e71e313bd8b9e26605622149b65fde713ce82a969b70f120418665"
+            byteCount: 293_367_270, sha256: "c914c7a343e71e313bd8b9e26605622149b65fde713ce82a969b70f120418665",
+            bounds: .init(west: -122.965, south: 45.334, east: -122.362, north: 45.675)
         )
     ].compactMap { $0 }
 
-    private static func published(id: String, region: String, edition: String, byteCount: Int64, sha256: String) -> Entry? {
+    private static func published(id: String, region: String, edition: String, byteCount: Int64,
+                                  sha256: String, bounds: RoutingPack.Bounds) -> Entry? {
         let url = "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-\(id)/manifest.json"
         guard let source = try? RegionalBundleDownloadSource(url: url, sha256: sha256) else { return nil }
-        return Entry(id: id, region: region, edition: edition, byteCount: byteCount, source: source)
+        return Entry(id: id, region: region, edition: edition, byteCount: byteCount, source: source, bounds: bounds)
     }
 
     #if DEBUG
@@ -61,7 +84,16 @@ enum RegionalBundleCatalog {
               ["127.0.0.1", "[::1]", "::1"].contains(host),
               source.url.lastPathComponent == "manifest.json", source.url.query == nil else { return nil }
         return Entry(id: "synthetic-regional-fixture", region: "Synthetic region", edition: "fixture-v1",
-                     byteCount: byteCount, source: source)
+                     byteCount: byteCount, source: source,
+                     bounds: value("-regionalCatalogFixtureBounds").flatMap(fixtureBounds))
+    }
+
+    private static func fixtureBounds(_ text: String) -> RoutingPack.Bounds? {
+        let coordinates = text.split(separator: ",", omittingEmptySubsequences: false)
+        let values = coordinates.compactMap { Double($0) }
+        guard coordinates.count == 4, values.count == 4 else { return nil }
+        let bounds = RoutingPack.Bounds(west: values[0], south: values[1], east: values[2], north: values[3])
+        return bounds.isValid ? bounds : nil
     }
     #endif
 }

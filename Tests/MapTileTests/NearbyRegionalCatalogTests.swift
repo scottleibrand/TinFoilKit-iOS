@@ -105,6 +105,49 @@ final class NearbyRegionalCatalogTests: XCTestCase {
             XCTAssertGreaterThan(route.meters, 500)
             XCTAssertFalse(route.steps.isEmpty)
         }
+        let manifest = try XCTUnwrap(assets.first?.manifest)
+        try await assertPortlandCrossStateRoutes(search: search, routes: routes, manifest: manifest)
     }
 
+    private func assertPortlandCrossStateRoutes(
+        search: RegionalPlaceSearch, routes: RegionalRouteStore, manifest: RegionalBundleManifest
+    ) async throws {
+        let oregon = try XCTUnwrap(search.search("12064 North Jantzen Beach Avenue", near: nil).first)
+        let washington = try XCTUnwrap(search.search("Vancouver City Hall", near: nil).first)
+        XCTAssertTrue(oregon.place.address.contains("Portland"))
+        XCTAssertTrue(washington.place.address.contains("Vancouver"))
+
+        for match in [oregon, washington] {
+            let metadata = match.region.metadata
+            XCTAssertEqual(metadata.source, manifest.source)
+            XCTAssertEqual(metadata.attribution, "© OpenStreetMap contributors")
+            XCTAssertEqual(metadata.license, "ODbL-1.0")
+        }
+
+        for (start, end) in [(oregon, washington), (washington, oregon)] {
+            let origin = MapRoute.Point(latitude: start.place.coordinate.latitude, longitude: start.place.coordinate.longitude)
+            let destination = MapRoute.Point(latitude: end.place.coordinate.latitude, longitude: end.place.coordinate.longitude)
+            for mode in [MapTravelMode.walking, .driving] {
+                let (route, pack) = try await routes.routeWithSource(from: origin, to: destination, mode: mode)
+                XCTAssertEqual(pack.region, manifest.region)
+                XCTAssertEqual(pack.source, manifest.source)
+                XCTAssertEqual(pack.attribution, "© OpenStreetMap contributors")
+                XCTAssertEqual(pack.license, "ODbL-1.0")
+                XCTAssertGreaterThan(route.meters, 1_000)
+                XCTAssertLessThan(route.meters, 8_000)
+                XCTAssertFalse(route.steps.isEmpty)
+
+                let first = try XCTUnwrap(route.points.first)
+                let last = try XCTUnwrap(route.points.last)
+                XCTAssertEqual(first.latitude, origin.latitude, accuracy: 0.003)
+                XCTAssertEqual(first.longitude, origin.longitude, accuracy: 0.003)
+                XCTAssertEqual(last.latitude, destination.latitude, accuracy: 0.003)
+                XCTAssertEqual(last.longitude, destination.longitude, accuracy: 0.003)
+                // The center of the Columbia River span of the Interstate Bridge.
+                XCTAssertTrue(route.points.contains {
+                    (45.618...45.621).contains($0.latitude) && (-122.676 ... -122.672).contains($0.longitude)
+                }, "\(mode.title) from \(start.place.name) to \(end.place.name)")
+            }
+        }
+    }
 }

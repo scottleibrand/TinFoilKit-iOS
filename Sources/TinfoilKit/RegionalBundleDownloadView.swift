@@ -22,6 +22,13 @@ struct RegionalBundleDownloadView: View {
     @State private var waitingForTransfer = false
     @State private var confirmingDiscard = false
 
+    init(storage: RegionalBundleStorage, initialSelection: RegionalBundleCatalog.Entry? = nil,
+         onInstall: @escaping (RegionalBundleStorage.Installed) async -> Void) {
+        self.storage = storage
+        self.onInstall = onInstall
+        _selection = State(initialValue: initialSelection)
+    }
+
     var body: some View {
         NavigationStack {
             Form {

@@ -513,7 +513,11 @@ struct OfflineMapView: View {
         }
         return MapRoutePlanner(index: placeIndex, regions: placeRegions, savedPlaces: savedPlaces,
                                home: household.snapshot.home, currentLocation: current, destination: selectedPlace,
-                               coverage: routingRegions.map(\.pack.bounds), walkingPreview: walkingIndex == nil ? nil : map?.bounds) {
+                               coverage: routingRegions.map(\.pack.bounds), walkingPreview: walkingIndex == nil ? nil : map?.bounds,
+                               bundleStorage: bundleStorage, onBundleInstall: { installed in
+            do { try await regionalBundleInstalled(installed) }
+            catch { errorMessage = error.localizedDescription }
+        }) {
             origin, destination, mode in
             if location.following { location.toggleFollowing() }
             show(destination)
