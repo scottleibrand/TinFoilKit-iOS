@@ -35,7 +35,7 @@ struct SavedWebSourcesView: View {
                     if sources.isEmpty { Text("No saved web sources").foregroundStyle(.secondary) }
                     ForEach(sources) { source in
                         NavigationLink {
-                            OnlineAskSourceView(source: source)
+                            OnlineAskSourceView(source: source, nearbyOrigin: .manuallySaved)
                         } label: {
                             VStack(alignment: .leading) {
                                 Text(source.citation.title)

@@ -33,14 +33,15 @@ enum AnswerCitations {
         }
     }
 
-    static func linkedText(_ answer: String, sourceCount: Int) -> AttributedString {
+    static func linkedText(_ answer: String, sourceCount: Int, availableIndices: Set<Int>? = nil) -> AttributedString {
         var text = AttributedString()
         var cursor = answer.startIndex
         for occurrence in answer.matches(of: citation) {
             let match = occurrence.range
             text.append(AttributedString(String(answer[cursor..<match.lowerBound])))
             var label = AttributedString(String(answer[match]))
-            if let number = number(in: answer[match]), number > 0, number <= sourceCount {
+            if let number = number(in: answer[match]), number > 0, number <= sourceCount,
+               availableIndices?.contains(number - 1) != false {
                 label.link = URL(string: "tinfoil-source://article/\(number)")
             }
             text.append(label)

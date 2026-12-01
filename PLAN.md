@@ -164,6 +164,8 @@ Implement the most useful mobile workflows independently before resuming desktop
 - The phone host creates named, one-time guest invitations and can revoke one browser or every guest during the share. The host can opt in to direct editing of selected notes and pins, then turn it off while guests stay connected. The loopback fixture checks separate credentials, revocation, proposal attribution, edit scope, and stale edits. Verify sharing and editing on two physical devices.
 - Nearby offers a locally imported ZIM directly to another phone. Both phones pin the other phone’s TLS certificate through pairing codes. The sender approves the exact archive and the recipient accepts before the contents are sent. Received copies are marked in Library and use the existing indexer. Verify pairing and copy on two physical phones without internet.
 
+- Private Nearby also offers reviewed individual local Ask results and eligible saved publisher text. Question, answer, citations, and excerpts are independently selected. Received copies are searchable and removable in Ask with separate provenance and local citation links. Eligible provider answer exports and automatically relayed public web editions remain open.
+
 ## Desktop feature parity
 
 The [nearby disaster-sharing plan](DISASTER-SHARING.md) covers a lightweight install, automatic nearby exchange of verified public content, and explicit approval for private material.

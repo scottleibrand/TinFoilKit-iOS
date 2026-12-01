@@ -2,13 +2,23 @@ import Foundation
 import Network
 
 struct NearbyPrivateOffer: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case archive, ask, web
+
+        var version: NearbyPrivateInvitation.Version { self == .archive ? .archive : .savedText }
+    }
+
+    static let maximumTextBytes = 512 * 1_024
+
     let id: UUID
     let title: String
     let byteCount: Int
     let sha256: String
+    let kind: Kind
 
-    init?(id: UUID = UUID(), title: String, byteCount: Int, sha256: String) {
-        guard !title.isEmpty, title.utf8.count <= 160,
+    init?(id: UUID = UUID(), title: String, byteCount: Int, sha256: String, kind: Kind = .archive) {
+        guard kind == .archive || byteCount <= Self.maximumTextBytes,
+              !title.isEmpty, title.utf8.count <= 160,
               title == title.trimmingCharacters(in: .whitespacesAndNewlines),
               title.unicodeScalars.allSatisfy(Self.isTitleScalar),
               NearbyPublicManifest(id: "private-archive", byteCount: byteCount, sha256: sha256) != nil else { return nil }
@@ -16,6 +26,7 @@ struct NearbyPrivateOffer: Codable, Equatable, Sendable {
         self.title = title
         self.byteCount = byteCount
         self.sha256 = sha256
+        self.kind = kind
     }
 
     private static func isTitleScalar(_ scalar: Unicode.Scalar) -> Bool {
@@ -25,16 +36,28 @@ struct NearbyPrivateOffer: Codable, Equatable, Sendable {
         }
     }
 
+    private enum CodingKeys: String, CodingKey { case id, title, byteCount, sha256, kind }
+
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let id = try fields.decode(UUID.self, forKey: .id)
         let title = try fields.decode(String.self, forKey: .title)
         let byteCount = try fields.decode(Int.self, forKey: .byteCount)
         let sha256 = try fields.decode(String.self, forKey: .sha256)
-        guard let offer = Self(id: id, title: title, byteCount: byteCount, sha256: sha256) else {
+        let kind = try fields.decodeIfPresent(Kind.self, forKey: .kind) ?? .archive
+        guard let offer = Self(id: id, title: title, byteCount: byteCount, sha256: sha256, kind: kind) else {
             throw NearbyPrivateTransferError.invalidMessage
         }
         self = offer
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(id, forKey: .id)
+        try fields.encode(title, forKey: .title)
+        try fields.encode(byteCount, forKey: .byteCount)
+        try fields.encode(sha256, forKey: .sha256)
+        if kind != .archive { try fields.encode(kind, forKey: .kind) }
     }
 }
 
@@ -57,11 +80,11 @@ enum NearbyPrivateTransferError: LocalizedError, Equatable {
         case .peerUnavailable: "The verified peer could not be reached. Keep both devices nearby with Tinfoil Kit open."
         case .connectionLost: "The link to the verified peer was interrupted."
         case .invalidMessage: "The verified peer sent an invalid transfer message."
-        case .declined: "The recipient declined this archive."
-        case .receiverFailed: "The recipient could not verify or install the archive."
-        case .expired: "This private transfer expired. Start a new transfer to share this archive."
-        case .changedSource: "The selected archive changed or could not be read. Select it again."
-        case .insufficientStorage: "There isn’t enough free storage to receive and index this archive."
+        case .declined: "The recipient declined the offer."
+        case .receiverFailed: "The recipient could not verify or save the item."
+        case .expired: "This private transfer expired. Start a new transfer to share the item."
+        case .changedSource: "The selected item changed or could not be read. Select it again."
+        case .insufficientStorage: "There isn’t enough free storage to receive this item."
         }
     }
 
@@ -124,13 +147,13 @@ final class NearbyPrivateReceiverSession {
     private var approvalExpiry: Task<Void, Never>?
     private var storedExpiry: Task<Void, Never>?
 
-    init(directory: URL, approvalTimeout: Duration? = nil, idleTimeout: Duration? = nil,
+    init(directory: URL, version: NearbyPrivateInvitation.Version = .archive, approvalTimeout: Duration? = nil, idleTimeout: Duration? = nil,
          approve: @escaping @MainActor (NearbyPrivateOffer) async -> Bool,
          install: @escaping @MainActor (NearbyPrivateOffer, URL) async throws -> Void,
          event: @escaping @MainActor (NearbyPrivateEvent) -> Void) throws {
         let identity = try NearbyPrivateTLS.Identity()
         let service = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        guard let invitation = NearbyPrivateInvitation(role: .receiver, service: service, fingerprint: identity.fingerprint) else {
+        guard let invitation = NearbyPrivateInvitation(role: .receiver, service: service, fingerprint: identity.fingerprint, version: version) else {
             throw NearbyPrivateTransferError.invalidInvitation
         }
         self.invitation = invitation
@@ -190,6 +213,7 @@ final class NearbyPrivateReceiverSession {
 
     func pinSender(_ invitation: NearbyPrivateInvitation) throws {
         guard !closed, invitation.role == .sender, invitation.service == self.invitation.service,
+              invitation.version == self.invitation.version,
               invitation.fingerprint != self.invitation.fingerprint, pin.setIfUnset(invitation.fingerprint) else {
             throw NearbyPrivateTransferError.invalidInvitation
         }
@@ -254,7 +278,8 @@ final class NearbyPrivateReceiverSession {
                     attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
                 )
                 #endif
-                offset = try await files.prepare(digest: offer.sha256, byteCount: total)
+                offset = try await files.prepare(digest: offer.sha256, byteCount: total,
+                                                 reservesIndexSpace: offer.kind == .archive)
             } catch NearbyArchiveFiles.TransferError.insufficientStorage {
                 await sendTerminal(.noSpace, on: link)
                 finish(.failed(NearbyPrivateTransferError.insufficientStorage.localizedDescription))
@@ -309,7 +334,8 @@ final class NearbyPrivateReceiverSession {
             let length = Int(NearbyPrivateWire.integer(header, as: UInt32.self))
             guard (1...NearbyPrivateWire.maximumOfferBytes).contains(length) else { return nil }
             let packet = try await link.read(length)
-            return try JSONDecoder().decode(NearbyPrivateOffer.self, from: packet)
+            let offer = try JSONDecoder().decode(NearbyPrivateOffer.self, from: packet)
+            return offer.kind.version == invitation.version ? offer : nil
         } catch {
             return nil
         }
@@ -408,9 +434,9 @@ final class NearbyPrivateSenderSession {
     init(receiver: NearbyPrivateInvitation, offer: NearbyPrivateOffer, source: URL, idleTimeout: Duration? = nil,
          event: @escaping @MainActor (NearbyPrivateEvent) -> Void) throws {
         let identity = try NearbyPrivateTLS.Identity()
-        guard receiver.role == .receiver, source.isFileURL,
+        guard receiver.role == .receiver, receiver.version == offer.kind.version, source.isFileURL,
               let invitation = NearbyPrivateInvitation(role: .sender, service: receiver.service,
-                                                       fingerprint: identity.fingerprint) else {
+                                                       fingerprint: identity.fingerprint, version: receiver.version) else {
             throw NearbyPrivateTransferError.invalidInvitation
         }
         self.invitation = invitation

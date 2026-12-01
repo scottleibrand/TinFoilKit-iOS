@@ -45,15 +45,17 @@ struct AskHistoryTurn: Codable, Equatable, Identifiable, Sendable {
     let question: String
     let answer: String?
     let quoteIndices: [Int]
+    let includedHouseholdNotes: Bool?
     let sources: [AskHistorySource]
 
     init(id: UUID = UUID(), date: Date = Date(), question: String, answer: String?,
-         quoteIndices: [Int], sources: [AskHistorySource]) {
+         quoteIndices: [Int], sources: [AskHistorySource], includedHouseholdNotes: Bool? = nil) {
         self.id = id
         self.date = date
         self.question = question
         self.answer = answer
         self.quoteIndices = quoteIndices
+        self.includedHouseholdNotes = includedHouseholdNotes
         self.sources = sources
     }
 

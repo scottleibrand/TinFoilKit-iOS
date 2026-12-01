@@ -229,7 +229,9 @@ struct OnlineAskAnswerSections: View {
                     return .discarded
                 })
                 .sheet(item: $selected) { source in
-                    NavigationStack { OnlineAskSourceView(source: source, dismissible: true) }
+                    NavigationStack {
+                        OnlineAskSourceView(source: source, dismissible: true, nearbyOrigin: .onlineAnswer(entry.provider))
+                    }
                 }
         } header: {
             Text(entry.provider.title)
@@ -242,7 +244,9 @@ struct OnlineAskAnswerSections: View {
                     if entry.provider == .gemini, OnlineSourceArchiver.isPublicWebURL(source.citation.url) {
                         Link(source.citation.title, destination: source.citation.url)
                     } else {
-                        NavigationLink { OnlineAskSourceView(source: source) } label: {
+                        NavigationLink {
+                            OnlineAskSourceView(source: source, nearbyOrigin: .onlineAnswer(entry.provider))
+                        } label: {
                             VStack(alignment: .leading) {
                                 Text(source.citation.title)
                                 Text(source.text == nil ? "Citation details" : "Saved readable text")
@@ -263,14 +267,28 @@ struct OnlineAskAnswerSections: View {
 }
 
 struct OnlineAskSourceView: View {
+    enum NearbyOrigin {
+        case manuallySaved
+        case onlineAnswer(OnlineAskProvider)
+    }
+
     let source: OnlineAskSavedSource
     var dismissible = false
+    var nearbyOrigin: NearbyOrigin? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(source.citation.title).font(.headline).textSelection(.enabled)
+                if let draft = publisherShare {
+                    NavigationLink {
+                        NearbyShareWebComposer(title: draft.title, text: draft.text, url: draft.url)
+                    } label: {
+                        Label("Share publisher text nearby", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                    .accessibilityIdentifier("nearby-share-web")
+                }
                 if let excerpt = source.citation.excerpt { Text(excerpt).textSelection(.enabled) }
                 if let text = source.text { Text(text).textSelection(.enabled) }
                 if let note = source.note { Text(note).foregroundStyle(.secondary) }
@@ -287,6 +305,23 @@ struct OnlineAskSourceView: View {
         .navigationTitle("Source")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if dismissible { Button("Done") { dismiss() } } }
+    }
+
+    private var publisherShare: (title: String, text: String, url: URL)? {
+        guard let nearbyOrigin, let text = source.text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let url = NearbySharedText.safePublisherURL(source.resolvedURL ?? source.citation.url) else { return nil }
+        let host = url.host ?? "Shared publisher source"
+        switch nearbyOrigin {
+        case .manuallySaved:
+            let title = source.citation.title
+            let isFallbackURL = title == source.citation.url.absoluteString || title == source.resolvedURL?.absoluteString
+            return (isFallbackURL ? host : title, text, url)
+        case .onlineAnswer(.gpt), .onlineAnswer(.claude):
+            return (host, text, url)
+        case .onlineAnswer(.gemini):
+            return nil
+        }
     }
 }
 

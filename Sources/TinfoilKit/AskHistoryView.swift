@@ -135,6 +135,12 @@ private struct AskHistoryThreadView: View {
             Text(verbatim: turn.question)
                 .font(.headline)
                 .textSelection(.enabled)
+            NavigationLink {
+                NearbyShareAskComposer(turn: turn)
+            } label: {
+                Label("Share this result nearby", systemImage: "dot.radiowaves.left.and.right")
+            }
+            .accessibilityIdentifier("nearby-share-ask")
             if let answer = turn.answer {
                 Text(AnswerCitations.linkedText(answer, sourceCount: turn.sources.count))
                     .textSelection(.enabled)
