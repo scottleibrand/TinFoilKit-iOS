@@ -215,6 +215,44 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Basemap added to Map."].waitForExistence(timeout: 45))
     }
 
+    func testReviewsAndCopiesHouseholdFromPairedDesktopKit() throws {
+        guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_HOUSEHOLD_INVITATION"] else {
+            throw XCTSkip("Start the synthetic desktop household fixture on a fresh dedicated simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off", "-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        app.buttons["Desktop kit"].tap()
+        let field = app.textFields["Desktop invitation link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(invitation)
+        app.buttons["Connect and copy files"].tap()
+        let review = app.buttons["Review household data"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        review.tap()
+        let copyScreen = app.navigationBars["Copy household data"]
+        XCTAssertTrue(copyScreen.waitForExistence(timeout: 10))
+        copyScreen.buttons["Cancel"].tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        XCTAssertTrue(copyScreen.waitForExistence(timeout: 10))
+        app.buttons["Preview desktop notes"].tap()
+        XCTAssertTrue(app.staticTexts["Meet at the library after the drill."].exists)
+        XCTAssertTrue(app.staticTexts["Fixture home"].exists)
+        copyScreen.buttons["Import selected"].tap()
+        XCTAssertTrue(app.staticTexts["Desktop data added to Household."].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Household"].tap()
+        XCTAssertTrue(app.staticTexts["Fixture home"].waitForExistence(timeout: 5))
+        let pin = app.staticTexts["Fixture library"]
+        if !pin.isHittable { app.swipeUp() }
+        XCTAssertTrue(pin.exists)
+        XCTAssertEqual(app.textViews["Household notes"].value as? String, "Meet at the library after the drill.")
+    }
+
     func testCopiesSelectedMapAreaFromPairedDesktopKit() throws {
         guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_INVITATION"] else {
             throw XCTSkip("Start the desktop transfer fixture with Seattle detail on a dedicated simulator.")

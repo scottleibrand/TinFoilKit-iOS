@@ -5,7 +5,7 @@ import ZIMArchive
 
 struct DesktopKitView: View {
     let library: InstalledLibrary
-    let home: HouseholdPlace?
+    @ObservedObject var household: HouseholdStore
     let onImport: () async -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -25,6 +25,7 @@ struct DesktopKitView: View {
     @State private var invalidAddress = false
     @State private var choosingMapArea: DesktopKitConnection.Part?
     @State private var transferID: UUID?
+    @State private var householdCopy: DesktopHouseholdFiles.SharedCopy?
 
     var body: some View {
         Form {
@@ -64,6 +65,8 @@ struct DesktopKitView: View {
             }
             if let catalog {
                 Section(catalog.name) {
+                    Button("Review household data", systemImage: "house") { reviewHousehold() }
+                        .disabled(operation != nil)
                     ForEach(catalog.books, id: \.id) { part in
                         ForEach(part.files, id: \.path) { asset in
                             copyButton(part.title, asset: asset)
@@ -127,9 +130,28 @@ struct DesktopKitView: View {
                 .ignoresSafeArea()
         }
         .sheet(item: $choosingMapArea) { part in
-            DesktopMapAreaPicker(areas: part.mapAreas, home: home?.coordinate,
+            DesktopMapAreaPicker(areas: part.mapAreas, home: household.snapshot.home?.coordinate,
                                  initialCoordinate: MapPosition(lastMapPosition)?.coordinate) { bounds, name in
                 copyArea(part, bounds: bounds, name: name)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { householdCopy != nil },
+            set: { if !$0 { householdCopy = nil } }
+        )) {
+            if let householdCopy {
+                DesktopHouseholdReview(copy: householdCopy) { next in
+                    guard household.snapshot == householdCopy.before else {
+                        message = "Household data changed. Review the desktop copy again to apply it."
+                        return
+                    }
+                    do {
+                        try household.restore(next)
+                        message = "Desktop data added to Household."
+                    } catch {
+                        message = error.localizedDescription
+                    }
+                }
             }
         }
     }
@@ -238,6 +260,27 @@ struct DesktopKitView: View {
         .disabled(operation != nil)
     }
 
+    private func reviewHousehold() {
+        guard operation == nil, let kit else { return }
+        let current = household.snapshot
+        message = nil
+        operation = Task {
+            defer { operation = nil }
+            do {
+                let copy = try await kit.householdCopy(current: current)
+                try Task.checkCancellation()
+                if copy.hasChanges {
+                    householdCopy = copy
+                } else {
+                    message = "The desktop kit has no new household data to copy."
+                }
+            } catch is CancellationError {
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
     private func copy(_ asset: DesktopKitConnection.Asset) {
         guard let kit else { return }
         startCopy(asset: asset) { directory, progress in
@@ -336,6 +379,76 @@ struct DesktopKitView: View {
     private struct DesktopConnection: Identifiable {
         let id = UUID()
         let url: URL
+    }
+}
+
+private struct DesktopHouseholdReview: View {
+    let copy: DesktopHouseholdFiles.SharedCopy
+    let onImport: (HouseholdSnapshot) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var includeNotes = true
+    @State private var includeHome = true
+    @State private var includePins = true
+
+    private var hasSelection: Bool {
+        (includeNotes && copy.notes != nil) || (includeHome && copy.home != nil) || (includePins && !copy.pins.isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let notes = copy.notes {
+                    Section {
+                        Toggle(copy.before.notes.isEmpty ? "Copy notes" : "Replace phone notes", isOn: $includeNotes)
+                        DisclosureGroup("Preview desktop notes") {
+                            Text(notes).textSelection(.enabled).privacySensitive()
+                        }
+                    }
+                }
+                if let home = copy.home {
+                    Section {
+                        Toggle(copy.before.home == nil ? "Copy Home" : "Update phone Home", isOn: $includeHome)
+                        place(home)
+                    }
+                }
+                if !copy.pins.isEmpty {
+                    Section {
+                        Toggle("Add or update pins", isOn: $includePins)
+                        DisclosureGroup {
+                            ForEach(copy.pins, content: place)
+                        } label: {
+                            Text("Preview pins (\(copy.pins.count))")
+                        }
+                    } footer: {
+                        Text("Pins missing from the desktop kit stay on this phone.")
+                    }
+                }
+            }
+            .navigationTitle("Copy household data")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Import selected") {
+                        onImport(copy.applying(notes: includeNotes, home: includeHome, pins: includePins))
+                        dismiss()
+                    }
+                    .disabled(!hasSelection)
+                }
+            }
+        }
+    }
+
+    private func place(_ place: HouseholdPlace) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(place.name)
+            Text(place.coordinateText).foregroundStyle(.secondary)
+            if !place.note.isEmpty { Text(place.note).foregroundStyle(.secondary) }
+        }
+        .privacySensitive()
     }
 }
 

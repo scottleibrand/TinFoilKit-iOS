@@ -209,7 +209,7 @@ private struct LibraryView: View {
                 Label("Content packs", systemImage: "arrow.down.circle")
             }
             NavigationLink {
-                DesktopKitView(library: library, home: household.snapshot.home) { await indexing.refresh() }
+                DesktopKitView(library: library, household: household) { await indexing.refresh() }
             } label: {
                 Label("Desktop kit", systemImage: "desktopcomputer")
             }

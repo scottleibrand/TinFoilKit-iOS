@@ -3,6 +3,48 @@ import XCTest
 @testable import TinfoilKit
 
 final class DesktopHouseholdFilesTests: XCTestCase {
+    func testPairedCopyAppliesOnlySelectedChangesAndKeepsPhoneOnlyData() throws {
+        let phonePin = HouseholdPlace(name: "Phone pin", latitude: 1, longitude: 2)
+        let supply = HouseholdResource(name: "Water", category: .water, quantity: 10, quantityUnit: .liters,
+                                       dailyUse: 2, dailyUseUnit: .liters)
+        let current = HouseholdSnapshot(notes: "Phone notes", pins: [phonePin], resources: [supply])
+        let notes = Data(#"{"text":"Desktop notes","version":"fixture"}"#.utf8)
+        let places = Data("""
+            {"home":{"label":"Desktop home","lat":47.5,"lon":-122.2},
+             "pins":[{"id":"meeting-point","name":"Meeting point","lat":47.6,"lon":-122.3}]}
+            """.utf8)
+        let copy = try DesktopHouseholdFiles.SharedCopy(notesResponse: notes, placesResponse: places, current: current)
+        XCTAssertTrue(copy.hasChanges)
+        let saved = copy.applying(notes: false, home: true, pins: true)
+        XCTAssertEqual(saved.notes, current.notes)
+        XCTAssertEqual(saved.home?.name, "Desktop home")
+        XCTAssertEqual(saved.pins.map(\.name), ["Phone pin", "Meeting point"])
+        XCTAssertEqual(saved.resources, current.resources)
+
+        let renamed = Data(#"{"pins":[{"id":"meeting-point","name":"North door","lat":47.6,"lon":-122.3}]}"#.utf8)
+        let second = try DesktopHouseholdFiles.SharedCopy(notesResponse: notes, placesResponse: renamed, current: saved)
+        let updated = second.applying(notes: true, home: true, pins: true)
+        XCTAssertEqual(updated.notes, "Desktop notes")
+        XCTAssertEqual(updated.home, saved.home)
+        XCTAssertEqual(updated.pins.map(\.name), ["Phone pin", "North door"])
+        XCTAssertEqual(updated.pins.map(\.id), saved.pins.map(\.id))
+        XCTAssertEqual(updated.resources, saved.resources)
+    }
+
+    func testEmptyPairedCopyDoesNotClearPhoneDataAndMalformedCopyIsRejected() throws {
+        let current = HouseholdSnapshot(notes: "Keep", home: HouseholdPlace(name: "Home", latitude: 1, longitude: 2),
+                                        pins: [HouseholdPlace(name: "Gate", latitude: 3, longitude: 4)])
+        let places = Data(#"{"home":null,"pins":[]}"#.utf8)
+        let empty = try DesktopHouseholdFiles.SharedCopy(notesResponse: Data(#"{"text":""}"#.utf8),
+                                                        placesResponse: places, current: current)
+        XCTAssertFalse(empty.hasChanges)
+        XCTAssertEqual(empty.applying(notes: true, home: true, pins: true), current)
+        XCTAssertThrowsError(try DesktopHouseholdFiles.SharedCopy(notesResponse: Data("{}".utf8),
+                                                                  placesResponse: places, current: current))
+        XCTAssertThrowsError(try DesktopHouseholdFiles.SharedCopy(notesResponse: Data(#"{"text":"Valid"}"#.utf8),
+                                                                  placesResponse: Data("{}".utf8), current: current))
+    }
+
     func testImportKeepsOmittedFilesAndPlacesKeys() throws {
         let home = HouseholdPlace(name: "Existing home", latitude: 47.5, longitude: -122.2)
         let pin = HouseholdPlace(name: "Existing pin", latitude: 47.6, longitude: -122.3)
