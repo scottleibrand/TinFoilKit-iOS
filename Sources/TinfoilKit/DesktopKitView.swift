@@ -7,7 +7,12 @@ struct DesktopKitView: View {
     let library: InstalledLibrary
     let home: HouseholdPlace?
     let onImport: () async -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @AppStorage("lastOfflineMapPosition") private var lastMapPosition = ""
+    @StateObject private var discovery = DesktopKitDiscovery()
+    @State private var findingKits = false
+    @State private var selectedKit: DesktopKitDiscovery.Kit?
     @State private var kit: DesktopKitConnection?
     @State private var catalog: DesktopKitConnection.Catalog?
     @State private var operation: Task<Void, Never>?
@@ -15,6 +20,7 @@ struct DesktopKitView: View {
     @State private var message: String?
     @State private var showingScanner = false
     @State private var address = ""
+    @FocusState private var invitationFocused: Bool
     @State private var connection: DesktopConnection?
     @State private var invalidAddress = false
     @State private var choosingMapArea: DesktopKitConnection.Part?
@@ -22,28 +28,39 @@ struct DesktopKitView: View {
 
     var body: some View {
         Form {
+            desktopDiscovery
             Section {
+                if let selectedKit {
+                    LabeledContent("Selected desktop kit", value: selectedKit.name)
+                        .accessibilityIdentifier("desktop-discovery-selected")
+                    Button("Use invitation address instead") { self.selectedKit = nil }
+                        .disabled(operation != nil)
+                }
                 TextField("Desktop invitation link", text: $address)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .privacySensitive()
+                    .accessibilityIdentifier("desktop-invitation")
+                    .focused($invitationFocused)
                 Button("Connect and copy files", action: connect)
                     .disabled(operation != nil || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
                     Button("Scan invitation QR code", systemImage: "qrcode.viewfinder") { showingScanner = true }
                         .disabled(operation != nil)
                 }
-                Button("Open desktop kit") {
-                    if let url = Self.localURL(from: address) {
-                        connection = DesktopConnection(url: url)
-                    } else {
-                        invalidAddress = true
+                if selectedKit == nil {
+                    Button("Open desktop kit") {
+                        if let url = Self.localURL(from: address) {
+                            connection = DesktopConnection(url: url)
+                        } else {
+                            invalidAddress = true
+                        }
                     }
+                    .disabled(operation != nil || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .disabled(operation != nil || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } footer: {
-                Text("On the computer running Tinfoil Kit, open Share with family. Scan its QR code or paste its invitation link while connected to the same Wi-Fi.")
+                Text("On the computer running Tinfoil Kit, open Share with family. Scan its QR code or paste the pairing link from the QR code while connected to the same Wi-Fi.")
             }
             if let catalog {
                 Section(catalog.name) {
@@ -70,7 +87,7 @@ struct DesktopKitView: View {
                     Button("Cancel", role: .cancel) { operation?.cancel() }
                 }
             }
-            if let message { Text(message) }
+            if let message { Text(message).accessibilityIdentifier("desktop-connection-message") }
         }
         .navigationTitle("Desktop kit")
         .alert("Check the invitation link", isPresented: $invalidAddress) {
@@ -99,7 +116,12 @@ struct DesktopKitView: View {
                 }
             }
         }
-        .onDisappear { operation?.cancel() }
+        .onAppear(perform: updateDiscovery)
+        .onChange(of: scenePhase) { updateDiscovery() }
+        .onDisappear {
+            discovery.stop()
+            operation?.cancel()
+        }
         .sheet(item: $connection) { connection in
             DesktopBrowser(url: connection.url)
                 .ignoresSafeArea()
@@ -112,16 +134,89 @@ struct DesktopKitView: View {
         }
     }
 
+    @ViewBuilder
+    private var desktopDiscovery: some View {
+        Section {
+            if findingKits {
+                switch discovery.state {
+                case .starting: ProgressView("Looking for desktop kits")
+                case .browsing where discovery.kits.isEmpty:
+                    Text("Looking for desktop kits on this network.").foregroundStyle(.secondary)
+                case .waiting: Text("Waiting for a local network.").foregroundStyle(.secondary)
+                case .permissionDenied:
+                    Text("Allow Local Network access for Tinfoil Kit in Settings to find desktop kits.")
+                        .foregroundStyle(.secondary)
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                case .failed:
+                    Text("Couldn’t search this network.").foregroundStyle(.secondary)
+                    Button("Search again") { discovery.start() }
+                case .idle, .browsing:
+                    EmptyView()
+                }
+                ForEach(discovery.kits) { kit in
+                    Button {
+                        selectedKit = kit
+                        message = nil
+                    } label: {
+                        Label(kit.name, systemImage: selectedKit?.id == kit.id ? "checkmark.circle" : "desktopcomputer")
+                    }
+                    .accessibilityIdentifier("desktop-discovery-kit")
+                    .accessibilityAddTraits(selectedKit?.id == kit.id ? .isSelected : [])
+                    .disabled(operation != nil)
+                }
+                Button("Stop searching") {
+                    findingKits = false
+                    selectedKit = nil
+                    discovery.stop()
+                }
+                .disabled(operation != nil)
+            } else {
+                Button("Find desktop kits", systemImage: "magnifyingglass") {
+                    findingKits = true
+                    updateDiscovery()
+                }
+                .accessibilityIdentifier("desktop-discovery-start")
+                .disabled(operation != nil)
+            }
+        } header: {
+            Text("Nearby desktop kits")
+        } footer: {
+            if findingKits {
+                Text("These names come from nearby computers. Use the kit’s pairing QR code to verify its identity.")
+            }
+        }
+    }
+
+    private func updateDiscovery() {
+        if scenePhase == .active && findingKits {
+            discovery.start()
+        } else {
+            discovery.stop()
+        }
+    }
+
     private func connect() {
         guard operation == nil else { return }
-        let link = address
+        invitationFocused = false
+        let invitation: DesktopKitConnection.Invitation
+        do {
+            invitation = try DesktopKitConnection.Invitation(address)
+        } catch {
+            message = error.localizedDescription
+            return
+        }
+        let selected = selectedKit
         kit = nil
         catalog = nil
         message = nil
         operation = Task {
             defer { operation = nil }
             do {
-                let connection = try await DesktopKitConnection.pair(link: link)
+                let resolvedAddress: URL? = if let selected { try await discovery.resolve(selected) } else { nil }
+                try Task.checkCancellation()
+                let connection = try await DesktopKitConnection.pair(invitation: invitation, discoveredAddress: resolvedAddress)
                 let files = try await connection.catalog()
                 try Task.checkCancellation()
                 kit = connection

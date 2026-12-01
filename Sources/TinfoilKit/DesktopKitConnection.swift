@@ -62,7 +62,7 @@ final class DesktopKitConnection: Sendable {
 
     enum ConnectionError: LocalizedError {
         case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch, insufficientStorage, copyInProgress
-        case mapRangesUnavailable
+        case mapRangesUnavailable, invalidDiscoveredAddress, unverifiedDesktop
 
         var errorDescription: String? {
             switch self {
@@ -75,6 +75,8 @@ final class DesktopKitConnection: Sendable {
             case .insufficientStorage: "Free up storage before copying this file."
             case .copyInProgress: "This file is already being copied."
             case .mapRangesUnavailable: "This desktop kit can’t verify individual map ranges. Reconnect after updating the desktop kit, or copy the full basemap."
+            case .invalidDiscoveredAddress: "This desktop kit did not advertise a usable local address."
+            case .unverifiedDesktop: "The desktop kit did not match the invitation. Use its current pairing QR code."
             }
         }
     }
@@ -96,7 +98,12 @@ final class DesktopKitConnection: Sendable {
     }
 
     static func pair(link: String, deviceName: String = "Tinfoil Kit for iPhone") async throws -> DesktopKitConnection {
-        let invitation = try Invitation(link)
+        try await pair(invitation: Invitation(link), deviceName: deviceName)
+    }
+
+    static func pair(invitation: Invitation, discoveredAddress: URL? = nil,
+                     deviceName: String = "Tinfoil Kit for iPhone") async throws -> DesktopKitConnection {
+        let origin = try invitation.pairingOrigin(discoveredAddress: discoveredAddress)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
@@ -104,11 +111,10 @@ final class DesktopKitConnection: Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 45
         configuration.allowsCellularAccess = false
-        let session = URLSession(configuration: configuration,
-                                 delegate: PinnedSession(host: invitation.host, pin: invitation.pin),
-                                 delegateQueue: nil)
+        let delegate = PinnedSession(host: origin.host, pin: invitation.pin)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         do {
-            var request = URLRequest(url: invitation.endpoint.appendingPathComponent("_kit/join"))
+            var request = URLRequest(url: origin.url.appendingPathComponent("_kit/join"))
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(
@@ -120,9 +126,10 @@ final class DesktopKitConnection: Sendable {
                   result.key.range(of: #"^tk_[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
                 throw ConnectionError.invalidResponse
             }
-            return DesktopKitConnection(endpoint: invitation.endpoint, key: result.key, session: session)
+            return DesktopKitConnection(endpoint: origin.url, key: result.key, session: session)
         } catch {
             session.invalidateAndCancel()
+            if delegate.rejectedServerTrust { throw ConnectionError.unverifiedDesktop }
             throw error
         }
     }
@@ -433,6 +440,19 @@ final class DesktopKitConnection: Sendable {
         let code: String
         let pin: Data
 
+        func pairingOrigin(discoveredAddress: URL?) throws -> (url: URL, host: String) {
+            guard let discoveredAddress else { return (endpoint, host) }
+            guard let parts = URLComponents(url: discoveredAddress, resolvingAgainstBaseURL: false),
+                  parts.scheme == "https", let advertisedHost = parts.host,
+                  Self.isLocalIPv4(advertisedHost, allowsLoopback: false),
+                  let port = parts.port, (1...65535).contains(port),
+                  parts.user == nil, parts.password == nil, parts.percentEncodedQuery == nil,
+                  parts.fragment == nil, parts.percentEncodedPath.isEmpty else {
+                throw ConnectionError.invalidDiscoveredAddress
+            }
+            return (discoveredAddress, advertisedHost)
+        }
+
         init(_ raw: String) throws {
             let link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard link.utf8.count <= 512, var parts = URLComponents(string: link),
@@ -461,15 +481,19 @@ final class DesktopKitConnection: Sendable {
             self.pin = pin
         }
 
-        private static func isLocalHost(_ host: String) -> Bool {
+        private static func isLocalIPv4(_ host: String, allowsLoopback: Bool = true) -> Bool {
             let fields = host.split(separator: ".", omittingEmptySubsequences: false)
             let octets = fields.compactMap { UInt8($0) }
-            if fields.count == 4, octets.count == 4 {
-                let first = octets[0], second = octets[1]
-                return first == 10 || first == 127 || (first == 172 && (16...31).contains(second))
-                    || (first == 192 && second == 168) || (first == 169 && second == 254)
-                    || (first == 100 && (64...127).contains(second))
-            }
+            guard fields.count == 4, octets.count == 4,
+                  zip(fields, octets).allSatisfy({ $0 == String($1) }) else { return false }
+            let first = octets[0], second = octets[1]
+            return first == 10 || (allowsLoopback && first == 127) || (first == 172 && (16...31).contains(second))
+                || (first == 192 && second == 168) || (first == 169 && second == 254)
+                || (first == 100 && (64...127).contains(second))
+        }
+
+        private static func isLocalHost(_ host: String) -> Bool {
+            if isLocalIPv4(host) { return true }
             let label = #"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"#
             guard host.range(of: "^\(label)(?:\\.\(label))*$", options: .regularExpression) != nil else { return false }
             let localSuffixes = [".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".fritz.box", ".ts.net"]
@@ -477,9 +501,13 @@ final class DesktopKitConnection: Sendable {
         }
     }
 
-    private final class PinnedSession: NSObject, URLSessionTaskDelegate {
+    private final class PinnedSession: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let host: String
         let pin: Data
+        private let trustLock = NSLock()
+        private var rejectedTrust = false
+
+        var rejectedServerTrust: Bool { trustLock.withLock { rejectedTrust } }
 
         init(host: String, pin: Data) {
             self.host = host
@@ -501,6 +529,7 @@ final class DesktopKitConnection: Sendable {
                   attributes[kSecAttrKeySizeInBits as String] as? Int == 256,
                   let encoded = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?,
                   encoded.count == 65, encoded.first == 4 else {
+                trustLock.withLock { rejectedTrust = true }
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
@@ -510,6 +539,7 @@ final class DesktopKitConnection: Sendable {
                                    0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D,
                                    0x03, 0x01, 0x07, 0x03, 0x42, 0x00]
             guard Data(SHA256.hash(data: Data(header) + encoded)) == pin else {
+                trustLock.withLock { rejectedTrust = true }
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
