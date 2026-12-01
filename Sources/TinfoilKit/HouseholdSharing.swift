@@ -97,7 +97,7 @@ struct HouseholdSharePage: Sendable {
 
     init(snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference] = [],
          directions: [HouseholdShareDirections] = [],
-         acceptsNotes: Bool = false, acceptsPins: Bool = false) {
+         acceptsNotes: Bool = false, acceptsPins: Bool = false, familyForm: HouseholdFamilyEditForm? = nil) {
         self.acceptsNotes = acceptsNotes
         self.acceptsPins = acceptsPins
         let sharedPlaces = [snapshot.home].compactMap { $0 } + snapshot.pins
@@ -120,8 +120,8 @@ struct HouseholdSharePage: Sendable {
         }
         let nonce = UUID().uuidString
         let submissions = acceptsNotes || acceptsPins
-        let proposalPolicy = submissions ? "; connect-src 'self'" : ""
-        contentSecurityPolicy = "\(Self.basePolicy); script-src 'nonce-\(nonce)'; form-action 'none'\(proposalPolicy)"
+        let requestPolicy = submissions || familyForm != nil ? "; connect-src 'self'" : ""
+        contentSecurityPolicy = "\(Self.basePolicy); script-src 'nonce-\(nonce)'; form-action 'none'\(requestPolicy)"
         let html = """
         <!doctype html>
         <html lang="en">
@@ -145,10 +145,12 @@ struct HouseholdSharePage: Sendable {
         \(waypointDownload == nil ? "" : Self.waypointLink)
         \(acceptsNotes ? Self.noteForm : "")
         \(acceptsPins ? Self.pinForm : "")
+        \(familyForm.map(HouseholdFamilyEditMarkup.html) ?? "")
         </main>
         <script nonce="\(nonce)">\(Self.searchScript)
         \(publicReferences.isEmpty ? "" : Self.sharedAskScript)
-        \(submissions ? Self.proposalScript : "")</script>
+        \(submissions ? Self.proposalScript : "")
+        \(familyForm == nil ? "" : HouseholdFamilyEditMarkup.script)</script>
         </html>
         """
         body = Data(html.utf8)
@@ -393,6 +395,11 @@ struct HouseholdSharePage: Sendable {
 
 /// Owns one in-memory share with separate guest credentials. All server state uses one queue.
 final class HouseholdShareServer: @unchecked Sendable {
+    struct FamilyEditing: Sendable {
+        let page: @MainActor @Sendable () -> HouseholdSharePage
+        let apply: @MainActor @Sendable (HouseholdFamilyEditRequest) -> HouseholdFamilyEditResult
+    }
+
     struct Guest: Identifiable, Sendable {
         let id: UUID
         let name: String
@@ -412,6 +419,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     private static let headerEnd = Data([13, 10, 13, 10])
     private static let householdPath = "/household"
     private static let guestCookie = "TFKHouseholdGuest"
+    private static let familyEditMarker = "x-tinfoil-family-edit"
     static let defaultLifetime: TimeInterval = 10 * 60
 
     private let queue = DispatchQueue(label: "org.tinfoilkit.household-share")
@@ -420,6 +428,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     private let event: @Sendable (Event) -> Void
     private var access = HouseholdShareAccess()
     private let page: HouseholdSharePage
+    private let familyEditing: FamilyEditing?
     private let lifetime: TimeInterval
     private let deadline: ContinuousClock.Instant
     private var connections: [UUID: NWConnection] = [:]
@@ -428,9 +437,11 @@ final class HouseholdShareServer: @unchecked Sendable {
     private var reviewingGuest: UUID?
 
     init(address: HouseholdShareAddress, page: HouseholdSharePage, lifetime: TimeInterval = defaultLifetime,
+         familyEditing: FamilyEditing? = nil,
          event: @escaping @Sendable (Event) -> Void) throws {
         self.address = address
         self.page = page
+        self.familyEditing = familyEditing
         self.event = event
         self.lifetime = lifetime
         self.deadline = ContinuousClock.now + .seconds(lifetime)
@@ -594,7 +605,7 @@ final class HouseholdShareServer: @unchecked Sendable {
         connectionGuests[id] = guest
         if target.count == 2 {
             if (request[0] == "GET" || request[0] == "HEAD"), target[1] == HouseholdSharePage.waypointQuery,
-               let waypoints = page.waypointDownload {
+               let waypoints = currentPage().waypointDownload {
                 send(connection, id: id, data: response(
                     status: "200 OK", type: "application/gpx+xml", body: waypoints,
                     headOnly: request[0] == "HEAD", attachment: "household-waypoints.gpx"
@@ -605,17 +616,55 @@ final class HouseholdShareServer: @unchecked Sendable {
             return
         }
         if request[0] == "GET" || request[0] == "HEAD" {
+            let page = currentPage()
             send(connection, id: id, data: response(
                 status: "200 OK", type: "text/html; charset=utf-8", body: page.body,
                 headOnly: request[0] == "HEAD", contentSecurityPolicy: page.contentSecurityPolicy
             ))
+        } else if request[0] == "POST", sameOrigin, let length = HouseholdNoteProposal.bodyLength(
+            headers: headers, marker: Self.familyEditMarker, contentType: "application/json",
+            maximumBytes: HouseholdFamilyEditRequest.maximumBodyBytes
+        ) {
+            receiveBody(connection, id: id, body: initialBody, length: length, complete: complete) { [self] body in
+                applyFamilyEdit(connection, id: id, body: body)
+            }
         } else if request[0] == "POST", sameOrigin, let kind = HouseholdGuestProposal.Kind.permitted(
             headers: headers, acceptsNotes: page.acceptsNotes, acceptsPins: page.acceptsPins),
                   let length = HouseholdNoteProposal.bodyLength(headers: headers, marker: kind.marker) {
-            receiveProposal(connection, id: id, kind: kind, body: initialBody, length: length, complete: complete)
+            receiveBody(connection, id: id, body: initialBody, length: length, complete: complete) { [self] body in
+                applyProposal(connection, id: id, guest: guest, kind: kind, body: body)
+            }
         } else {
             send(connection, id: id, text: "Not found", status: "404 Not Found")
         }
+    }
+
+    private func currentPage() -> HouseholdSharePage {
+        guard let familyEditing else { return page }
+        return DispatchQueue.main.sync { familyEditing.page() }
+    }
+
+    private func applyFamilyEdit(_ connection: NWConnection, id: UUID, body: Data) {
+        guard let familyEditing else {
+            send(connection, id: id, text: "Editing is off", status: "403 Forbidden")
+            return
+        }
+        guard let edit = try? JSONDecoder().decode(HouseholdFamilyEditRequest.self, from: body) else {
+            send(connection, id: id, text: "Invalid edit", status: "400 Bad Request")
+            return
+        }
+        // The server queue keeps revocation ordered relative to the store's main-actor transaction.
+        let result = DispatchQueue.main.sync {
+            ContinuousClock.now < deadline ? familyEditing.apply(edit) : .denied
+        }
+        let reply: (String, String) = switch result {
+        case .saved: ("Saved", "200 OK")
+        case .conflict: ("Get the latest copy before editing again", "409 Conflict")
+        case .denied: ("Editing is off or this information is outside the share", "403 Forbidden")
+        case .invalid: ("Invalid edit", "400 Bad Request")
+        case .storage: ("The host could not save this edit", "503 Service Unavailable")
+        }
+        send(connection, id: id, text: reply.0, status: reply.1)
     }
 
     private func handleInvitation(_ connection: NWConnection, id: UUID, path: String, method: Substring, canJoin: Bool) {
@@ -663,31 +712,36 @@ final class HouseholdShareServer: @unchecked Sendable {
         return access.guestID(for: credentials[0])
     }
 
-    private func receiveProposal(_ connection: NWConnection, id: UUID, kind: HouseholdGuestProposal.Kind, body: Data,
-                                 length: Int, complete: Bool) {
-        guard !closed, ContinuousClock.now < deadline, let guest = connectionGuests[id] else { close(id); return }
+    private func receiveBody(_ connection: NWConnection, id: UUID, body: Data, length: Int, complete: Bool,
+                             then action: @escaping @Sendable (Data) -> Void) {
+        guard !closed, ContinuousClock.now < deadline, connectionGuests[id] != nil else { close(id); return }
         if body.count == length {
-            guard let proposal = kind.parse(body) else {
-                send(connection, id: id, text: "Invalid submission", status: "400 Bad Request")
-                return
-            }
-            guard reviewingGuest == nil else {
-                send(connection, id: id, text: "A submission is awaiting review", status: "409 Conflict")
-                return
-            }
-            reviewingGuest = guest
-            event(.proposal(guest, proposal))
-            send(connection, id: id, text: "Sent for review", status: "202 Accepted")
+            action(body)
         } else if body.count < length, !complete {
-            connection.receive(minimumIncompleteLength: 1, maximumLength: length - body.count) {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: min(65_536, length - body.count)) {
                 [weak self] data, _, complete, error in
                 guard let self, self.connections[id] != nil else { return }
-                self.receiveProposal(connection, id: id, kind: kind, body: body + (data ?? Data()), length: length,
-                                     complete: complete || error != nil)
+                self.receiveBody(connection, id: id, body: body + (data ?? Data()), length: length,
+                                 complete: complete || error != nil, then: action)
             }
         } else {
             send(connection, id: id, text: "Incomplete submission", status: "400 Bad Request")
         }
+    }
+
+    private func applyProposal(_ connection: NWConnection, id: UUID, guest: UUID,
+                               kind: HouseholdGuestProposal.Kind, body: Data) {
+        guard let proposal = kind.parse(body) else {
+            send(connection, id: id, text: "Invalid submission", status: "400 Bad Request")
+            return
+        }
+        guard reviewingGuest == nil else {
+            send(connection, id: id, text: "A submission is awaiting review", status: "409 Conflict")
+            return
+        }
+        reviewingGuest = guest
+        event(.proposal(guest, proposal))
+        send(connection, id: id, text: "Sent for review", status: "202 Accepted")
     }
 
     private func send(_ connection: NWConnection, id: UUID, text: String, status: String) {
@@ -695,6 +749,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     }
 
     private func send(_ connection: NWConnection, id: UUID, data: Data) {
+        guard !closed, ContinuousClock.now < deadline else { close(id); return }
         connection.send(content: data, completion: .contentProcessed { [weak self] _ in self?.close(id) })
     }
 

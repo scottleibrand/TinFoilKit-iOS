@@ -3,15 +3,17 @@ import Foundation
 enum HouseholdNoteProposal {
     static let maximumBodyBytes = 8_192
 
-    static func bodyLength(headers: [String: [String]], marker: String = "x-tinfoil-guest-note") -> Int? {
+    static func bodyLength(headers: [String: [String]], marker: String = "x-tinfoil-guest-note",
+                           contentType: String = "application/x-www-form-urlencoded",
+                           maximumBytes: Int = maximumBodyBytes) -> Int? {
         // A browser must send the custom marker. An ordinary cross-site form can't add it.
         guard headers[marker] == ["1"], headers["transfer-encoding"] == nil,
               let lengths = headers["content-length"], lengths.count == 1, let length = lengths.first,
               !length.isEmpty, length.utf8.allSatisfy({ (48...57).contains($0) }),
-              let count = Int(length), (1...maximumBodyBytes).contains(count),
+              let count = Int(length), (1...maximumBytes).contains(count),
               let types = headers["content-type"], types.count == 1,
               types[0].split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
-                == "application/x-www-form-urlencoded" else { return nil }
+                == contentType else { return nil }
         return count
     }
 
