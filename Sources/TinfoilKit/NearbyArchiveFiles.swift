@@ -65,7 +65,7 @@ actor NearbyArchiveFiles {
         let available = try availableBytes ?? directory.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]
         ).volumeAvailableCapacityForImportantUsage
-        // Content moves to its destination after verification. ZIM archives also need room for indexing.
+        // ZIM archives need room for indexing. Routing packs need room to unpack their graphs.
         let indexBytes = reservesIndexSpace ? Int64(byteCount) : 0
         guard let available, available >= Self.storageMargin,
               indexBytes <= available - Self.storageMargin,
@@ -163,16 +163,34 @@ actor NearbyArchiveFiles {
 /// Reads a catalog-authorized local archive one bounded chunk at a time.
 actor NearbyArchiveReader {
     private let input: FileHandle
+    private var prefix: Data.SubSequence
     private var remaining: UInt64
 
-    init(file: URL, byteCount: UInt64, offset: UInt64) throws {
+    init(file: URL, byteCount: UInt64, offset: UInt64, prefix: Data = Data(),
+         verifying sha256: String? = nil) throws {
         guard offset < byteCount else { throw NearbyArchiveFiles.TransferError.invalidOffset }
-        guard try NearbyArchiveFiles.size(of: file) == byteCount else {
+        let prefixCount = UInt64(prefix.count)
+        guard prefixCount <= byteCount, try NearbyArchiveFiles.size(of: file) == byteCount - prefixCount else {
             throw NearbyArchiveFiles.TransferError.invalidFile
         }
         let input = try FileHandle(forReadingFrom: file)
-        try input.seek(toOffset: offset)
+        if let sha256 {
+            var hash = SHA256()
+            hash.update(data: prefix)
+            var size = prefixCount
+            while let bytes = try input.read(upToCount: NearbyArchiveFiles.chunkBytes), !bytes.isEmpty {
+                try Task.checkCancellation()
+                size += UInt64(bytes.count)
+                guard size <= byteCount else { throw NearbyArchiveFiles.TransferError.invalidFile }
+                hash.update(data: bytes)
+            }
+            guard size == byteCount, hash.finalize().map({ String(format: "%02x", $0) }).joined() == sha256 else {
+                throw NearbyArchiveFiles.TransferError.checksumMismatch
+            }
+        }
+        try input.seek(toOffset: offset > prefixCount ? offset - prefixCount : 0)
         self.input = input
+        self.prefix = prefix.dropFirst(Int(min(offset, prefixCount)))
         remaining = byteCount - offset
     }
 
@@ -180,8 +198,15 @@ actor NearbyArchiveReader {
         try Task.checkCancellation()
         guard remaining > 0 else { return nil }
         let count = Int(min(remaining, UInt64(NearbyArchiveFiles.chunkBytes)))
-        guard let data = try input.read(upToCount: count), !data.isEmpty else {
-            throw NearbyArchiveFiles.TransferError.incomplete
+        let data: Data
+        if !prefix.isEmpty {
+            data = Data(prefix.prefix(count))
+            prefix = prefix.dropFirst(data.count)
+        } else {
+            guard let bytes = try input.read(upToCount: count), !bytes.isEmpty else {
+                throw NearbyArchiveFiles.TransferError.incomplete
+            }
+            data = bytes
         }
         remaining -= UInt64(data.count)
         return data

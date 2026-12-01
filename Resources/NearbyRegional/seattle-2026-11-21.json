@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-2026-11-21/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -122.005,
+        "north": 47.831,
+        "south": 47.394,
+        "west": -122.462
+      },
+      "byteCount": 56567765,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "3a9e7dac357d28b9afbe41a778b5f365d9787f2fedcc29192398244b01dfdb53",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-2026-11-21/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 125927424,
+      "filename": "places.sqlite",
+      "sha256": "44ebee493a1910e09a4aadfa1bcfb49b6b04008829c7faff22bd16e435aed965",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-2026-11-21/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 135844537,
+      "filename": "routing.tfkroute",
+      "sha256": "48e6bd79b1ec0b35d112f8d1e90b2babbdc06c8710ebafccc05ad2ea5ec76dde",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-seattle-2026-11-21/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -122.005,
+    "north": 47.831,
+    "south": 47.394,
+    "west": -122.462
+  },
+  "dataVersion": "2026-11-21T00:00:00Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "Seattle area",
+  "schemaVersion": 2,
+  "source": "https://download.bbbike.org/osm/bbbike/Seattle/Seattle.osm.pbf",
+  "sourceSHA256": "f3a6581e68bca74d2d1951c557eadda953dc32be94d5463bfe91c637944ad994"
+}

@@ -12,6 +12,9 @@ targets:
       - Sources/TinfoilKit
       - path: Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: Resources/NearbyRegional
+        type: folder
+        buildPhase: resources
       - path: .build/lightweight/map-assets
         type: folder
         buildPhase: resources

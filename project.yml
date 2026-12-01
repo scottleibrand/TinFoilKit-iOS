@@ -31,6 +31,9 @@ targets:
       - Sources/TinfoilKit
       - path: Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: Resources/NearbyRegional
+        type: folder
+        buildPhase: resources
       - path: Resources/NearbyPublic/household-check-in-v1.txt
         buildPhase: resources
       - path: Resources/NearbyPublic/neighborhood-status-log-v1.txt
