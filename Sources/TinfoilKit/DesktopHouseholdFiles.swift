@@ -10,6 +10,50 @@ enum DesktopHouseholdFiles {
     static let maxNotesBytes = maxNotes * 4 + utf8BOM.count
     // A desktop file can hold 1,000 pins, each with 5,000 scalars and up to 12 JSON bytes per scalar.
     static let maxPlacesBytes = 64 * 1_024 * 1_024
+    // JSON can escape each scalar with up to 12 bytes, plus the response envelope.
+    static let maxSharedNotesBytes = maxNotes * 12 + 4_096
+
+    struct SharedCopy: Sendable {
+        let before: HouseholdSnapshot
+        let notes: String?
+        let home: HouseholdPlace?
+        let pins: [HouseholdPlace]
+
+        init(notesResponse: Data, placesResponse: Data, current: HouseholdSnapshot) throws {
+            let sharedNotes: Notes
+            do {
+                sharedNotes = try JSONDecoder().decode(Notes.self, from: notesResponse)
+            } catch {
+                throw FileError.invalidNotes
+            }
+            let imported = try DesktopHouseholdFiles.applying(
+                notes: Data(sharedNotes.text.utf8), places: placesResponse, to: current
+            )
+            before = current
+            notes = !imported.notes.isEmpty && imported.notes != current.notes ? imported.notes : nil
+            home = imported.home != current.home ? imported.home : nil
+            let currentPins = Dictionary(uniqueKeysWithValues: current.pins.map { ($0.id, $0) })
+            pins = imported.pins.filter { currentPins[$0.id] != $0 }
+        }
+
+        var hasChanges: Bool { notes != nil || home != nil || !pins.isEmpty }
+
+        func applying(notes includeNotes: Bool, home includeHome: Bool, pins includePins: Bool) -> HouseholdSnapshot {
+            var result = before
+            if includeNotes, let notes { result.notes = notes }
+            if includeHome, let home { result.home = home }
+            if includePins {
+                let updates = Dictionary(uniqueKeysWithValues: pins.map { ($0.id, $0) })
+                let existing = Set(before.pins.map(\.id))
+                result.pins = before.pins.map { updates[$0.id] ?? $0 } + pins.filter { !existing.contains($0.id) }
+            }
+            return result
+        }
+    }
+
+    private struct Notes: Decodable {
+        let text: String
+    }
 
     static func applying(notes: Data? = nil, places: Data? = nil, to snapshot: HouseholdSnapshot) throws -> HouseholdSnapshot {
         var result = snapshot

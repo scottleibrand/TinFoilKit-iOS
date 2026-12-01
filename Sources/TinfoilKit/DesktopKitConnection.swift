@@ -151,6 +151,14 @@ final class DesktopKitConnection: Sendable {
         return Catalog(name: decoded.name, books: books, map: map)
     }
 
+    func householdCopy(current: HouseholdSnapshot) async throws -> DesktopHouseholdFiles.SharedCopy {
+        async let notes = Self.read(request("data/notes"), through: session,
+                                    limit: DesktopHouseholdFiles.maxSharedNotesBytes)
+        async let places = Self.read(request("data/places"), through: session,
+                                     limit: DesktopHouseholdFiles.maxPlacesBytes)
+        return try await DesktopHouseholdFiles.SharedCopy(notesResponse: notes, placesResponse: places, current: current)
+    }
+
     func download(
         _ asset: Asset, to destination: URL, progress: (@Sendable (Int64, Int64) -> Void)? = nil
     ) async throws {
