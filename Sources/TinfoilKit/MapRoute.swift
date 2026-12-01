@@ -35,7 +35,7 @@ struct MapRouteDraft {
 }
 
 struct MapRoute: Sendable {
-    struct Point: Codable, Sendable {
+    struct Point: Codable, Equatable, Sendable {
         let latitude: Double
         let longitude: Double
         var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }

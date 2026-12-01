@@ -63,6 +63,8 @@ struct OfflineMapView: View {
     @State private var downloadingRegionalBundle = false
     @State private var showingMapDownloads = false
     @State private var showingMapLegend = false
+    @State private var showingBasemapCoverage = false
+    @State private var basemapCoverage: BasemapTileCoverage?
     @State private var showingWSDOTClosures = false
     @State private var wsdotRouteResult: WSDOTRouteResult?
 
@@ -288,6 +290,7 @@ struct OfflineMapView: View {
                 }
             }
             .task(id: wsdotRouteKey) { await matchWSDOTClosures() }
+            .task(id: showingBasemapCoverage ? style?.id : nil) { await loadBasemapCoverage() }
             .task(id: routeRequest?.id) {
                 if let routeRequest { await calculate(routeRequest) }
             }
@@ -307,6 +310,7 @@ struct OfflineMapView: View {
                     marker: marker,
                     route: route,
                     closureSnapshot: wsdotClosures.enabled ? wsdotClosures.snapshot : nil,
+                    basemapCoverage: basemapCoverage,
                     savedPlaces: savedPlaces,
                     tileRevision: exploration.revision,
                     onViewport: { viewport, position in
@@ -356,6 +360,15 @@ struct OfflineMapView: View {
                         }
                         .font(.caption)
                         .frame(height: 20)
+                        if showingBasemapCoverage, map != nil {
+                            if let coverage = basemapCoverage {
+                                Text(coverage.lines.isEmpty ? "No installed tiles at zoom \(coverage.zoom)" :
+                                     "Installed basemap coverage · zoom \(coverage.zoom)")
+                                    .font(.caption)
+                            } else {
+                                ProgressView("Checking basemap coverage").controlSize(.small)
+                            }
+                        }
                         importProgress
                         if let routeRequest {
                             ProgressView("Finding \(routeRequest.mode.title.lowercased()) route")
@@ -444,6 +457,12 @@ struct OfflineMapView: View {
                 Menu {
                     Button("Map downloads", systemImage: "arrow.down.circle") { showingMapDownloads = true }
                     Button("Map symbols", systemImage: "map") { showingMapLegend = true }
+                    Button(showingBasemapCoverage ? "Hide basemap coverage" : "Show basemap coverage",
+                           systemImage: "square.dashed") {
+                        showingBasemapCoverage.toggle()
+                        if !showingBasemapCoverage { basemapCoverage = nil }
+                    }
+                    .disabled(map == nil)
                     Button("WSDOT road closures", systemImage: "exclamationmark.triangle") { showingWSDOTClosures = true }
                     Button("Installed basemaps", systemImage: "map") { showingBasemaps = true }
                     Button("Installed place data", systemImage: "list.bullet") { showingPlaceRegions = true }
@@ -637,12 +656,28 @@ struct OfflineMapView: View {
         let initialMarker = style == nil ? marker : nil
         let initialSelection = style == nil ? selectedPlace : nil
         self.map = map
+        basemapCoverage = nil
+        if map == nil { showingBasemapCoverage = false }
         style = OfflineMapStyle(seed: map, downloadedTiles: ExploredMapTiles.directory)
         viewport = nil
         marker = initialMarker
         selectedPlace = initialSelection
         route = nil
         routeRequest = nil
+    }
+
+    private func loadBasemapCoverage() async {
+        guard showingBasemapCoverage, let map else { return }
+        let styleID = style?.id
+        do {
+            let coverage = try await BasemapTileCoverage.read(for: map)
+            try Task.checkCancellation()
+            if showingBasemapCoverage, style?.id == styleID { basemapCoverage = coverage }
+        } catch {
+            guard !Task.isCancelled, showingBasemapCoverage, style?.id == styleID else { return }
+            showingBasemapCoverage = false
+            errorMessage = error.localizedDescription
+        }
     }
 
     private var mapTitle: String {
@@ -834,6 +869,7 @@ private struct MapSurface: UIViewRepresentable {
     let marker: MapMarker?
     let route: DisplayedRoute?
     let closureSnapshot: WSDOTClosureSnapshot?
+    let basemapCoverage: BasemapTileCoverage?
     let savedPlaces: [HouseholdPlace]
     let tileRevision: Int
     let onViewport: (MapViewport, MapPosition) -> Void
@@ -842,7 +878,7 @@ private struct MapSurface: UIViewRepresentable {
     let onError: (Error) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(tileRevision: tileRevision, closureSnapshot: closureSnapshot,
+        Coordinator(tileRevision: tileRevision, closureSnapshot: closureSnapshot, basemapCoverage: basemapCoverage,
                     onViewport: onViewport, onHold: onHold, onServiceTap: onServiceTap, onError: onError)
     }
 
@@ -887,6 +923,7 @@ private struct MapSurface: UIViewRepresentable {
             } catch { DispatchQueue.main.async { onError(error) } }
         }
         coordinator.updateClosureSnapshot(closureSnapshot, in: viewer.style)
+        coordinator.updateBasemapCoverage(basemapCoverage, in: viewer.style)
         if coordinator.savedPlaces != savedPlaces {
             viewer.removeAnnotations(coordinator.savedAnnotations)
             coordinator.savedPlaces = savedPlaces
@@ -933,6 +970,7 @@ private struct MapSurface: UIViewRepresentable {
         var tileRevision: Int
         private var publishedViewport = false
         private var closureSnapshot: WSDOTClosureSnapshot?
+        private var basemapCoverage: BasemapTileCoverage?
         private var styleIsLoaded = false
         private static let closureSourceID = "tfk-wsdot-closures-source"
         private static let closureLayerID = "tfk-wsdot-closures-lines"
@@ -943,13 +981,14 @@ private struct MapSurface: UIViewRepresentable {
         var savedPlaces: [HouseholdPlace] = []
         var savedAnnotations: [MLNPointAnnotation] = []
 
-        init(tileRevision: Int, closureSnapshot: WSDOTClosureSnapshot?,
+        init(tileRevision: Int, closureSnapshot: WSDOTClosureSnapshot?, basemapCoverage: BasemapTileCoverage?,
              onViewport: @escaping (MapViewport, MapPosition) -> Void,
              onHold: @escaping (CLLocationCoordinate2D) -> Void,
              onServiceTap: @escaping (MapPlace) -> Void,
              onError: @escaping (Error) -> Void) {
             self.tileRevision = tileRevision
             self.closureSnapshot = closureSnapshot
+            self.basemapCoverage = basemapCoverage
             self.onViewport = onViewport
             self.onHold = onHold
             self.onServiceTap = onServiceTap
@@ -985,6 +1024,7 @@ private struct MapSurface: UIViewRepresentable {
             OfflineServiceIcons.install(in: style)
             styleIsLoaded = true
             applyClosureOverlay(to: style)
+            MapBasemapCoverageOverlay.apply(basemapCoverage, to: style)
             publishViewport(mapView)
         }
 
@@ -1001,6 +1041,12 @@ private struct MapSurface: UIViewRepresentable {
             let priorClosures = closureSnapshot?.closures
             closureSnapshot = snapshot
             if styleIsLoaded, priorClosures != snapshot?.closures, let style { applyClosureOverlay(to: style) }
+        }
+
+        func updateBasemapCoverage(_ coverage: BasemapTileCoverage?, in style: MLNStyle?) {
+            guard basemapCoverage != coverage else { return }
+            basemapCoverage = coverage
+            if styleIsLoaded, let style { MapBasemapCoverageOverlay.apply(coverage, to: style) }
         }
 
         private func applyClosureOverlay(to style: MLNStyle) {

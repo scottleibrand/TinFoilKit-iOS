@@ -64,7 +64,7 @@ Open **Map → + → Map downloads** to limit automatic downloads to Wi-Fi or tu
 
 Zoom in to see service symbols from saved tiles. **Map → + → Map symbols** shows the legend for medical care, pharmacies, police, fire stations, fuel, charging, groceries, drinking water, mapped shelters, and restrooms. Tap a symbol to open location actions and directions where offline routing is available. Shelter markers describe mapped structures. Look to local authorities for current emergency shelter status.
 
-Use **Map → + → Import map tiles** to add a regional PMTiles basemap from Files. **Installed basemaps** shows each map’s coverage and lets you switch between regions offline. Swipe a standalone basemap to remove it.
+Use **Map → + → Import map tiles** to add a regional PMTiles basemap from Files. Open **Installed basemaps** to switch maps or swipe to remove a standalone basemap. Tap **Show basemap coverage** to trace the active basemap’s stored tiles on the map. Large archives can show a lower overview zoom, indicated below the map. **Offline readiness** checks whether the active basemap has its most detailed tile at your saved Home.
 
 Use **Map → + → Import regional bundle** and select a folder containing `manifest.json`, `places.sqlite`, and `routing.tfkroute`. A version 2 bundle also contains `basemap.pmtiles`. The app verifies and installs the files together and selects a basemap included in the bundle. Use **Installed regional bundles** to see the editions and sources or remove the bundle. You can still import a basemap separately for a version 1 bundle. [Regional bundle builder](Scripts/routing/README.md#regional-catalog-bundle)
 
