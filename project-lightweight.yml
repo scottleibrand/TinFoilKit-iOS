@@ -1,8 +1,13 @@
 include:
   - project.yml
 name: TinfoilKitLightweight
+packages:REPLACE:
+  SwiftSoup:
+    url: https://github.com/scinfu/SwiftSoup.git
+    exactVersion: 2.14.4
 targets:
   TinfoilKit:
+    templates:REPLACE: []
     sources:REPLACE:
       - Sources/TinfoilKit
       - path: Resources/PrivacyInfo.xcprivacy

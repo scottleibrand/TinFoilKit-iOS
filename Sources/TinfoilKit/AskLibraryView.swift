@@ -28,6 +28,8 @@ struct AskLibraryView: View {
     @State private var savedWebSources: [OnlineAskSavedSource] = []
     @State private var showingSavedSources = false
     @State private var showingOfflineChat = false
+    @State private var showingOfflineModel = false
+    @ObservedObject private var offlineModel = OfflineModelStore.shared
     @State private var evidence: [AskEvidence] = []
     @State private var cited: AskEvidence?
     @State private var onlineSheet: OnlineSheet?
@@ -37,7 +39,10 @@ struct AskLibraryView: View {
     @State private var homeRoutes: [HomeDestination] = []
 
     private var currentQuestion: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var modelEnabled: Bool { useModel && LibraryAnswer.isAvailable }
+    private var modelAvailable: Bool {
+        LibraryAnswer.appleModelAvailable || (DownloadedLanguageModel.isSupported && offlineModel.installedURL != nil)
+    }
+    private var modelEnabled: Bool { useModel && modelAvailable }
     private var householdNotes: String {
         household.snapshot.notes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -148,9 +153,12 @@ struct AskLibraryView: View {
                             serviceAreaFocused = false
                             showingOfflineChat = true
                         }
+                        if DownloadedLanguageModel.isSupported {
+                            Button("Offline model", systemImage: "arrow.down.circle") { showingOfflineModel = true }
+                        }
                         Button("Online providers", systemImage: "key") { onlineSheet = OnlineSheet(question: nil) }
                         Button("Saved web sources", systemImage: "doc.text") { showingSavedSources = true }
-                        if LibraryAnswer.isAvailable {
+                        if modelAvailable {
                             Toggle("Use on-device model in Ask", isOn: $useModel)
                         }
                     } label: {
@@ -179,6 +187,7 @@ struct AskLibraryView: View {
                 }
             }
             .sheet(isPresented: $showingOfflineChat) { OfflineChatView() }
+            .sheet(isPresented: $showingOfflineModel) { OfflineModelSheet(store: offlineModel) }
             .sheet(item: $cited) { reference in
                 NavigationStack {
                     evidenceDestination(reference)

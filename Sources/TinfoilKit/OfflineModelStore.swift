@@ -1,0 +1,227 @@
+import Combine
+import Foundation
+
+struct OfflineModelArtifact: Sendable {
+    static let gemma = OfflineModelArtifact(
+        name: "Gemma 4 E2B",
+        download: RegionalBundleManifest.Asset(
+            filename: "gemma-4-E2B-it.litertlm",
+            url: URL(string: "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm")!,
+            byteCount: 2_588_147_712,
+            sha256: "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
+        ),
+        modelCard: URL(string: "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/README.md")!
+    )
+
+    let name: String
+    let download: RegionalBundleManifest.Asset
+    let modelCard: URL
+}
+
+@MainActor
+final class OfflineModelStore: ObservableObject {
+    enum Status: Equatable {
+        case available
+        case downloading(Int64)
+        case pausing
+        case paused
+        case verifying
+        case installed
+        case failed(String)
+    }
+
+    static let shared = OfflineModelStore(
+        directory: URL.applicationSupportDirectory.appendingPathComponent("OfflineModel", isDirectory: true)
+    )
+
+    @Published private(set) var installedURL: URL?
+    @Published private(set) var status: Status
+    let artifact: OfflineModelArtifact
+
+    private let files: OfflineModelFiles
+    private var operation: Task<Void, Never>?
+    private var transferID: UUID?
+
+    init(directory: URL, artifact: OfflineModelArtifact = .gemma) {
+        self.artifact = artifact
+        let files = OfflineModelFiles(directory: directory, artifact: artifact)
+        self.files = files
+        let installed = files.verifiedInstalledURL()
+        installedURL = installed
+        status = if installed != nil { .installed } else { files.hasPartial ? .paused : .available }
+    }
+
+    var hasPartialDownload: Bool { files.hasPartial }
+
+    func download(cellular: Bool = false) {
+        guard operation == nil, installedURL == nil else { return }
+        let id = UUID()
+        transferID = id
+        status = .downloading(0)
+        operation = Task { [weak self, files] in
+            do {
+                let url = try await files.install(cellular: cellular) { [weak self] progress in
+                    Task { @MainActor in self?.report(progress, for: id) }
+                }
+                self?.installedURL = url
+                self?.status = .installed
+            } catch is CancellationError {
+                self?.status = files.hasPartial ? .paused : .available
+            } catch {
+                self?.status = .failed(error.localizedDescription)
+            }
+            self?.transferID = nil
+            self?.operation = nil
+        }
+    }
+
+    func pause() {
+        guard case .downloading = status else { return }
+        status = .pausing
+        operation?.cancel()
+    }
+
+    func discardPartialDownload() {
+        guard operation == nil, installedURL == nil else { return }
+        do {
+            try files.discardPartialDownload()
+            status = .available
+        } catch {
+            status = .failed(error.localizedDescription)
+        }
+    }
+
+    func remove() {
+        guard operation == nil, installedURL != nil else { return }
+        do {
+            try files.removeInstalledModel()
+            installedURL = nil
+            status = .available
+        } catch {
+            installedURL = files.verifiedInstalledURL()
+            status = .failed(error.localizedDescription)
+        }
+    }
+
+    private func report(_ progress: OfflineModelFiles.Progress, for id: UUID) {
+        guard transferID == id, case .downloading = status else { return }
+        switch progress {
+        case .downloading(let bytes): status = .downloading(bytes)
+        case .verifying: status = .verifying
+        }
+    }
+}
+
+struct OfflineModelFiles: Sendable {
+    enum Progress: Sendable {
+        case downloading(Int64)
+        case verifying
+    }
+
+    private struct Receipt: Codable {
+        let digest: String
+        let byteCount: Int64
+        let modified: Date
+    }
+
+    private enum InstallError: LocalizedError {
+        case storage, checksum
+
+        var errorDescription: String? {
+            switch self {
+            case .storage: "Free some device storage for the offline model and try again."
+            case .checksum: "The model did not match the publisher’s checksum. Download it again."
+            }
+        }
+    }
+
+    let directory: URL
+    let artifact: OfflineModelArtifact
+    private var installed: URL { directory.appendingPathComponent("Installed", isDirectory: true) }
+    private var staging: URL { directory.appendingPathComponent("Download", isDirectory: true) }
+    private var model: URL { installed.appendingPathComponent(artifact.download.filename) }
+
+    var partial: RegionalDownloadState.Asset {
+        RegionalDownloadState.Asset(
+            file: staging.appendingPathComponent(artifact.download.filename),
+            manifestSHA256: artifact.download.sha256,
+            expected: artifact.download
+        )
+    }
+
+    var hasPartial: Bool { (RegionalDownloadState.regularSize(partial.file) ?? 0) > 0 }
+
+    func prepare() throws {
+        try RegionalDownloadState(directory: directory).prepare()
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    }
+
+    func verifiedInstalledURL() -> URL? {
+        let receiptFile = installed.appendingPathComponent("verified.json")
+        guard let size = RegionalDownloadState.regularSize(receiptFile), (1...1024).contains(size),
+              let data = try? Data(contentsOf: receiptFile),
+              let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+              let current = identity(of: model), receipt.digest == current.digest,
+              receipt.byteCount == current.byteCount, receipt.modified == current.modified else { return nil }
+        return model
+    }
+
+    func install(cellular: Bool, progress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
+        if let installed = verifiedInstalledURL() { return installed }
+        try prepare()
+        // An invalid or superseded installation occupies the space needed by the replacement.
+        try removeInstalledModel()
+
+        let download = partial
+        if RegionalDownloadState.regularSize(download.file) != artifact.download.byteCount {
+            let resume = try download.resume()
+            if resume == nil { try download.reset() }
+            let remaining = artifact.download.byteCount - (resume?.offset ?? 0)
+            let available = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage
+            if let available, available < remaining { throw InstallError.storage }
+
+            progress(.downloading(resume?.offset ?? 0))
+            let outcome = await RegionalBundleTransfer.receive(
+                artifact.download.url, to: download.file, limit: artifact.download.byteCount,
+                size: artifact.download.byteCount, cellular: cellular, resume: resume, checkpoint: download
+            ) { bytes in
+                progress(.downloading(bytes))
+            }
+            try Task.checkCancellation()
+            if let error = outcome.error { throw error }
+        }
+
+        progress(.verifying)
+        guard let receipt = identity(of: download.file), try download.verified(),
+              identity(of: download.file)?.modified == receipt.modified else {
+            try discardPartialDownload()
+            throw InstallError.checksum
+        }
+        try Task.checkCancellation()
+        try download.forgetCheckpoint()
+        let marker = staging.appendingPathComponent("verified.json")
+        try JSONEncoder().encode(receipt).write(to: marker, options: .atomic)
+        // The model and receipt become visible together in a single rename on this volume.
+        try FileManager.default.moveItem(at: staging, to: installed)
+        return model
+    }
+
+    func discardPartialDownload() throws { try removeIfPresent(staging) }
+
+    func removeInstalledModel() throws { try removeIfPresent(installed) }
+
+    private func identity(of file: URL) -> Receipt? {
+        let url = URL(fileURLWithPath: file.path)
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey]
+        guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true,
+              values.isSymbolicLink == false, values.fileSize.map(Int64.init) == artifact.download.byteCount,
+              let modified = values.contentModificationDate else { return nil }
+        return Receipt(digest: artifact.download.sha256, byteCount: artifact.download.byteCount, modified: modified)
+    }
+
+    private func removeIfPresent(_ url: URL) throws {
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {}
+    }
+}

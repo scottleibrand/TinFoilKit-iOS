@@ -18,9 +18,11 @@ To copy directly from a desktop kit on the same Wi-Fi, open **Share with family*
 
 Press and hold an installed archive in Library to verify its checksum or remove it. Catalog packs use the publisher’s SHA-256 checksum. Other ZIM imports use the archive’s embedded checksum to check for corruption. Catalog packs also support repair and updates. Repair replaces a same-edition copy after checksum verification. An update keeps the earlier edition and its index available until the new one is verified and searchable.
 
-Library and Ask can search article text and PDF pages as indexes build. Indexing resumes after an interruption when storage is available. Results from PDFs open to the matching page. Ask can stream a cited answer on devices with Apple Intelligence, and you can turn its on-device model off from the options menu. With the model off or unavailable, Ask highlights short matching quotes and links to their saved sources. Choose **Include household notes in the on-device answer** to use your notes for one local answer.
+Library and Ask can search article text and PDF pages as indexes build. Indexing resumes after an interruption when storage is available. Results from PDFs open to the matching page. Ask can stream a cited answer using an on-device model. With the model off or unavailable, Ask highlights short matching quotes and links to their saved sources. Choose **Include household notes in the on-device answer** to use your notes for one local answer.
 
-Open **Ask options → Offline Chat** for a conversation with the model on your phone. It needs Apple Intelligence and iOS 26 or later. On iOS 27 with a supported on-device model, choose **Attach photo** and ask about it in the same conversation. Select a photo already on the phone when offline. The app prepares the image locally and passes it to the on-device model. Photos and messages stay in the conversation until you close it. Use Ask for answers that cite your saved references. [Apple’s on-device models](https://developer.apple.com/foundation-models-framework/)
+Open **Ask options → Offline Chat** for a conversation with the model on your phone. It can use Apple Intelligence on iOS 26 or later. In the standard build on supported phones, **Ask options → Offline model** offers a 2.59 GB Gemma download for Ask and text chat. You can resume an interrupted download and use the model offline once it has been verified. Use Ask for answers that cite your saved references. [Apple’s on-device models](https://developer.apple.com/foundation-models-framework/) · [Gemma model card](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm)
+
+On iOS 27 with a vision-capable Apple model, choose **Attach photo** in Offline Chat. Select a photo already on the phone when offline. The app prepares the image locally and passes it to the Apple model. Photos and messages stay in the conversation until you close it.
 
 In an open article, use the archive back and forward buttons to retrace followed links, and **Find on page** to search the current article. In a PDF, use **Find in document** to jump between matches. Both reader searches work offline.
 
@@ -78,12 +80,13 @@ Turn on **Notify me about interrupted downloads** in Nearby to get a rate-limite
 
 ## Build locally
 
-Use an Apple Silicon Mac with Xcode 26 or later, XcodeGen, Rust, Node.js, and Python 3. Build with Xcode 27 or later to enable Offline Chat photo input. Preparation downloads the reader, map and routing dependencies plus a public ZIM test fixture. Generated files and external data are stored in `.build/`.
+Use an Apple Silicon Mac with Xcode 26 or later, XcodeGen, Rust, Node.js, and Python 3. Build with Xcode 27 or later to enable Offline Chat photo input. Preparation downloads the reader, map, routing and model runtime dependencies plus a public ZIM test fixture. Gemma weights are downloaded separately from inside the app. Generated files and external data are stored in `.build/`.
 
 ```sh
 rustup target add aarch64-apple-ios-sim
 bash Scripts/prepare-map-assets.sh
 bash Scripts/routing/prepare-apple-routing.sh
+bash Scripts/prepare-offline-model-runtime.sh
 bash Scripts/prepare-zim-reader.sh
 xcodegen generate
 xcodebuild build -project TinfoilKit.xcodeproj -scheme TinfoilKit \

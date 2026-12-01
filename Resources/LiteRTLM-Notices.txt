@@ -1,0 +1,22 @@
+LiteRT-LM 0.20.0
+Copyright 2026 Google LLC
+
+The standard app includes Google's LiteRT-LM Swift package and prebuilt
+CLiteRTLM framework under the Apache License, Version 2.0. Full license
+text and third-party notices are included in CLiteRTLM.framework/LICENSE
+and CLiteRTLM.framework/third_party_licenses.bundle/oss_licenses.zip.
+https://github.com/google-ai-edge/LiteRT-LM/tree/v0.20.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+The framework includes Eigen under the Mozilla Public License, Version 2.0.
+The corresponding Eigen source can be obtained at no charge from:
+https://storage.googleapis.com/mirror.tensorflow.org/gitlab.com/libeigen/eigen/-/archive/ea13a98decd497a8c5588fb5de71b57bcf10d864/eigen-ea13a98decd497a8c5588fb5de71b57bcf10d864.tar.gz
+Source SHA-256: 35c6126e246585d9cf6600b65471582c2701aae64b784a6fd19168a90cfc841e
+https://www.mozilla.org/MPL/2.0/
+
+Gemma 4 E2B
+The optional Gemma 4 E2B model is published by the LiteRT Community in
+LiteRT-LM format under the Apache License, Version 2.0. The model weights
+are a separate download and retain the publisher's license.
+https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/tree/6e5c4f1e395deb959c494953478fa5cec4b8008f
+https://gemma.ai/resources/apache-2/

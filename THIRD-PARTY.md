@@ -7,6 +7,8 @@ The full license texts that ship inside the app are collected during preparation
 - [Scripts/prepare-zim-reader.sh](Scripts/prepare-zim-reader.sh) writes the Rust crate and SwiftSoup notices to `.build/notices/`.
 - [Scripts/prepare-map-assets.sh](Scripts/prepare-map-assets.sh) copies the MapLibre and Noto Sans licenses to `.build/map-assets/`.
 - [Scripts/routing/prepare-apple-routing.sh](Scripts/routing/prepare-apple-routing.sh) writes the routing engine notices listed in [Scripts/routing/notice-sources.tsv](Scripts/routing/notice-sources.tsv).
+- [Scripts/prepare-offline-model-runtime.sh](Scripts/prepare-offline-model-runtime.sh) verifies the pinned LiteRT-LM source and preserves the notices from Google's official iOS framework archive.
+- The standard build embeds the LiteRT-LM framework with its upstream license and third-party notice bundle, plus [the app's LiteRT-LM source notice](Resources/LiteRTLM-Notices.txt).
 
 ## Linked into the app
 
@@ -16,6 +18,9 @@ The full license texts that ship inside the app are collected during preparation
 | [SwiftSoup](https://github.com/scinfu/SwiftSoup) | 2.14.4 | MIT |
 | [MapLibre Native for iOS](https://github.com/maplibre/maplibre-native) | 6.29.0 | BSD-2-Clause |
 | [Valhalla Mobile](https://github.com/Rallista/valhalla-mobile), the routing engine | 0.6.6 | MIT |
+| [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM/tree/v0.20.0), the optional local model runtime in the standard app | 0.20.0 | Apache-2.0, plus the framework's third-party notices |
+
+Swift Package Manager verifies the pinned iOS LiteRT-LM XCFramework. The arm64 device and simulator slices each carry a license file and `third_party_licenses.bundle/oss_licenses.zip`. The notice bundle includes Eigen under MPL-2.0. The matching Eigen source and SHA-256 are in the app's bundled [LiteRT-LM notice](Resources/LiteRTLM-Notices.txt). The lightweight build omits LiteRT-LM. [SDK package manifest and binary checksum](https://github.com/google-ai-edge/LiteRT-LM/blob/v0.20.0/Package.swift) · [Eigen source pin](https://github.com/tensorflow/tensorflow/blob/faa06da43657488c1f7479289d11d15e03a15ba1/third_party/xla/third_party/eigen3/workspace.bzl) · [MPL-2.0](https://www.mozilla.org/MPL/2.0/)
 
 zimru links these Rust crates, at the versions in [ReaderBridge/Cargo.lock](ReaderBridge/Cargo.lock):
 
@@ -56,6 +61,7 @@ Valhalla Mobile packages Valhalla and its dependencies. [Scripts/routing/README.
 
 ## Downloaded by the app
 
+- **Gemma 4 E2B:** the optional 2,588,147,712-byte `gemma-4-E2B-it.litertlm` model is a direct download from the LiteRT Community's pinned edition on Hugging Face. The weights are Apache-2.0 and remain separate from the MIT app source. [Model edition](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/tree/6e5c4f1e395deb959c494953478fa5cec4b8008f) · [Gemma 4 license](https://gemma.ai/resources/apache-2/)
 - **Weather alerts and forecasts** come directly from NOAA’s National Weather Service. Updates retains publisher timestamps and forecast validity periods alongside the app’s last check. NWS content is generally public domain unless specifically marked otherwise. [NWS API](https://www.weather.gov/documentation/services-web-api) · [NWS data terms](https://www.weather.gov/disclaimer)
 - **Map tiles:** the app's tile cache reads the same Protomaps v4 basemap, with the same OpenStreetMap attribution and license.
 - **Content packs:** downloaded from Kiwix and its official mirrors when a user chooses them. Content Packs shows each archive’s attribution and links to license terms where available. In summary:
