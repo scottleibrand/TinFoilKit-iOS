@@ -10,13 +10,53 @@ enum PortableLibraryFolder {
         var id: String { pack.editionKey }
     }
 
-    static func matchingPacks(in folder: URL, catalog: [PublishedPack]) throws -> [Match] {
+    struct RegionalMatch: Identifiable, Sendable {
+        let entry: RegionalBundleCatalog.Entry
+        let folder: URL
+        let manifest: RegionalBundleManifest
+
+        var id: String { entry.id }
+        var bytes: Int64 { entry.byteCount }
+    }
+
+    struct Scan: Sendable {
+        let packs: [Match]
+        let regions: [RegionalMatch]
+    }
+
+    static func scan(_ folder: URL, catalog: [PublishedPack]) throws -> Scan {
+        try Task.checkCancellation()
         let accessed = folder.startAccessingSecurityScopedResource()
         defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-        guard folder.isFileURL, try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
-            throw CocoaError(.fileReadUnsupportedScheme)
-        }
+        guard isDirectory(folder) else { throw CocoaError(.fileReadUnsupportedScheme) }
 
+        let packs = try catalogPacks(in: folder, catalog: catalog)
+        let entries = RegionalBundleCatalog.publishedEntries
+        guard !entries.isEmpty else { return Scan(packs: packs, regions: []) }
+
+        let children = try FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: Array(directoryKeys), options: [.skipsHiddenFiles]
+        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        var regions: [RegionalMatch] = []
+        var matched: Set<String> = []
+        for candidate in [folder] + children {
+            try Task.checkCancellation()
+            guard isDirectory(candidate), let region = matchingRegion(in: candidate, entries: entries),
+                  matched.insert(region.id).inserted else { continue }
+            regions.append(region)
+            if matched.count == entries.count { break }
+        }
+        return Scan(packs: packs, regions: regions.sorted { ($0.bytes, $0.id) < ($1.bytes, $1.id) })
+    }
+
+    private static let directoryKeys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+
+    private static func isDirectory(_ folder: URL) -> Bool {
+        guard folder.isFileURL, let values = try? folder.resourceValues(forKeys: directoryKeys) else { return false }
+        return values.isDirectory == true && values.isSymbolicLink == false
+    }
+
+    private static func catalogPacks(in folder: URL, catalog: [PublishedPack]) throws -> [Match] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         var filenames: Set<String> = []
         var matches: [Match] = []
@@ -31,5 +71,17 @@ enum PortableLibraryFolder {
             matches.append(Match(pack: pack, file: file, bytes: Int64(bytes)))
         }
         return matches.sorted { ($0.bytes, $0.id) < ($1.bytes, $1.id) }
+    }
+
+    private static func matchingRegion(in folder: URL, entries: [RegionalBundleCatalog.Entry]) -> RegionalMatch? {
+        let file = folder.appendingPathComponent("manifest.json")
+        guard let candidate = try? RegionalBundleManifest.read(from: file),
+              let entry = entries.first(where: { $0.matches(candidate) }),
+              let manifest = try? RegionalBundleManifest.read(from: file, matchingSHA256: entry.source.sha256),
+              manifest == candidate,
+              manifest.assets.downloadFiles.allSatisfy({ asset in
+                  (try? asset.validateFile(at: folder.appendingPathComponent(asset.filename))) != nil
+              }) else { return nil }
+        return RegionalMatch(entry: entry, folder: folder, manifest: manifest)
     }
 }

@@ -52,7 +52,7 @@ struct PacksView: View {
             NavigationLink {
                 PortableLibraryView(downloads: downloads)
             } label: {
-                Label("Install catalog packs from Files", systemImage: "folder")
+                Label("Install offline kit from Files", systemImage: "folder")
             }
             if !downloads.publisherDownloads.isEmpty {
                 Section("Publisher downloads") {

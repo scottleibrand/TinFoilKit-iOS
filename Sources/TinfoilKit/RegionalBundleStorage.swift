@@ -29,15 +29,15 @@ actor RegionalBundleStorage {
         try Self.storedEditions(in: directory).map(\.installed)
     }
 
-    func install(_ source: URL) throws -> Installed {
+    func install(_ source: URL, matchingManifestSHA256: String? = nil) throws -> Installed {
         guard source.isFileURL else { throw RegionalBundleManifest.Error.invalidManifest }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-        guard accessed else { return try installFolder(source) }
+        guard accessed || matchingManifestSHA256 != nil else { return try installFolder(source) }
         var coordinationError: NSError?
         var result: Result<Installed, Swift.Error>?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { folder in
-            result = Result { try installFolder(folder) }
+            result = Result { try installFolder(folder, matchingManifestSHA256: matchingManifestSHA256) }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw RegionalBundleManifest.Error.invalidManifest }
@@ -92,7 +92,7 @@ actor RegionalBundleStorage {
             }
     }
 
-    private func installFolder(_ source: URL) throws -> Installed {
+    private func installFolder(_ source: URL, matchingManifestSHA256: String? = nil) throws -> Installed {
         try Self.lock.withLock {
             try Task.checkCancellation()
             guard Self.isDirectory(source) else { throw RegionalBundleManifest.Error.invalidManifest }
@@ -107,7 +107,9 @@ actor RegionalBundleStorage {
             guard let manifestURL = contents.first(where: { $0.lastPathComponent == "manifest.json" }) else {
                 throw RegionalBundleManifest.Error.missingManifest(source.lastPathComponent)
             }
-            let manifest = try Self.withFileAccess(manifestURL) { try RegionalBundleManifest.read(from: manifestURL) }
+            let manifest = try Self.withFileAccess(manifestURL) {
+                try RegionalBundleManifest.read(from: manifestURL, matchingSHA256: matchingManifestSHA256)
+            }
             var root = directory
             try files.createDirectory(at: root, withIntermediateDirectories: true)
             var attributes = URLResourceValues()
