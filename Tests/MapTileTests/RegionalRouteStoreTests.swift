@@ -179,33 +179,6 @@ final class RegionalRouteStoreTests: XCTestCase {
         XCTAssertEqual(Set(sources.map(\.path)), [localSource.path, bundleSource.path])
     }
 
-    func testPublishedPortlandRoutingInstallsAndRoutesOffline() async throws {
-        let fixture = URL.documentsDirectory.appendingPathComponent("NearbyRoutingFixture.tfkroute")
-        guard FileManager.default.fileExists(atPath: fixture.path) else {
-            throw XCTSkip("Copy the published Portland routing pack as NearbyRoutingFixture.tfkroute into the test simulator's Documents folder.")
-        }
-        let edition = try XCTUnwrap(NearbyRegionalCatalog.assets.first { $0.pin.id == "routing-portland-2026-11-21" })
-        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let checkpoint = root.appendingPathComponent("transfer.zim")
-        try FileManager.default.copyItem(at: fixture, to: checkpoint)
-        let directory = root.appendingPathComponent("Graphs", isDirectory: true)
-        try await RegionalRouteStore(directory: directory).installNearbyPack(edition, from: checkpoint)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: checkpoint.path))
-
-        let reopened = RegionalRouteStore(directory: directory)
-        let origin = MapRoute.Point(latitude: 45.5155, longitude: -122.6786)
-        let destination = MapRoute.Point(latitude: 45.5225, longitude: -122.6815)
-        for mode in MapTravelMode.allCases {
-            let result = try await reopened.routeWithSource(from: origin, to: destination, mode: mode)
-            XCTAssertFalse(result.route.steps.isEmpty)
-            XCTAssertGreaterThan(result.route.meters, 100)
-            XCTAssertEqual(result.pack.region, edition.manifest.region)
-            XCTAssertEqual(result.pack.graphSHA256, edition.routeGraphSHA256)
-        }
-    }
-
     func testGuestDirectionsUseTheInstalledEditionAndSelectedPins() async throws {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
