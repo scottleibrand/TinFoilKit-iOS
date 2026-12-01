@@ -46,6 +46,9 @@ struct TinfoilKitApp: App {
                     .tabItem { Label("Updates", systemImage: "exclamationmark.triangle") }
                     .tag(Tab.updates)
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ActiveDownloadsBanner(packs: packs)
+            }
             .task { await packs.restore() }
             .task(id: packs.installedRevision) { await indexing.refresh() }
             .onChange(of: indexing.hasPendingIndexes) { LibraryIndexingLifecycle.shared.scheduleIfNeeded() }
