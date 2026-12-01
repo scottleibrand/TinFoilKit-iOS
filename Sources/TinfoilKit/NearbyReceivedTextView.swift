@@ -85,7 +85,7 @@ struct NearbyReceivedTextRow: View {
             if let question = item.content.question ?? item.content.answer {
                 Text(verbatim: question).lineLimit(2)
             }
-            Text(item.content.kind == .ask ? "Shared Ask result" : "Shared web source")
+            Text(item.content.receivedKindTitle)
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -99,11 +99,14 @@ struct NearbyReceivedTextDetail: View {
         List {
             Section {
                 LabeledContent("Received from", value: "Nearby phone")
+                if let provider = item.content.provider {
+                    LabeledContent("Generated with", value: provider.title)
+                }
                 LabeledContent("Received on", value: item.receivedAt.formatted(date: .abbreviated, time: .shortened))
             }
             NearbySharedTextPreview(text: item.content, onCitation: { selectedCitation = $0 })
         }
-        .navigationTitle(item.content.kind == .ask ? "Shared Ask result" : "Shared web source")
+        .navigationTitle(item.content.receivedKindTitle)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedCitation) { citation in
             NavigationStack {
@@ -111,7 +114,13 @@ struct NearbyReceivedTextDetail: View {
                     Section {
                         Text(verbatim: "[\(citation.number)] \(citation.title)").font(.headline)
                         Text(verbatim: citation.origin).foregroundStyle(.secondary)
-                        if let url = citation.url { Text(verbatim: url.absoluteString) }
+                        if let url = citation.url {
+                            if item.content.kind == .onlineAnswer {
+                                Link("Open publisher online", destination: url)
+                            } else {
+                                Text(verbatim: url.absoluteString)
+                            }
+                        }
                         if let excerpt = citation.excerpt { Text(verbatim: excerpt) }
                     }
                     .textSelection(.enabled)
@@ -124,6 +133,17 @@ struct NearbyReceivedTextDetail: View {
                     }
                 }
             }
+        }
+    }
+}
+
+
+private extension NearbySharedText {
+    var receivedKindTitle: String {
+        switch kind {
+        case .ask: "Shared Ask result"
+        case .web: "Shared web source"
+        case .onlineAnswer: "Shared online answer"
         }
     }
 }

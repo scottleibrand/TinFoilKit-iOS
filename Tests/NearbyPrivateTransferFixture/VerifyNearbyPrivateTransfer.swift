@@ -41,13 +41,24 @@ struct VerifyNearbyPrivateTransfer {
                                       citations: [.init(number: 3, title: "Field handbook", origin: "Library")])!
         let page = NearbySharedText(kind: .web, title: "Emergency water", webText: "The guide explains cisterns.",
                                     webURL: URL(string: "https://www.epa.gov/ground-water-and-drinking-water"))!
+        let publisher = URL(string: "https://www.epa.gov/ground-water-and-drinking-water")!
+        let providerCopies = [NearbySharedText.Provider.gpt, .claude].map { provider in
+            NearbySharedText(kind: .onlineAnswer, title: "Shared \(provider.title) answer",
+                             answer: "The handbook discusses cisterns [2].",
+                             citations: [.init(number: 2, title: "Drinking water", origin: "EPA",
+                                               excerpt: "Optional saved excerpt about cisterns.", url: publisher)],
+                             provider: provider)!
+        }
+        let originals = [result, page] + providerCopies
         let store = NearbySharedTextStore(directory: directory.appendingPathComponent("received"))
         let archiveInvite = NearbyPrivateInvitation(role: .receiver, service: String(repeating: "a", count: 32),
                                                     fingerprint: String(repeating: "b", count: 64))!
-        for text in [result, page] {
+        let savedTextInvite = NearbyPrivateInvitation(role: .receiver, service: archiveInvite.service,
+                                                       fingerprint: archiveInvite.fingerprint, version: .savedText)!
+        for text in originals {
             let payload = try text.encoded()
             let hash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
-            let kind: NearbyPrivateOffer.Kind = text.kind == .ask ? .ask : .web
+            let kind = NearbyPrivateOffer.Kind(rawValue: text.kind.rawValue)!
             let offer = NearbyPrivateOffer(title: text.title, byteCount: payload.count, sha256: hash, kind: kind)!
             let source = directory.appendingPathComponent("selected.json")
             try payload.write(to: source)
@@ -57,11 +68,20 @@ struct VerifyNearbyPrivateTransfer {
                 _ = try NearbyPrivateSenderSession(receiver: archiveInvite, offer: offer, source: source, event: { _ in })
                 preconditionFailure("Saved text accepted an archive-only QR code")
             } catch NearbyPrivateTransferError.invalidInvitation {}
+            if kind == .onlineAnswer {
+                do {
+                    _ = try NearbyPrivateSenderSession(receiver: savedTextInvite, offer: offer, source: source,
+                                                       event: { _ in })
+                    preconditionFailure("Online answer accepted an older saved-text QR code")
+                } catch NearbyPrivateTransferError.invalidInvitation {}
+            }
             try await actualPair(source: source, offer: offer, contents: payload, in: stages, store: store)
         }
         let matches = try await store.search("cistern")
-        precondition(matches.count == 2 && matches.contains { $0.content == result } && matches.contains { $0.content == page })
-        print("Verified both saved-text kinds, v1 rejection before offering, approved receipt, and offline search.")
+        precondition(matches.count == originals.count && originals.allSatisfy { text in
+            matches.contains { $0.content == text }
+        })
+        print("Verified local results, web text, and both provider answers with matching invitations and offline search.")
     }
 
     static func actualPair(source: URL, offer: NearbyPrivateOffer, contents: Data, in stages: URL,
@@ -79,7 +99,8 @@ struct VerifyNearbyPrivateTransfer {
                 precondition(confirmed == offer && verified == contents)
                 if let store {
                     try await store.install(from: path, digest: confirmed.sha256,
-                                            kind: confirmed.kind == .ask ? .ask : .web, expectedTitle: confirmed.title)
+                                            kind: NearbySharedText.Kind(rawValue: confirmed.kind.rawValue)!,
+                                            expectedTitle: confirmed.title)
                 }
                 installed = true
             }, event: { receiverEvents.append($0) })

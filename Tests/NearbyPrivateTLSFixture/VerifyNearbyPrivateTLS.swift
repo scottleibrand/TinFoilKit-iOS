@@ -33,9 +33,13 @@ struct VerifyNearbyPrivateTLS {
                                                    version: .savedText)!
         precondition(NearbyPrivateInvitation(link: textPairing.link) == textPairing)
         precondition(textPairing != first)
+        let onlinePairing = NearbyPrivateInvitation(role: .receiver, service: service, fingerprint: receiver.fingerprint,
+                                                     version: .onlineAnswer)!
+        precondition(NearbyPrivateInvitation(link: onlinePairing.link) == onlinePairing)
+        precondition(onlinePairing != textPairing)
         for invalid in [
             first.link.uppercased(), first.link + "/", first.link + "?x=1", first.link + "#fragment",
-            first.link.replacingOccurrences(of: "/v1/", with: "/v3/"),
+            first.link.replacingOccurrences(of: "/v1/", with: "/v4/"),
             first.link.replacingOccurrences(of: "receiver", with: "third-party"),
             first.link.replacingOccurrences(of: service, with: String(service.dropFirst())),
             first.link.replacingOccurrences(of: receiver.fingerprint, with: "g" + String(receiver.fingerprint.dropFirst())),

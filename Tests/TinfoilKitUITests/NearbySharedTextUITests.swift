@@ -88,4 +88,62 @@ final class NearbySharedTextUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Independently captured fixture page."].exists)
         XCTAssertFalse(app.staticTexts["Provider-only citation text."].exists)
     }
+
+    func testSavedOnlineAnswerPreviewRetainsOnlyOriginalCitations() throws {
+        let app = try searchAskFixture("stagingpetrel")
+        let saved = app.staticTexts["Stagingpetrel private question"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 20))
+        saved.tap()
+        let offer = app.descendants(matching: .any)["nearby-share-online-answer"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        offer.tap()
+        let includeQuestion = app.switches["nearby-share-include-question"]
+        XCTAssertTrue(includeQuestion.waitForExistence(timeout: 5))
+        XCTAssertEqual(includeQuestion.value as? String, "0")
+        let includeExcerpt = app.switches["nearby-share-include-publisher-text-1"]
+        for _ in 0..<3 where !includeExcerpt.isHittable { app.swipeUp() }
+        XCTAssertTrue(includeExcerpt.exists)
+        XCTAssertEqual(includeExcerpt.value as? String, "0")
+        app.buttons["nearby-share-preview"].tap()
+        XCTAssertTrue(app.navigationBars["Share preview"].waitForExistence(timeout: 8))
+        let original = app.descendants(matching: .any)["nearby-shared-original-1"].firstMatch
+        for _ in 0..<3 where !original.exists { app.swipeUp() }
+        XCTAssertTrue(original.exists)
+        XCTAssertFalse(app.staticTexts["Stagingpetrel private question"].exists)
+        XCTAssertFalse(app.staticTexts["Uncited search hit"].exists)
+        XCTAssertFalse(app.staticTexts["Unshared provider response snippet."].exists)
+        XCTAssertFalse(app.staticTexts["Independently captured provider page."].exists)
+    }
+
+    func testReceivedOnlineAnswerReopensSavedPublisherExcerpt() throws {
+        let app = try searchAskFixture("bronzeternwater")
+        let received = app.staticTexts["Shared bronze tern answer"]
+        XCTAssertTrue(received.waitForExistence(timeout: 20))
+        received.tap()
+        XCTAssertTrue(app.navigationBars["Shared online answer"].waitForExistence(timeout: 5))
+        let original = app.descendants(matching: .any)["nearby-shared-original-1"].firstMatch
+        for _ in 0..<3 where !original.exists { app.swipeUp() }
+        XCTAssertTrue(original.exists)
+        let excerpt = app.buttons["nearby-shared-excerpt-1"]
+        if !excerpt.isHittable { app.swipeUp() }
+        XCTAssertTrue(excerpt.waitForExistence(timeout: 5))
+        excerpt.tap()
+        XCTAssertTrue(app.navigationBars["Shared citation"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Offline bronze tern publisher excerpt."].exists)
+    }
+
+    private func searchAskFixture(_ phrase: String) throws -> XCUIApplication {
+        guard ProcessInfo.processInfo.environment["TFK_NEARBY_TEXT_UI_FIXTURE"] == "1" else {
+            throw XCTSkip("Run the Nearby shared-text UI fixture on a dedicated simulator.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        app.tabBars.buttons["Ask"].tap()
+        let question = app.textViews["ask-question"].exists ? app.textViews["ask-question"] : app.textFields["ask-question"]
+        question.tap()
+        question.typeText(phrase)
+        app.buttons["Search"].tap()
+        return app
+    }
 }

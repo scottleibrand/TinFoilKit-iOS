@@ -3,7 +3,18 @@ import Foundation
 
 /// A deliberately narrow, plain-text snapshot of a selected Ask result or saved page.
 struct NearbySharedText: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case ask, web }
+    enum Kind: String, Codable, Sendable { case ask, web, onlineAnswer }
+
+    enum Provider: String, Codable, Sendable {
+        case gpt, claude
+
+        var title: String {
+            switch self {
+            case .gpt: "GPT"
+            case .claude: "Claude"
+            }
+        }
+    }
 
     struct Citation: Codable, Equatable, Identifiable, Sendable {
         let number: Int
@@ -65,22 +76,33 @@ struct NearbySharedText: Codable, Equatable, Sendable {
     let citations: [Citation]
     let webText: String?
     let webURL: URL?
+    let provider: Provider?
 
     init?(kind: Kind, title: String, date: Date = Date(), question: String? = nil, answer: String? = nil,
-          citations: [Citation] = [], webText: String? = nil, webURL: URL? = nil) {
+          citations: [Citation] = [], webText: String? = nil, webURL: URL? = nil, provider: Provider? = nil) {
         guard date.timeIntervalSinceReferenceDate.isFinite, Self.validText(title, upTo: 160),
               title == title.trimmingCharacters(in: .whitespacesAndNewlines),
               title.unicodeScalars.allSatisfy(Self.isTitleScalar) else { return nil }
         let cleanWebURL = Self.safePublisherURL(webURL)
         switch kind {
         case .ask:
-            guard webText == nil, webURL == nil, question != nil || answer != nil || !citations.isEmpty,
+            guard provider == nil, webText == nil, webURL == nil, question != nil || answer != nil || !citations.isEmpty,
                   Self.validOptionalText(question, upTo: 8_192), Self.validOptionalText(answer, upTo: 96 * 1_024),
                   citations.count <= 64, citations.allSatisfy(\.isValid),
                   Set(citations.map(\.number)).count == citations.count else { return nil }
         case .web:
-            guard question == nil, answer == nil, citations.isEmpty, cleanWebURL != nil,
+            guard provider == nil, question == nil, answer == nil, citations.isEmpty, cleanWebURL != nil,
                   let webText, Self.validText(webText, upTo: 256 * 1_024) else { return nil }
+        case .onlineAnswer:
+            guard provider != nil, webText == nil, webURL == nil, Self.validOptionalText(question, upTo: 8_192),
+                  let answer, Self.validText(answer, upTo: 96 * 1_024),
+                  let numbers = Self.onlineReferenceNumbers(in: answer),
+                  citations.count == numbers.count,
+                  citations.allSatisfy({ citation in
+                      guard let url = citation.url else { return false }
+                      return citation.isValid && Self.canonicalOnlinePublisherURL(url) == url
+                  }), Set(citations.compactMap(\.url)).count == citations.count,
+                  Set(citations.map(\.number)) == numbers else { return nil }
         }
         self.schemaVersion = Self.currentSchemaVersion
         self.kind = kind
@@ -91,10 +113,11 @@ struct NearbySharedText: Codable, Equatable, Sendable {
         self.citations = citations
         self.webText = webText
         self.webURL = cleanWebURL
+        self.provider = provider
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case schemaVersion, kind, title, date, question, answer, citations, webText, webURL
+        case schemaVersion, kind, title, date, question, answer, citations, webText, webURL, provider
     }
 
     init(from decoder: Decoder) throws {
@@ -108,7 +131,8 @@ struct NearbySharedText: Codable, Equatable, Sendable {
                                question: try fields.decodeIfPresent(String.self, forKey: .question),
                                answer: try fields.decodeIfPresent(String.self, forKey: .answer),
                                citations: try fields.decode([Citation].self, forKey: .citations),
-                               webText: try fields.decodeIfPresent(String.self, forKey: .webText), webURL: webURL),
+                               webText: try fields.decodeIfPresent(String.self, forKey: .webText), webURL: webURL,
+                               provider: try fields.decodeIfPresent(Provider.self, forKey: .provider)),
               value.webURL == webURL else { throw PayloadError.invalid }
         self = value
     }
@@ -125,6 +149,38 @@ struct NearbySharedText: Codable, Equatable, Sendable {
         let bytes = try encoder.encode(self)
         guard bytes.count <= Self.maximumBytes else { throw PayloadError.tooLarge }
         return bytes
+    }
+
+    static func onlineReferenceNumbers(in answer: String) -> Set<Int>? {
+        guard answer.utf8.count <= 96 * 1_024, !answer.contains("]("), !containsURLSyntax(answer) else { return nil }
+        let numbers = AnswerCitations.indices(in: answer, sourceCount: 64)
+        guard !numbers.isEmpty, !answer.replacing(#/\[[0-9]+\]/#, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return Set(numbers.map { $0 + 1 })
+    }
+
+    static func containsURLSyntax(_ text: String) -> Bool {
+        text.contains("://") || text.firstMatch(of: #/(?i)\b(?:mailto|data|tel):[^\s]/#) != nil
+    }
+
+    private static let onlineTrackingParameters: Set<String> = [
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+        "utm_source_platform", "utm_creative_format", "utm_marketing_tactic"
+    ]
+
+    private static let onlineRedirectHosts: Set<String> = [
+        "bit.ly", "lnkd.in", "ow.ly", "t.co", "tinyurl.com", "vertexaisearch.cloud.google.com"
+    ]
+
+    static func canonicalOnlinePublisherURL(_ url: URL) -> URL? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.user == nil, parts.password == nil,
+              parts.percentEncodedQuery == nil || parts.queryItems?.allSatisfy({
+                  onlineTrackingParameters.contains($0.name.lowercased())
+              }) == true,
+              let cleaned = safePublisherURL(url), let host = cleaned.host, !onlineRedirectHosts.contains(host) else {
+            return nil
+        }
+        return cleaned
     }
 
     /// Only normalized public web links can survive transfer. A link is never fetched by this type.

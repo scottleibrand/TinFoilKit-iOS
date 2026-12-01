@@ -91,6 +91,11 @@ struct NearbyView: View {
                 } label: {
                     Label("Receive saved Ask content", systemImage: "doc.badge.arrow.down")
                 }
+                NavigationLink {
+                    NearbyPrivateReceiveView(version: .onlineAnswer)
+                } label: {
+                    Label("Receive an online answer", systemImage: "text.bubble")
+                }
             }
         }
         .navigationTitle("Nearby")
