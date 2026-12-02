@@ -32,6 +32,8 @@ struct NearbyArchiveRequest: Equatable, Sendable {
 /// The file path has its own negotiated protocol. Template peers keep their existing framing.
 @MainActor
 final class NearbyArchiveTransfer {
+    private static let receiveMinimumBytes = 256 * 1_024
+
     struct Catalog {
         let pins: [NearbyPublicManifest]
         let needs: @MainActor (NearbyPublicManifest) async -> Bool
@@ -208,7 +210,7 @@ final class NearbyArchiveTransfer {
                 report(pin, bytes: offset)
                 while offset < total, !link.closed {
                     let length = Int(min(UInt64(NearbyArchiveFiles.chunkBytes), total - offset))
-                    let reply = await link.read(length)
+                    let reply = await link.read(length, minimum: min(length, Self.receiveMinimumBytes))
                     guard let bytes = reply.data, !bytes.isEmpty, bytes.count <= length else { return }
                     offset = try await files.append(bytes, at: offset, digest: pin.sha256, byteCount: total)
                     if offset < total, let progress = receiveProgress, offset - progress.bytes >= 1_048_576 {
@@ -282,11 +284,11 @@ final class NearbyArchiveTransfer {
             pending?.resume(returning: ready)
         }
 
-        func read(_ length: Int) async -> (data: Data?, complete: Bool, error: NWError?) {
+        func read(_ length: Int, minimum: Int? = nil) async -> (data: Data?, complete: Bool, error: NWError?) {
             guard !closed else { return (nil, true, nil) }
             renewDeadline()
             return await withCheckedContinuation { pending in
-                connection.receive(minimumIncompleteLength: length, maximumLength: length) { data, _, complete, error in
+                connection.receive(minimumIncompleteLength: minimum ?? length, maximumLength: length) { data, _, complete, error in
                     pending.resume(returning: (data, complete, error))
                 }
             }

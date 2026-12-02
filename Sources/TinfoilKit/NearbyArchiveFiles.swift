@@ -3,7 +3,7 @@ import Foundation
 
 /// Disk staging for a trusted public archive. A single transfer coordinator owns the directory.
 actor NearbyArchiveFiles {
-    static let chunkBytes = 256 * 1024
+    static let chunkBytes = 1_024 * 1_024
     private static let storageMargin: Int64 = 64 * 1024 * 1024
     private static let retention: TimeInterval = 30 * 24 * 60 * 60
 
