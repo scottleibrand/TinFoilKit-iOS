@@ -78,3 +78,5 @@ On December 2, 2026, all seven Kiwix Metalinks supplied the exact archive length
 | CD3WD Practical Manuals | 2026-11 | 572,637,480 | [Metadata](https://download.kiwix.org/zim/zimit/cd3wdproject.org_en_all_2026-11.zim.meta4) |
 | CDC Travelers’ Health | 2024-11 | 178,326,622 | [Metadata](https://download.kiwix.org/zim/zimit/wwwnc.cdc.gov_en_all_2024-11.zim.meta4) |
 | MedlinePlus Health Reference | 2025-01 | 1,944,841,111 | [Metadata](https://download.kiwix.org/zim/zimit/medlineplus.gov_en_all_2025-01.zim.meta4) |
+
+The full Amateur Radio Q&A download matched the 77,108,284-byte size and publisher SHA-256. A native macOS reader check opened the archive, built a full-text index, and resolved an offline HTML result for “dipole antenna.” Kiwix’s separate SHA-256 sidecars also matched all seven Metalinks. Download, search, and offline reader checks on an iPhone remain open.
