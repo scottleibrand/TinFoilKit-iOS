@@ -3,6 +3,30 @@ import XCTest
 @testable import TinfoilKit
 
 final class RegionalRouteStoreTests: XCTestCase {
+    func testRouteReopensGraphAfterReplacementAtTheSamePath() async throws {
+        let files = FileManager.default
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Synthetic", withExtension: "tfkroute"))
+        let store = RegionalRouteStore(directory: directory)
+        let installed = try await store.install(fixture)
+        let original = directory.appendingPathComponent("Installed").appendingPathComponent(installed.id.uuidString)
+        let replacement = directory.appendingPathComponent("replacement")
+        let origin = MapRoute.Point(latitude: 47.50002, longitude: -122.0004)
+        let destination = MapRoute.Point(latitude: 47.50003, longitude: -122.0035)
+
+        _ = try await store.route(installed, from: origin, to: destination, mode: .walking)
+        try RegionalRouteStore.stagePack(fixture, at: replacement) { _ in }
+        try files.moveItem(at: original, to: directory.appendingPathComponent("retired"))
+        try files.moveItem(at: replacement, to: original)
+        let engineConfig = original.appendingPathComponent("engine.json")
+        XCTAssertFalse(files.fileExists(atPath: engineConfig.path))
+
+        let repaired = try await store.route(installed, from: origin, to: destination, mode: .walking)
+        XCTAssertFalse(repaired.steps.isEmpty)
+        XCTAssertTrue(files.fileExists(atPath: engineConfig.path), "The replacement graph requires a fresh engine.")
+    }
+
     func testMultipleGraphsSurviveRelaunchAndRouteWithMatchingCoverage() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

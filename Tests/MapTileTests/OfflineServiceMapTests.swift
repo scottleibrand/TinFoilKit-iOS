@@ -3,6 +3,50 @@ import XCTest
 @testable import TinfoilKit
 
 final class OfflineServiceMapTests: XCTestCase {
+    func testReplacingRegionalBasemapChangesItsRenderURLWithoutChangingSelection() throws {
+        let files = FileManager.default
+        let fixture = try XCTUnwrap(Bundle.main.url(
+            forResource: "seattle", withExtension: "pmtiles", subdirectory: "map-assets"
+        ))
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: directory) }
+        let bundleID = UUID()
+        let installed = directory.appendingPathComponent(bundleID.uuidString, isDirectory: true)
+        let replacement = directory.appendingPathComponent("replacement", isDirectory: true)
+        for folder in [installed, replacement] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try files.copyItem(at: fixture, to: folder.appendingPathComponent("basemap.pmtiles"))
+        }
+        let archive = installed.appendingPathComponent("basemap.pmtiles")
+        let original = try OfflineMap(archive: archive, title: "Regional map", regionalBundleID: bundleID)
+        func renderURL(_ map: OfflineMap) throws -> URL {
+            let style = OfflineMapStyle(seed: map, downloadedTiles: directory)
+            let json = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(style.json(tileRevision: 0).utf8)) as? [String: Any]
+            )
+            let sources = try XCTUnwrap(json["sources"] as? [String: [String: Any]])
+            let source = try XCTUnwrap(sources["installed"]?["url"] as? String)
+            return try XCTUnwrap(URL(string: String(source.dropFirst("pmtiles://".count))))
+        }
+
+        let originalURL = try renderURL(original)
+        XCTAssertNotEqual(originalURL, archive)
+        let originalInode = try files.attributesOfItem(atPath: archive.path)[.systemFileNumber] as? NSNumber
+        XCTAssertNotNil(originalInode)
+        XCTAssertEqual(try files.attributesOfItem(atPath: originalURL.path)[.systemFileNumber] as? NSNumber,
+                       originalInode)
+
+        try files.moveItem(at: installed, to: directory.appendingPathComponent("retired"))
+        try files.moveItem(at: replacement, to: installed)
+        let repaired = try OfflineMap(archive: archive, title: "Regional map", regionalBundleID: bundleID)
+        let repairedURL = try renderURL(repaired)
+        XCTAssertEqual(repaired.id, original.id)
+        XCTAssertNotEqual(repairedURL, originalURL)
+        XCTAssertEqual(try renderURL(repaired), repairedURL)
+        XCTAssertEqual(try files.attributesOfItem(atPath: repairedURL.path)[.systemFileNumber] as? NSNumber,
+                       try files.attributesOfItem(atPath: archive.path)[.systemFileNumber] as? NSNumber)
+    }
+
     @MainActor
     func testLocalServiceSymbolsRenderFromInstalledAndSavedTilesAfterStyleReload() async throws {
         let fixture = try XCTUnwrap(Bundle.main.url(

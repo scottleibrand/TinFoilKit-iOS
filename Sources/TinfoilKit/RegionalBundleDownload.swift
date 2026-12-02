@@ -60,6 +60,7 @@ actor RegionalBundleDownload {
         let manifest: RegionalBundleManifest
         let cellular: Bool
         let started: Bool
+        let repairTargetID: UUID?
     }
 
     static let shared = RegionalBundleDownload(directory: URL.applicationSupportDirectory
@@ -78,15 +79,20 @@ actor RegionalBundleDownload {
     }
 
     func load(_ source: RegionalBundleDownloadSource, cellular: Bool) async throws -> Pending {
-        try await load(source, cellular: cellular, catalogEntry: nil)
+        try await load(source, cellular: cellular, catalogEntry: nil, repairTarget: nil)
     }
 
     func load(_ entry: RegionalBundleCatalog.Entry, cellular: Bool) async throws -> Pending {
-        try await load(entry.source, cellular: cellular, catalogEntry: entry)
+        try await load(entry.source, cellular: cellular, catalogEntry: entry, repairTarget: nil)
+    }
+
+    func loadRepair(_ entry: RegionalBundleCatalog.Entry, target: RegionalBundleStorage.Installed) async throws -> Pending {
+        try await load(entry.source, cellular: false, catalogEntry: entry, repairTarget: target)
     }
 
     private func load(_ source: RegionalBundleDownloadSource, cellular: Bool,
-                      catalogEntry: RegionalBundleCatalog.Entry?) async throws -> Pending {
+                      catalogEntry: RegionalBundleCatalog.Entry?,
+                      repairTarget: RegionalBundleStorage.Installed?) async throws -> Pending {
         guard !busy else { throw RegionalBundleDownloadError.busy }
         guard try state.job() == nil else { throw RegionalBundleDownloadError.pendingDownload }
         busy = true
@@ -101,9 +107,12 @@ actor RegionalBundleDownload {
         ) { _ in }
         try Task.checkCancellation()
         if let error = outcome.error { throw error }
-        let job = RegionalDownloadState.Job(source: source, cellular: cellular)
+        let job = RegionalDownloadState.Job(source: source, cellular: cellular, repairTargetID: repairTarget?.id)
         let pending = try pending(for: job)
         if let catalogEntry, !catalogEntry.matches(pending.manifest) {
+            throw RegionalBundleDownloadError.catalogMismatch
+        }
+        if let repairTarget, repairTarget.manifest != pending.manifest {
             throw RegionalBundleDownloadError.catalogMismatch
         }
         try state.save(job)
@@ -123,16 +132,32 @@ actor RegionalBundleDownload {
         let manifest = try pending(for: job).manifest
         busy = true
         defer { busy = false }
-        let installedBundles = try await storage.installedBundles()
-        try Task.checkCancellation()
-        if let installed = installedBundles.first(where: { $0.isUsable && $0.manifest == manifest }) {
-            try? state.discard()
-            return installed
+        let repairTarget: RegionalBundleStorage.Installed?
+        if let id = job.repairTargetID {
+            let target = try await storage.repairTarget(id: id, matching: manifest)
+            if job.started, (try? await storage.verifyInstalledBundle(target, checksums: true)) != nil {
+                try Task.checkCancellation()
+                try? state.discard()
+                return target
+            }
+            repairTarget = target
+        } else {
+            let installedBundles = try await storage.installedBundles()
+            try Task.checkCancellation()
+            if let installed = installedBundles.first(where: { $0.isUsable && $0.manifest == manifest }) {
+                try? state.discard()
+                return installed
+            }
+            repairTarget = nil
         }
+        try Task.checkCancellation()
         job.started = true
         try state.save(job)
 
         let assets = manifest.assets.downloadFiles.map { state.asset($0, job: job) }
+        if repairTarget != nil {
+            for asset in assets { try asset.discardInterruptedRepairSeed() }
+        }
         let total = manifest.assets.downloadByteCount
         let (stagingBytes, stagingOverflow) = total.addingReportingOverflow(manifest.assets.routing.byteCount)
         let remaining = assets.reduce(Int64(0)) { total, asset in
@@ -146,6 +171,12 @@ actor RegionalBundleDownload {
 
         var previousBytes: Int64 = 0
         for asset in assets {
+            if let repairTarget, RegionalDownloadState.regularSize(asset.file) == nil,
+               try await storage.seedRepairAsset(asset.expected, for: repairTarget, at: asset.file) {
+                previousBytes += asset.expected.byteCount
+                progress(.receiving(asset.expected.filename, previousBytes, total))
+                continue
+            }
             let base = previousBytes
             try await fetch(asset, cellular: job.cellular) { offset in
                 progress(.receiving(asset.expected.filename, base + offset, total))
@@ -154,7 +185,10 @@ actor RegionalBundleDownload {
         }
         try Task.checkCancellation()
         progress(.installing)
-        let installed = try await storage.install(state.directory)
+        let installed = try await storage.install(
+            state.directory, matchingManifestSHA256: repairTarget.map { _ in job.manifestSHA256 },
+            repairTargetID: repairTarget?.id
+        )
         try? state.discard()
         return installed
     }
@@ -169,7 +203,7 @@ actor RegionalBundleDownload {
             throw RegionalBundleDownloadError.manifestDigest
         }
         let manifest = try RegionalBundleManifest.read(from: state.manifestFile)
-        return Pending(manifest: manifest, cellular: job.cellular, started: job.started)
+        return Pending(manifest: manifest, cellular: job.cellular, started: job.started, repairTargetID: job.repairTargetID)
     }
 
     private func fetch(_ asset: RegionalDownloadState.Asset, cellular: Bool,

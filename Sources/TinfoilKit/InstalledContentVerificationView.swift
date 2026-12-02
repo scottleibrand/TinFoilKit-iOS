@@ -4,6 +4,7 @@ import ZIMArchive
 struct InstalledContentVerificationView: View {
     @ObservedObject var packs: PackDownloads
     @ObservedObject private var offlineModel = OfflineModelStore.shared
+    @ObservedObject private var regions = RegionalDownloadController.shared
     @State private var task: Task<Void, Never>?
     @State private var current: String?
     @State private var total = 0
@@ -11,6 +12,7 @@ struct InstalledContentVerificationView: View {
     @State private var summary: String?
     @State private var pendingRepair: RepairRequest?
     @State private var repairMessage: String?
+    @State private var startedRegionalRepair = false
 
     var body: some View {
         List {
@@ -48,7 +50,9 @@ struct InstalledContentVerificationView: View {
                     }
                 }
             }
-            if let repairMessage { Section { Text(repairMessage) } }
+            if let message = startedRegionalRepair ? regions.error ?? repairMessage : repairMessage {
+                Section { Text(message) }
+            }
         }
         .navigationTitle("Verify installed content")
         .navigationBarTitleDisplayMode(.inline)
@@ -63,6 +67,9 @@ struct InstalledContentVerificationView: View {
                     switch request.repair {
                     case .archive(let archive): try packs.repair(archive)
                     case .model: try offlineModel.repairInstalledModel()
+                    case .bundle(let target):
+                        startedRegionalRepair = true
+                        regions.repair(target)
                     }
                     if let index = reports.firstIndex(where: { $0.id == request.reportID }) {
                         reports[index].repair = nil
@@ -73,7 +80,7 @@ struct InstalledContentVerificationView: View {
                 }
             }
         } message: { request in
-            Text(request.repair.confirmationMessage)
+            Text(confirmationMessage(for: request.repair))
         }
     }
 
@@ -81,6 +88,20 @@ struct InstalledContentVerificationView: View {
         switch repair {
         case .archive(let archive): packs.canRepair(archive)
         case .model: DownloadedLanguageModel.isSupported && offlineModel.canRepairInstalledModel
+        case .bundle(let target): regions.repairEntry(for: target) != nil
+        }
+    }
+
+    private func confirmationMessage(for repair: Repair) -> String {
+        switch repair {
+        case .archive(let archive):
+            return "\(archive.title) will be replaced after the new file passes verification."
+        case .model(let artifact):
+            let size = artifact.download.byteCount.formatted(.byteCount(style: .file))
+            return "The damaged \(artifact.name) will be removed. Its \(size) replacement is downloaded over Wi-Fi and verified before use."
+        case .bundle(let target):
+            let size = target.manifest.assets.downloadByteCount.formatted(.byteCount(style: .file))
+            return "Repairing \(target.manifest.region) reuses verified files and may download up to \(size) over Wi-Fi. The current bundle stays in place until the replacement passes verification."
         }
     }
 
@@ -89,6 +110,7 @@ struct InstalledContentVerificationView: View {
         reports = []
         summary = nil
         repairMessage = nil
+        startedRegionalRepair = false
         current = nil
         total = 0
         task = Task {
@@ -177,7 +199,8 @@ struct InstalledContentVerificationView: View {
             switch self {
             case .archive(let archive): .archive(archive)
             case .model(let artifact): .model(artifact)
-            case .bundle, .unreadable: nil
+            case .bundle(let target): .bundle(target)
+            case .unreadable: nil
             }
         }
     }
@@ -185,21 +208,13 @@ struct InstalledContentVerificationView: View {
     private enum Repair {
         case archive(InstalledArchive)
         case model(OfflineModelArtifact)
+        case bundle(RegionalBundleStorage.Installed)
 
         var buttonTitle: String {
             switch self {
             case .archive: "Redownload verified edition"
             case .model: "Redownload model"
-            }
-        }
-
-        var confirmationMessage: String {
-            switch self {
-            case .archive(let archive):
-                return "\(archive.title) will be replaced after the new file passes verification."
-            case .model(let artifact):
-                let size = artifact.download.byteCount.formatted(.byteCount(style: .file))
-                return "The damaged \(artifact.name) will be removed. Its \(size) replacement is downloaded over Wi-Fi and verified before use."
+            case .bundle: "Repair regional bundle"
             }
         }
     }

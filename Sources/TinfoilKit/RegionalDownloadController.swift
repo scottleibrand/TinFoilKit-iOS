@@ -84,6 +84,21 @@ final class RegionalDownloadController: ObservableObject {
         }
     }
 
+    func repairEntry(for target: RegionalBundleStorage.Installed) -> RegionalBundleCatalog.Entry? {
+        guard isReady, operation == nil, !isRefreshing, pending == nil,
+              installed.contains(where: { $0.id == target.id && $0.manifest == target.manifest }) else { return nil }
+        return RegionalBundleCatalog.entries.first { $0.matches(target.manifest) }
+    }
+
+    func repair(_ target: RegionalBundleStorage.Installed) {
+        guard let entry = repairEntry(for: target) else { return }
+        begin(.reviewing, title: entry.region) { controller, id in
+            controller.pending = try await controller.downloader.loadRepair(entry, target: target)
+            try Task.checkCancellation()
+            try await controller.install(for: id)
+        }
+    }
+
     func resume() {
         guard isReady, let pending else { return }
         begin(.downloading, title: pending.manifest.region) { controller, id in
@@ -118,12 +133,13 @@ final class RegionalDownloadController: ObservableObject {
 
     private func install(for id: UUID) async throws {
         try Task.checkCancellation()
+        let repairing = pending?.repairTargetID != nil
         phase = .downloading
         let bundle = try await downloader.install(in: storage) { [weak self] progress in
             Task { @MainActor [weak self] in self?.report(progress, for: id) }
         }
-        let failure = await Self.selectBasemap(of: bundle, in: mapStorage)
-        NotificationCenter.default.post(name: .offlineSetupRegionalBundleInstalled, object: nil)
+        let failure = repairing ? nil : await Self.selectBasemap(of: bundle, in: mapStorage)
+        NotificationCenter.default.post(name: .offlineSetupRegionalBundleInstalled, object: repairing ? bundle.id : nil)
         completedID = bundle.id
         if let failure { error = failure }
     }

@@ -371,6 +371,146 @@ final class RegionalPlaceStorageTests: XCTestCase {
         }
     }
 
+    func testRegionalRepairRequiresPinnedMatchingManifestAndPreservesBundleOnFailure() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Source", isDirectory: true)
+        let mapBytes = basemapFixture()
+        try makeRegionalBundle(at: source, basemap: mapBytes)
+        let manifestURL = source.appendingPathComponent("manifest.json")
+        let manifestBytes = try Data(contentsOf: manifestURL)
+        let pin = SHA256.hash(data: manifestBytes).map { String(format: "%02x", $0) }.joined()
+        let directory = root.appendingPathComponent("Bundles", isDirectory: true)
+        let storage = RegionalBundleStorage(directory: directory)
+        let original = try await storage.install(source)
+        let folder = directory.appendingPathComponent(original.id.uuidString, isDirectory: true)
+        let map = folder.appendingPathComponent(RegionalBundleManifest.basemapFilename)
+        let originalPlaces = try Data(contentsOf: folder.appendingPathComponent("places.sqlite"))
+        let originalGraph = try Data(contentsOf: folder.appendingPathComponent("routing/tiles.tar"))
+        var corruptMap = mapBytes
+        corruptMap[corruptMap.count - 1] ^= 1
+        try corruptMap.write(to: map)
+
+        do {
+            _ = try await storage.install(source, repairTargetID: original.id)
+            XCTFail("Repair requires the publisher manifest pin")
+        } catch RegionalBundleManifest.Error.invalidManifest {}
+
+        var otherManifest = try XCTUnwrap(JSONSerialization.jsonObject(with: manifestBytes) as? [String: Any])
+        var assets = try XCTUnwrap(otherManifest["assets"] as? [String: Any])
+        var basemap = try XCTUnwrap(assets["basemap"] as? [String: Any])
+        basemap["dataVersion"] = "other-basemap-edition"
+        assets["basemap"] = basemap
+        otherManifest["assets"] = assets
+        let otherBytes = try JSONSerialization.data(withJSONObject: otherManifest)
+        try otherBytes.write(to: manifestURL)
+        let otherPin = SHA256.hash(data: otherBytes).map { String(format: "%02x", $0) }.joined()
+        do {
+            _ = try await storage.install(source, matchingManifestSHA256: pin, repairTargetID: original.id)
+            XCTFail("Repair must reject a mismatched manifest pin")
+        } catch RegionalBundleManifest.Error.invalidManifest {}
+        do {
+            _ = try await storage.install(source, matchingManifestSHA256: otherPin, repairTargetID: original.id)
+            XCTFail("Repair must replace only the exact installed manifest")
+        } catch RegionalBundleManifest.Error.invalidManifest {}
+        try manifestBytes.write(to: manifestURL)
+
+        let sourceRouting = source.appendingPathComponent("routing.tfkroute")
+        let routeBytes = try Data(contentsOf: sourceRouting)
+        var corruptRoute = routeBytes
+        corruptRoute[corruptRoute.count - 1] ^= 1
+        try corruptRoute.write(to: sourceRouting)
+        do {
+            _ = try await storage.install(source, matchingManifestSHA256: pin, repairTargetID: original.id)
+            XCTFail("A corrupt staged route must prevent publication")
+        } catch RegionalBundleManifest.Error.invalidArtifact("routing.tfkroute") {}
+        XCTAssertEqual(try Data(contentsOf: map), corruptMap)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("places.sqlite")), originalPlaces)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("routing/tiles.tar")), originalGraph)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [original.id.uuidString])
+
+        try routeBytes.write(to: sourceRouting)
+        let repaired = try await storage.install(source, matchingManifestSHA256: pin, repairTargetID: original.id)
+        XCTAssertEqual(repaired.id, original.id)
+        XCTAssertEqual(try Data(contentsOf: map), mapBytes)
+        try await storage.verifyInstalledBundle(repaired, checksums: true)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [original.id.uuidString])
+    }
+
+    func testStartedRegionalRepairReusesHealthyAssetsAndRestartsIdempotently() async throws {
+        let files = FileManager.default
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let source = root.appendingPathComponent("Source", isDirectory: true)
+        let basemapBytes = basemapFixture()
+        try makeRegionalBundle(at: source, basemap: basemapBytes)
+        let directory = root.appendingPathComponent("Bundles", isDirectory: true)
+        let storage = RegionalBundleStorage(directory: directory)
+        let original = try await storage.install(source)
+        let map = directory.appendingPathComponent(original.id.uuidString, isDirectory: true)
+            .appendingPathComponent(RegionalBundleManifest.basemapFilename)
+        var damagedBytes = basemapBytes
+        damagedBytes[damagedBytes.count - 1] ^= 1
+        try damagedBytes.write(to: map)
+        let target = try await storage.repairTarget(id: original.id, matching: original.manifest)
+        XCTAssertTrue(target.isUsable, "Same-size damage can pass the installed availability check")
+
+        let state = RegionalDownloadState(directory: root.appendingPathComponent("Pending", isDirectory: true))
+        let manifestBytes = try Data(contentsOf: source.appendingPathComponent("manifest.json"))
+        let pin = SHA256.hash(data: manifestBytes).map { String(format: "%02x", $0) }.joined()
+        let remote = try RegionalBundleDownloadSource(url: "https://example.invalid/manifest.json", sha256: pin)
+        var job = RegionalDownloadState.Job(source: remote, cellular: false, repairTargetID: original.id)
+        job.started = true
+        try state.prepare()
+        try manifestBytes.write(to: state.manifestFile)
+        try state.save(job)
+
+        let basemap = try XCTUnwrap(original.manifest.assets.basemap?.asset)
+        let incomingMap = state.asset(basemap, job: job).file
+        let seededCorruption = try await storage.seedRepairAsset(basemap, for: target, at: incomingMap)
+        XCTAssertFalse(seededCorruption)
+        XCTAssertFalse(files.fileExists(atPath: incomingMap.path))
+        XCTAssertFalse(files.fileExists(atPath: incomingMap.appendingPathExtension("repair-seed").path))
+
+        // An existing prefix and its checkpoint must stay untouched when an installed seed is offered.
+        let routing = original.manifest.assets.routing
+        let incomingRouting = state.asset(routing, job: job).file
+        let prefix = Data("partial download".utf8)
+        try prefix.write(to: incomingRouting)
+        let replacedPrefix = try await storage.seedRepairAsset(routing, for: target, at: incomingRouting)
+        XCTAssertFalse(replacedPrefix)
+        XCTAssertEqual(try Data(contentsOf: incomingRouting), prefix)
+        try files.removeItem(at: incomingRouting)
+        let checkpoint = incomingRouting.appendingPathExtension("checkpoint")
+        try prefix.write(to: checkpoint)
+        let replacedCheckpoint = try await storage.seedRepairAsset(routing, for: target, at: incomingRouting)
+        XCTAssertFalse(replacedCheckpoint)
+        XCTAssertEqual(try Data(contentsOf: checkpoint), prefix)
+        try files.removeItem(at: checkpoint)
+
+        // Only the damaged asset is local to the pending transfer. With an unreachable
+        // publisher, completion depends on reconstructing both healthy installed assets.
+        try basemapBytes.write(to: incomingMap)
+        let downloader = RegionalBundleDownload(directory: state.directory)
+        let repaired = try await downloader.install(in: storage) { _ in }
+        XCTAssertEqual(repaired.id, original.id)
+        XCTAssertEqual(try Data(contentsOf: map), basemapBytes)
+        try await storage.verifyInstalledBundle(repaired, checksums: true)
+        XCTAssertFalse(files.fileExists(atPath: state.directory.path))
+
+        // A restart after the swap and before cleanup finds the verified target at the same ID.
+        try state.prepare()
+        try manifestBytes.write(to: state.manifestFile)
+        try state.save(job)
+        let oldFolder = directory.appendingPathComponent(original.id.uuidString).appendingPathExtension("partial")
+        try files.createDirectory(at: oldFolder, withIntermediateDirectories: false)
+        let restarted = RegionalBundleDownload(directory: state.directory)
+        let verified = try await restarted.install(in: storage) { _ in }
+        XCTAssertEqual(verified.id, original.id)
+        XCTAssertFalse(files.fileExists(atPath: state.directory.path))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: directory.path), [original.id.uuidString])
+    }
+
     func testUnreadableRegionalBundleManifestIsReported() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

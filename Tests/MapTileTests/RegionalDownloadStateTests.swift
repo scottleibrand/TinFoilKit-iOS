@@ -88,6 +88,31 @@ final class RegionalDownloadStateTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: other), Data("abcdefghij".utf8))
     }
 
+    func testOlderDownloadJobAndRepairTargetSurviveReopening() throws {
+        let state = try makeState()
+        defer { try? state.discard() }
+        let source = try RegionalBundleDownloadSource(
+            url: "https://example.invalid/bundle/manifest.json", sha256: String(repeating: "b", count: 64)
+        )
+        try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "manifestSHA256": source.sha256, "cellular": true, "started": true
+        ]).write(to: state.jobFile)
+        let oldJob = try XCTUnwrap(state.job())
+        XCTAssertNil(oldJob.repairTargetID)
+        XCTAssertTrue(oldJob.cellular)
+
+        let target = UUID()
+        try state.save(.init(source: source, cellular: false, repairTargetID: target))
+        let reopened = RegionalDownloadState(directory: state.directory)
+        XCTAssertEqual(try reopened.job()?.repairTargetID, target)
+        XCTAssertEqual(try reopened.job()?.cellular, false)
+
+        try state.save(.init(source: source, cellular: true, repairTargetID: target))
+        XCTAssertThrowsError(try reopened.job()) {
+            XCTAssertEqual($0 as? RegionalBundleDownloadError, .invalidCheckpoint)
+        }
+    }
+
     private func makeState() throws -> RegionalDownloadState {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

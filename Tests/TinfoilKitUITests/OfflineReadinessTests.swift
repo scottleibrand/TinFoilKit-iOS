@@ -111,6 +111,65 @@ final class OfflineReadinessTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Integrity archive fixture"].exists)
     }
 
+    func testRegionalRepairResumesAfterRelaunch() throws {
+        struct Fixture: Decodable {
+            let url: String
+            let sha256: String
+            let downloadByteCount: Int64
+        }
+        guard let configuration = ProcessInfo.processInfo.environment["TFK_TEST_REGIONAL_REPAIR_FIXTURE"] else {
+            throw XCTSkip("Stage the damaged synthetic regional bundle and start its HTTPS fixture.")
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(configuration.utf8))
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-mapDownloadPolicy", "off", "-regionalCatalogFixtureURL", fixture.url,
+            "-regionalCatalogFixtureSHA256", fixture.sha256,
+            "-regionalCatalogFixtureBytes", String(fixture.downloadByteCount)
+        ]
+        app.launch()
+
+        func openVerification() {
+            let readiness = app.buttons["Offline readiness"]
+            XCTAssertTrue(readiness.waitForExistence(timeout: 10))
+            readiness.tap()
+            app.buttons["Verify installed content"].tap()
+            XCTAssertTrue(app.navigationBars["Verify installed content"].waitForExistence(timeout: 10))
+        }
+        openVerification()
+        app.buttons["Verify checksums"].tap()
+        let repair = app.buttons["Repair regional bundle"]
+        for _ in 0..<4 where !repair.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(repair.waitForExistence(timeout: 20))
+        repair.tap()
+        app.buttons["Redownload on Wi-Fi"].tap()
+        app.navigationBars["Verify installed content"].buttons["Offline readiness"].tap()
+        app.navigationBars["Offline readiness"].buttons["Library"].tap()
+
+        let banner = app.buttons["active-downloads-banner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 15))
+        banner.tap()
+        let resume = app.buttons["global-resume-region"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 30), "The fixture drops the first replacement transfer.")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(banner.waitForExistence(timeout: 15))
+        banner.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        resume.tap()
+        app.navigationBars["Downloads"].buttons["Done"].tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 30), "The app must resume and verify the replacement.")
+
+        openVerification()
+        app.buttons["Verify checksums"].tap()
+        let clean = app.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "Checked [0-9]+ items\\. No issues found\\.")
+        ).firstMatch
+        XCTAssertTrue(clean.waitForExistence(timeout: 30))
+    }
+
     func testOfflineReadinessAnswerCheckRespectsAskSetting() {
         continueAfterFailure = false
         let app = XCUIApplication()

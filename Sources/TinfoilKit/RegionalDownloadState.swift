@@ -6,12 +6,14 @@ struct RegionalDownloadState: Sendable {
         let schemaVersion: Int
         let manifestSHA256: String
         let cellular: Bool
+        let repairTargetID: UUID?
         var started: Bool
 
-        init(source: RegionalBundleDownloadSource, cellular: Bool) {
+        init(source: RegionalBundleDownloadSource, cellular: Bool, repairTargetID: UUID? = nil) {
             schemaVersion = 1
             manifestSHA256 = source.sha256
             self.cellular = cellular
+            self.repairTargetID = repairTargetID
             started = false
         }
     }
@@ -69,6 +71,12 @@ struct RegionalDownloadState: Sendable {
 
         func forgetCheckpoint() throws { try RegionalDownloadState.remove(checkpointFile) }
 
+        static func repairSeedDirectory(for file: URL) -> URL { file.appendingPathExtension("repair-seed") }
+
+        func discardInterruptedRepairSeed() throws {
+            try RegionalDownloadState.remove(Self.repairSeedDirectory(for: file))
+        }
+
         func reset() throws {
             try forgetCheckpoint()
             try RegionalDownloadState.remove(file)
@@ -105,7 +113,8 @@ struct RegionalDownloadState: Sendable {
             return nil
         }
         let job = try Self.read(Job.self, from: jobFile)
-        guard job.schemaVersion == 1, RegionalBundleManifest.isSHA256(job.manifestSHA256) else {
+        guard job.schemaVersion == 1, RegionalBundleManifest.isSHA256(job.manifestSHA256),
+              job.repairTargetID == nil || !job.cellular else {
             throw RegionalBundleDownloadError.invalidCheckpoint
         }
         return job
