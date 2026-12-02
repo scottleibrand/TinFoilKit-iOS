@@ -797,5 +797,138 @@
     "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_zh_top_nopic_2026-09.zim",
     "requiresLanguageSelection": true,
     "recommendedInsteadOf": "wikipedia-zh-top-mini"
+  },
+  {
+    "pack": {
+      "id": "ham-stackexchange-en",
+      "title": "Amateur Radio Q&A",
+      "version": "2026-10",
+      "source": "https://download.kiwix.org/zim/stack_exchange/ham.stackexchange.com_en_all_2026-10.zim",
+      "sha256": "cb8a0cd7ae0078279ace1cd2a05e60505aa2494c29e82dac1942bf4cd54fcf9c",
+      "sizeEstimate": 77108284,
+      "attribution": "Amateur Radio Stack Exchange contributors · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "Community questions and answers about radios, antennas, and station setup.",
+    "termsURL": "https://ham.stackexchange.com/help/licensing",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
+  },
+  {
+    "pack": {
+      "id": "outdoors-stackexchange-en",
+      "title": "Great Outdoors Q&A",
+      "version": "2026-10",
+      "source": "https://download.kiwix.org/zim/stack_exchange/outdoors.stackexchange.com_en_all_2026-10.zim",
+      "sha256": "73752057bd2253af6cf80c69caf0def158bcf378188f0fbc7ab8ed07bbbe9bc5",
+      "sizeEstimate": 141820374,
+      "attribution": "The Great Outdoors Stack Exchange contributors · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "Community questions and answers about hiking, camping, and outdoor equipment.",
+    "termsURL": "https://outdoors.stackexchange.com/help/licensing",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
+  },
+  {
+    "pack": {
+      "id": "diy-stackexchange-en",
+      "title": "Home Improvement Q&A",
+      "version": "2026-10",
+      "source": "https://download.kiwix.org/zim/stack_exchange/diy.stackexchange.com_en_all_2026-10.zim",
+      "sha256": "df795a094698282164ddee422814f88bf84841a2413c89ac23401efd71f22731",
+      "sizeEstimate": 2086024326,
+      "attribution": "Home Improvement Stack Exchange contributors · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "Community questions and answers about plumbing, electrical work, and home repairs.",
+    "termsURL": "https://diy.stackexchange.com/help/licensing",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
+  },
+  {
+    "pack": {
+      "id": "energypedia-en-all-nopic",
+      "title": "Energypedia",
+      "version": "2026-06",
+      "source": "https://download.kiwix.org/zim/other/energypedia_en_all_nopic_2026-06.zim",
+      "sha256": "f1b2cf0afde2927eab9acd2b6365144eae35986894c2a8eac7071045fd01d295",
+      "sizeEstimate": 722590405,
+      "attribution": "Energypedia contributors · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "Text-only guides on renewable energy, energy access, and efficiency.",
+    "termsURL": "https://energypedia.info/wiki/Terms_of_use",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
+  },
+  {
+    "pack": {
+      "id": "cd3wd-project-en",
+      "title": "CD3WD Practical Manuals",
+      "version": "2026-11",
+      "source": "https://download.kiwix.org/zim/zimit/cd3wdproject.org_en_all_2026-11.zim",
+      "sha256": "17043a699b43dac79b8a3887c99e67cc754d97cfa8df887c2a746bd0c64ed53c",
+      "sizeEstimate": 572637480,
+      "attribution": "CD3WD Project and original authors · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "Technical manuals on agriculture, water, and construction. Each work retains its own terms.",
+    "termsURL": "https://www.cd3wdproject.org/new/INPHO/VLIBRARY/X0032E/X0032E00.HTM",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
+  },
+  {
+    "pack": {
+      "id": "cdc-travelers-health-en",
+      "title": "CDC Travelers’ Health",
+      "version": "2024-11",
+      "source": "https://download.kiwix.org/zim/zimit/wwwnc.cdc.gov_en_all_2024-11.zim",
+      "sha256": "45c1c8d79a38a814098be41044a42d4ac7cc3dfa5cdfe398e9974e08d80591dc",
+      "sizeEstimate": 178326622,
+      "attribution": "U.S. Centers for Disease Control and Prevention · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "November 2024 snapshot of travel health guidance. Check current advisories when connected.",
+    "termsURL": "https://www.cdc.gov/other/agencymaterials.html",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
+  },
+  {
+    "pack": {
+      "id": "medlineplus-en",
+      "title": "MedlinePlus Health Reference",
+      "version": "2025-01",
+      "source": "https://download.kiwix.org/zim/zimit/medlineplus.gov_en_all_2025-01.zim",
+      "sha256": "3ce8933e8b249cf685f5f108e8f10d9a7e3becb2ee4e91f3aedb5b0cf4d2e596",
+      "sizeEstimate": 1944841111,
+      "attribution": "U.S. National Library of Medicine and credited contributors · Packaged by openZIM"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "January 2025 snapshot of health topics and medical tests from the U.S. National Library of Medicine.",
+    "termsURL": "https://medlineplus.gov/about/using/usingcontent/",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false
   }
 ]
