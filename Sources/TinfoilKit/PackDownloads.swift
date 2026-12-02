@@ -1114,6 +1114,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         LibraryIndexingLifecycle.shared.register()
+        NearbyLifecycle.shared.registerRefresh()
         NearbyPrivateReceiverSession.removeAbandonedStages(in: NearbyPrivateReceiverSession.appStagingDirectory)
         return true
     }

@@ -56,6 +56,8 @@ struct VerifyNearbyArchive {
 
         let reopened = NearbyArchiveTransfer(catalog: receivingCatalog, directory: stage)
         let reopenedDiscovery = NearbyDiscovery(publicReferences: [], archiveTransfer: reopened)
+        var offeredReceives: [String] = []
+        reopenedDiscovery.archiveReceiveDidStart = { offeredReceives.append($0) }
         reopenedDiscovery.start(publicSync: true)
         defer { reopenedDiscovery.stop() }
         try await wait("sender rediscovery", seconds: 60, for: {
@@ -63,10 +65,12 @@ struct VerifyNearbyArchive {
         })
         // Allow an entire catalog retry interval if the first connection follows a stale Bonjour result.
         try await wait("resumed receive", seconds: 60, for: { reopened.activeReceiveID != nil })
+        precondition(offeredReceives == ["archive-" + digest])
         reopenedDiscovery.finishTransfersWithoutDiscovery()
         precondition(!reopenedDiscovery.isRunning)
         try await wait("verified install", seconds: 120, for: { FileManager.default.fileExists(atPath: received.path) && !reopened.hasActiveTransfers })
         precondition(reopened.receivedIDs.contains("archive-" + digest))
+        precondition(offeredReceives == ["archive-" + digest])
         precondition(!FileManager.default.fileExists(atPath: partial.path))
         let finalSize = try FileManager.default.attributesOfItem(atPath: received.path)[.size] as? NSNumber
         precondition(finalSize?.uint64Value == fixtureBytes)
@@ -98,6 +102,28 @@ struct VerifyNearbyArchive {
         let receivedSeed = try Data(contentsOf: installedSeed)
         precondition(receivedSeed == seedData)
         print("A receiver without the bundled copy obtained the exact MIT starter archive.")
+        newDiscovery.stop()
+
+        let localStage = working.appendingPathComponent("complete-stage")
+        let localCheckpoint = localStage.appendingPathComponent(seedPin.sha256).appendingPathExtension("zim")
+        let localInstall = working.appendingPathComponent("complete-installed.zim")
+        try FileManager.default.createDirectory(at: localStage, withIntermediateDirectories: true)
+        try seedData.write(to: localCheckpoint)
+        let localReceiver = NearbyArchiveTransfer(catalog: .init(
+            pins: [seedPin], needs: { _ in !FileManager.default.fileExists(atPath: localInstall.path) },
+            source: { _ in nil },
+            install: { _, file in try FileManager.default.moveItem(at: file, to: localInstall) }
+        ), directory: localStage)
+        let localDiscovery = NearbyDiscovery(publicReferences: [], archiveTransfer: localReceiver)
+        var reportedOffer = false
+        localDiscovery.archiveReceiveDidStart = { _ in reportedOffer = true }
+        localDiscovery.start(publicSync: true)
+        defer { localDiscovery.stop() }
+        try await wait("complete local checkpoint installation", seconds: 45, for: {
+            localReceiver.receivedIDs.contains("archive-" + seedPin.sha256)
+        })
+        precondition(!reportedOffer)
+        print("Installing a complete local checkpoint did not report a new peer offer.")
     }
 
     @MainActor

@@ -46,6 +46,7 @@ final class NearbyDiscovery: ObservableObject {
         publicReferences.contains(where: { $0.id == id }) || archiveTransfer?.receivedIDs.contains(id) == true
     }
     var activityDidChange: ((Bool) -> Void)?
+    var archiveReceiveDidStart: ((String) -> Void)?
     var publicReferenceReceived: ((String) -> Void)?
 
     private let references: [NearbyPublicReference]
@@ -327,7 +328,12 @@ final class NearbyDiscovery: ObservableObject {
 
     private func notifyActivity() {
         if publicFileReceive != archiveTransfer?.receiveProgress {
+            let previousPin = publicFileReceive?.pin
             publicFileReceive = archiveTransfer?.receiveProgress
+            if let progress = publicFileReceive, !progress.isVerifying, progress.pin != previousPin,
+               let id = archiveTransfer?.activeReceiveID {
+                archiveReceiveDidStart?(id)
+            }
         }
         let active = hasActivePublicTransfer
         guard reportedActivity != active else { return }
