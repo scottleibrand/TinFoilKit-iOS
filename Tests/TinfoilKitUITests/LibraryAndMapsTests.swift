@@ -138,6 +138,36 @@ final class LibraryAndMapsTests: XCTestCase {
         #endif
     }
 
+    func testHouseholdHostCanShareOneWeatherGuide() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")
+        #else
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launchEnvironment["TFK_TEST_HOUSEHOLD_LOOPBACK"] = "1"
+        app.launch()
+        guard app.staticTexts["Weather Safety and Radio Directory"].waitForExistence(timeout: 8) else {
+            throw XCTSkip("Install the published Weather Safety book in the dedicated simulator.")
+        }
+        app.tabBars.buttons["Household"].tap()
+        let sharing = app.buttons["Share on local network"]
+        for _ in 0..<4 where !sharing.isHittable { app.swipeUp() }
+        sharing.tap()
+        let tsunami = app.switches["Tsunami evacuation and return"]
+        for _ in 0..<4 where !tsunami.isHittable { app.swipeUp() }
+        XCTAssertTrue(tsunami.waitForExistence(timeout: 8))
+        XCTAssertEqual(tsunami.value as? String, "0")
+        tsunami.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(tsunami.value as? String, "1")
+        let start = app.buttons["Start sharing"]
+        for _ in 0..<6 where !start.isHittable { app.swipeUp() }
+        start.tap()
+        let stop = app.buttons["Stop sharing"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 12))
+        stop.tap()
+        #endif
+    }
+
     func testDeferredQuestionSurvivesRelaunchWithoutAProviderKey() {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO"]

@@ -80,6 +80,26 @@ final class PackCatalogTests: XCTestCase {
     }
 
     @MainActor
+    func testHouseholdSharesSelectedWeatherGuidanceAndKeepsSourceTextOutOfQuotes() async throws {
+        let installed = try await InstalledLibrary.standard.archives()
+        guard installed.contains(where: { $0.pack?.id == "nws-weather-safety" }) else {
+            throw XCTSkip("Install the published Weather Safety book in the dedicated simulator.")
+        }
+        let chapters = await HouseholdShareView.weatherReferences()
+        XCTAssertEqual(chapters.count, 9)
+        let selected = try XCTUnwrap(chapters.first { $0.id == "nws-weather-safety-tsunami" })
+        XCTAssertEqual(selected.quoteParagraphs, Set(1...3))
+        let page = HouseholdSharePage(snapshot: HouseholdSnapshot(), publicReferences: [selected])
+        let html = String(decoding: page.body, as: UTF8.self)
+        XCTAssertTrue(html.contains("data-reference-passage>Near the coast"))
+        XCTAssertTrue(html.contains("https://www.weather.gov/safety/tsunami-during"))
+        XCTAssertTrue(html.contains("MIT"))
+        XCTAssertFalse(html.contains("data-reference-passage>https://"))
+        XCTAssertFalse(html.contains("Flood and flash flood safety"))
+        XCTAssertFalse(page.contentSecurityPolicy.contains("connect-src"))
+    }
+
+    @MainActor
     func testWebReaderReadsExactRangesFromTheUncompressedStarter() async throws {
         let entry = try XCTUnwrap(PackCatalog.entries.first { $0.pack.id == "tinfoil-kit-offline-starter" })
         guard let file = PackCatalog.bundledCopy(for: entry.pack) else {

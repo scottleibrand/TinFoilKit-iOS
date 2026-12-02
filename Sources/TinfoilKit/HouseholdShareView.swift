@@ -161,9 +161,11 @@ struct HouseholdShareView: View {
                 from: NearbyPublicReference.catalogReferences + NearbyPublicWebCatalog.references
             )
             let starter = await Self.starterReferences()
+            let weather = await Self.weatherReferences()
             guard !Task.isCancelled else { return }
-            publicReferences = verified + starter
+            publicReferences = verified + starter + weather
         }
+        .onReceive(PackDownloads.shared.$installedRevision) { _ in referenceRevision += 1 }
         .onReceive(NotificationCenter.default.publisher(for: .nearbyPublicWebChanged)) { _ in
             referenceRevision += 1
         }
@@ -244,10 +246,46 @@ struct HouseholdShareView: View {
     }
 
     static func starterReferences() async -> [HouseholdSharePublicReference] {
+        await chapterReferences(
+            id: "tinfoil-kit-offline-starter",
+            chapters: ["earthquake-safety", "prepare-offline"],
+            creditsPath: "license",
+            maximumBytes: 128 * 1024,
+            referencePrefix: "offline-starter"
+        )
+    }
+
+    static func weatherReferences() async -> [HouseholdSharePublicReference] {
+        await chapterReferences(
+            id: "nws-weather-safety",
+            chapters: ["tsunami", "flood", "power-recovery", "weather-radio", "wireless-alerts",
+                       "tornado", "lightning", "heat", "cold"],
+            creditsPath: "credits",
+            maximumBytes: 1024 * 1024
+        )
+    }
+
+    private static func chapterReferences(id: String, chapters: [String], creditsPath: String,
+                                          maximumBytes: Int, referencePrefix: String? = nil) async
+        -> [HouseholdSharePublicReference] {
+        guard let entry = PackCatalog.entries.first(where: {
+            $0.pack.id == id && $0.isDefault && $0.allowsArchiveSharing
+        }) else { return [] }
         let catalog = NearbyArchiveCatalog(downloads: .shared)
-        guard let pin = catalog.pins.first(where: { $0.id.hasPrefix("tinfoil-kit-offline-starter") }),
-              pin.byteCount <= 128 * 1024, let file = await catalog.source(pin),
-              let data = try? Data(contentsOf: file), data.count == pin.byteCount,
+        guard let pin = catalog.pins.first(where: { $0.id == entry.pack.editionKey }),
+              pin.byteCount <= maximumBytes, let file = await catalog.source(pin) else { return [] }
+        let task = Task.detached {
+            extractChapters(from: file, pin: pin, referencePrefix: referencePrefix ?? id, chapters: chapters,
+                            creditsPath: creditsPath)
+        }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    private nonisolated static func extractChapters(from file: URL, pin: NearbyPublicManifest, referencePrefix: String,
+                                                    chapters: [String], creditsPath: String) -> [HouseholdSharePublicReference] {
+        guard let input = try? FileHandle(forReadingFrom: file) else { return [] }
+        defer { try? input.close() }
+        guard let data = try? input.read(upToCount: pin.byteCount + 1), data.count == pin.byteCount,
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == pin.sha256,
               let archive = try? ZIMArchive(fileURL: file) else { return [] }
 
@@ -259,17 +297,22 @@ struct HouseholdShareView: View {
             return (resource, main)
         }
 
-        guard let (_, credits) = chapterContent("license"),
+        guard let (_, credits) = chapterContent(creditsPath),
               let license = try? credits.text(), !license.isEmpty else { return [] }
-        return ["earthquake-safety", "prepare-offline"].compactMap { chapter in
-            guard let (resource, main) = chapterContent(chapter),
-                  let paragraphs = try? main.select("p").array().map({ try $0.text() }),
+        return chapters.compactMap { chapter in
+            guard !Task.isCancelled, let (resource, main) = chapterContent(chapter),
+                  let paragraphs = try? main.children().array()
+                    .prefix(while: { (try? $0.text()) != "Original agency sources" })
+                    .filter({ $0.tagName() == "p" && $0.children().isEmpty() })
+                    .map({ try $0.text() }),
                   !paragraphs.isEmpty else { return nil }
-            let sourceLinks = (try? main.select("a[href]").array().map {
-                "\(try $0.text())\n\(try $0.attr("href"))"
+            let sourceLinks = (try? main.select("a[href]").array().compactMap { link -> String? in
+                let source = try link.attr("href")
+                return source.hasPrefix("https://") ? "\(try link.text())\n\(source)" : nil
             }) ?? []
-            let text = ([resource.title] + paragraphs + sourceLinks + [license]).joined(separator: "\n\n")
-            return HouseholdSharePublicReference(id: "offline-starter-" + chapter,
+            let text = ([resource.title] + paragraphs + sourceLinks + [license])
+                .joined(separator: "\n\n")
+            return HouseholdSharePublicReference(id: referencePrefix + "-" + chapter,
                                                  title: resource.title, text: text,
                                                  quoteParagraphs: Set(1...paragraphs.count))
         }
