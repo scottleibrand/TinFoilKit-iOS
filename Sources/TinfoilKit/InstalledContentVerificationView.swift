@@ -9,7 +9,7 @@ struct InstalledContentVerificationView: View {
     @State private var total = 0
     @State private var reports: [Report] = []
     @State private var summary: String?
-    @State private var pendingRepair: InstalledArchive?
+    @State private var pendingRepair: RepairRequest?
     @State private var repairMessage: String?
 
     var body: some View {
@@ -39,8 +39,8 @@ struct InstalledContentVerificationView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Label(report.title, systemImage: report.failed ? "exclamationmark.triangle" : "checkmark.circle")
                             Text(report.detail).font(.subheadline).foregroundStyle(.secondary)
-                            if report.failed, let archive = report.archive, packs.canRepair(archive) {
-                                Button("Redownload verified edition") { pendingRepair = archive }
+                            if let repair = report.repair, canRepair(repair) {
+                                Button(repair.buttonTitle) { pendingRepair = RepairRequest(reportID: report.id, repair: repair) }
                                     .buttonStyle(.borderless)
                                     .disabled(task != nil)
                             }
@@ -53,21 +53,34 @@ struct InstalledContentVerificationView: View {
         .navigationTitle("Verify installed content")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { task?.cancel() }
-        .confirmationDialog("Redownload this edition?", isPresented: Binding(
+        .confirmationDialog("Redownload offline content?", isPresented: Binding(
             get: { pendingRepair != nil },
             set: { if !$0 { pendingRepair = nil } }
-        ), titleVisibility: .visible, presenting: pendingRepair) { archive in
+        ), titleVisibility: .visible, presenting: pendingRepair) { request in
             Button("Redownload on Wi-Fi") {
-                guard packs.canRepair(archive) else { return }
+                guard canRepair(request.repair) else { return }
                 do {
-                    try packs.repair(archive)
-                    repairMessage = "Redownload queued. Verify the edition again after it finishes."
+                    switch request.repair {
+                    case .archive(let archive): try packs.repair(archive)
+                    case .model: try offlineModel.repairInstalledModel()
+                    }
+                    if let index = reports.firstIndex(where: { $0.id == request.reportID }) {
+                        reports[index].repair = nil
+                    }
+                    repairMessage = "Redownload queued. Run another check when it finishes."
                 } catch {
                     repairMessage = error.localizedDescription
                 }
             }
-        } message: { archive in
-            Text("\(archive.title) will be replaced after the new file passes verification.")
+        } message: { request in
+            Text(request.repair.confirmationMessage)
+        }
+    }
+
+    private func canRepair(_ repair: Repair) -> Bool {
+        switch repair {
+        case .archive(let archive): packs.canRepair(archive)
+        case .model: DownloadedLanguageModel.isSupported && offlineModel.canRepairInstalledModel
         }
     }
 
@@ -105,7 +118,7 @@ struct InstalledContentVerificationView: View {
             } catch {
                 items.append(.unreadable("Regional bundles", error.localizedDescription))
             }
-            if offlineModel.hasInstalledModelFiles { items.append(.model(offlineModel.artifact.name)) }
+            if offlineModel.hasInstalledModelFiles { items.append(.model(offlineModel.artifact)) }
             total = items.count
             for item in items {
                 guard !Task.isCancelled else { break }
@@ -119,18 +132,18 @@ struct InstalledContentVerificationView: View {
                     case .model:
                         try await offlineModel.verifyInstalledModel(checksums: checksums)
                     case .unreadable(_, let detail):
-                        reports.append(Report(title: item.title, detail: detail, failed: true, archive: nil))
+                        reports.append(Report(title: item.title, detail: detail, failed: true, repair: nil))
                         continue
                     }
                     try Task.checkCancellation()
                     reports.append(Report(title: item.title, detail: checksums ? "Checksums verified" : "File sizes checked",
-                                          failed: false, archive: nil))
+                                          failed: false, repair: nil))
                 } catch is CancellationError {
                     break
                 } catch {
                     if Task.isCancelled { break }
                     reports.append(Report(title: item.title, detail: error.localizedDescription,
-                                          failed: true, archive: item.archive))
+                                          failed: true, repair: item.repair))
                 }
             }
             if Task.isCancelled {
@@ -148,21 +161,52 @@ struct InstalledContentVerificationView: View {
     private enum Item {
         case archive(InstalledArchive)
         case bundle(RegionalBundleStorage.Installed)
-        case model(String)
+        case model(OfflineModelArtifact)
         case unreadable(String, String)
 
         var title: String {
             switch self {
             case .archive(let archive): archive.title
             case .bundle(let bundle): bundle.manifest.region
-            case .model(let name), .unreadable(let name, _): name
+            case .model(let artifact): artifact.name
+            case .unreadable(let name, _): name
             }
         }
 
-        var archive: InstalledArchive? {
-            guard case .archive(let archive) = self else { return nil }
-            return archive
+        var repair: Repair? {
+            switch self {
+            case .archive(let archive): .archive(archive)
+            case .model(let artifact): .model(artifact)
+            case .bundle, .unreadable: nil
+            }
         }
+    }
+
+    private enum Repair {
+        case archive(InstalledArchive)
+        case model(OfflineModelArtifact)
+
+        var buttonTitle: String {
+            switch self {
+            case .archive: "Redownload verified edition"
+            case .model: "Redownload model"
+            }
+        }
+
+        var confirmationMessage: String {
+            switch self {
+            case .archive(let archive):
+                return "\(archive.title) will be replaced after the new file passes verification."
+            case .model(let artifact):
+                let size = artifact.download.byteCount.formatted(.byteCount(style: .file))
+                return "The damaged \(artifact.name) will be removed. Its \(size) replacement is downloaded over Wi-Fi and verified before use."
+            }
+        }
+    }
+
+    private struct RepairRequest {
+        let reportID: UUID
+        let repair: Repair
     }
 
     private struct Report: Identifiable {
@@ -170,6 +214,6 @@ struct InstalledContentVerificationView: View {
         let title: String
         let detail: String
         let failed: Bool
-        let archive: InstalledArchive?
+        var repair: Repair?
     }
 }

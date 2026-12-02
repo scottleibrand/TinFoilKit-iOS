@@ -30,6 +30,14 @@ final class OfflineModelStore: ObservableObject {
         case failed(String)
     }
 
+    private enum RepairError: LocalizedError {
+        case unavailable
+
+        var errorDescription: String? {
+            "There is no installed model available to repair. Finish any active model download and try again."
+        }
+    }
+
     static let shared = OfflineModelStore(
         directory: URL.applicationSupportDirectory.appendingPathComponent("OfflineModel", isDirectory: true)
     )
@@ -53,6 +61,7 @@ final class OfflineModelStore: ObservableObject {
 
     var hasPartialDownload: Bool { files.hasPartial }
     var hasInstalledModelFiles: Bool { files.hasInstalledFiles }
+    var canRepairInstalledModel: Bool { operation == nil && files.hasInstalledFiles }
 
     func verifyInstalledModel(checksums: Bool) async throws {
         let verification = Task.detached(priority: .utility) { [files] in
@@ -63,6 +72,13 @@ final class OfflineModelStore: ObservableObject {
         } onCancel: {
             verification.cancel()
         }
+    }
+
+    func repairInstalledModel() throws {
+        guard canRepairInstalledModel else { throw RepairError.unavailable }
+        try files.invalidateInstalledReceipt()
+        installedURL = nil
+        download()
     }
 
     func download(cellular: Bool = false) {
@@ -153,6 +169,7 @@ struct OfflineModelFiles: Sendable {
     private var installed: URL { directory.appendingPathComponent("Installed", isDirectory: true) }
     private var staging: URL { directory.appendingPathComponent("Download", isDirectory: true) }
     private var model: URL { installed.appendingPathComponent(artifact.download.filename) }
+    private var receiptFile: URL { installed.appendingPathComponent("verified.json") }
 
     var partial: RegionalDownloadState.Asset {
         RegionalDownloadState.Asset(
@@ -170,7 +187,6 @@ struct OfflineModelFiles: Sendable {
     }
 
     func verifiedInstalledURL() -> URL? {
-        let receiptFile = installed.appendingPathComponent("verified.json")
         guard let size = RegionalDownloadState.regularSize(receiptFile), (1...1024).contains(size),
               let data = try? Data(contentsOf: receiptFile),
               let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
@@ -178,6 +194,8 @@ struct OfflineModelFiles: Sendable {
               receipt.byteCount == current.byteCount, receipt.modified == current.modified else { return nil }
         return model
     }
+
+    func invalidateInstalledReceipt() throws { try removeIfPresent(receiptFile) }
 
     var hasInstalledFiles: Bool { FileManager.default.fileExists(atPath: installed.path) }
 
