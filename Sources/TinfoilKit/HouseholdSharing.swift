@@ -70,6 +70,18 @@ struct HouseholdSharePublicReference: Identifiable, Sendable {
         self.quoteParagraphs = quoteParagraphs
     }
 
+    var paragraphs: [(text: String, anchor: String?)] {
+        var includesPassages = true
+        return text.components(separatedBy: "\n\n").enumerated().map { index, paragraph in
+            if paragraph.hasPrefix("Blank ") || paragraph.hasPrefix("Original Tinfoil Kit reference") {
+                includesPassages = false
+            }
+            let quotable = quoteParagraphs?.contains(index)
+                ?? (index > 0 && includesPassages && !paragraph.hasPrefix("Example:"))
+            return (paragraph, quotable ? "reference-\(id)-\(index)" : nil)
+        }
+    }
+
     static func verified(from references: [NearbyPublicReference]) -> [Self] {
         let publisherEntries = NearbyPublicWebEdition.editions.map(\.entry)
         return references.compactMap { reference in
@@ -111,7 +123,8 @@ struct HouseholdSharePage: Sendable {
 
     init(snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference] = [],
          directions: [HouseholdShareDirections] = [],
-         acceptsNotes: Bool = false, acceptsPins: Bool = false, familyForm: HouseholdFamilyEditForm? = nil) {
+         acceptsNotes: Bool = false, acceptsPins: Bool = false, familyForm: HouseholdFamilyEditForm? = nil,
+         offersHostAnswers: Bool = false) {
         self.acceptsNotes = acceptsNotes
         self.acceptsPins = acceptsPins
         let sharedPlaces = [snapshot.home].compactMap { $0 } + snapshot.pins
@@ -134,7 +147,7 @@ struct HouseholdSharePage: Sendable {
         }
         let nonce = UUID().uuidString
         let submissions = acceptsNotes || acceptsPins
-        let requestPolicy = submissions || familyForm != nil ? "; connect-src 'self'" : ""
+        let requestPolicy = submissions || familyForm != nil || offersHostAnswers ? "; connect-src 'self'" : ""
         contentSecurityPolicy = "\(Self.basePolicy); script-src 'nonce-\(nonce)'; form-action 'none'\(requestPolicy)"
         let html = """
         <!doctype html>
@@ -155,6 +168,7 @@ struct HouseholdSharePage: Sendable {
         <p id="search-status" role="status"></p>
         </div>
         \(publicReferences.isEmpty ? "" : Self.sharedAskForm)
+        \(offersHostAnswers ? HouseholdModelAnswerMarkup.html : "")
         \(content)
         \(waypointDownload == nil ? "" : Self.waypointLink)
         \(acceptsNotes ? Self.noteForm : "")
@@ -163,6 +177,7 @@ struct HouseholdSharePage: Sendable {
         </main>
         <script nonce="\(nonce)">\(Self.searchScript)
         \(publicReferences.isEmpty ? "" : Self.sharedAskScript)
+        \(offersHostAnswers ? HouseholdModelAnswerMarkup.script : "")
         \(submissions ? Self.proposalScript : "")
         \(familyForm == nil ? "" : HouseholdFamilyEditMarkup.script)</script>
         </html>
@@ -171,16 +186,10 @@ struct HouseholdSharePage: Sendable {
     }
 
     private static func publicReference(_ reference: HouseholdSharePublicReference) -> String {
-        var includesPassages = true
-        let paragraphs = reference.text.components(separatedBy: "\n\n").enumerated().map { index, paragraph in
-            if paragraph.hasPrefix("Blank ") || paragraph.hasPrefix("Original Tinfoil Kit reference") {
-                includesPassages = false
-            }
+        let paragraphs = reference.paragraphs.map { paragraph, anchor in
             let text = escape(paragraph)
-            let canQuote = reference.quoteParagraphs?.contains(index)
-                ?? (index > 0 && includesPassages && !paragraph.hasPrefix("Example:"))
-            guard canQuote else { return "<p>\(text)</p>" }
-            return "<p id=\"reference-\(escape(reference.id))-\(index)\" data-reference-passage>\(text)</p>"
+            guard let anchor else { return "<p>\(text)</p>" }
+            return "<p id=\"\(escape(anchor))\" data-reference-passage>\(text)</p>"
         }
         return "<section data-public-reference><h2>\(escape(reference.title))</h2>\(paragraphs.joined())</section>"
     }
@@ -193,7 +202,7 @@ struct HouseholdSharePage: Sendable {
         <input id="shared-question" maxlength="120" autocomplete="off" required>
         <button type="submit">Find cited quotes</button>
         </form>
-        <p>Questions stay in this browser.</p>
+        <p>Quote searches stay in this browser.</p>
         <p id="shared-ask-status" role="status"></p>
         <div id="shared-ask-results"></div>
         </div>
@@ -445,19 +454,23 @@ final class HouseholdShareServer: @unchecked Sendable {
     private var access = HouseholdShareAccess()
     private let page: HouseholdSharePage
     private let familyEditing: FamilyEditing?
+    private let hostAnswer: HouseholdHostAnswer?
     private let lifetime: TimeInterval
     private let deadline: ContinuousClock.Instant
     private var connections: [UUID: NWConnection] = [:]
     private var connectionGuests: [UUID: UUID] = [:]
     private var closed = false
     private var reviewingGuest: UUID?
+    private var answerRequest: (id: UUID, task: Task<Void, Never>)?
+    private var nextAnswerTime: ContinuousClock.Instant?
 
     init(address: HouseholdShareAddress, page: HouseholdSharePage, lifetime: TimeInterval = defaultLifetime,
-         familyEditing: FamilyEditing? = nil,
+         familyEditing: FamilyEditing? = nil, hostAnswer: HouseholdHostAnswer? = nil,
          event: @escaping @Sendable (Event) -> Void) throws {
         self.address = address
         self.page = page
         self.familyEditing = familyEditing
+        self.hostAnswer = hostAnswer
         self.event = event
         self.lifetime = lifetime
         self.deadline = ContinuousClock.now + .seconds(lifetime)
@@ -553,6 +566,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     }
 
     private func closeAllConnections() {
+        answerRequest?.task.cancel()
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
         connectionGuests.removeAll()
@@ -565,7 +579,10 @@ final class HouseholdShareServer: @unchecked Sendable {
         connections[id] = connection
         connection.start(queue: queue)
         receive(connection, id: id, received: Data())
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.close(id) }
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.answerRequest?.id != id else { return }
+            self.close(id)
+        }
     }
 
     private func receive(_ connection: NWConnection, id: UUID, received: Data) {
@@ -637,6 +654,17 @@ final class HouseholdShareServer: @unchecked Sendable {
                 status: "200 OK", type: "text/html; charset=utf-8", body: page.body,
                 headOnly: request[0] == "HEAD", contentSecurityPolicy: page.contentSecurityPolicy
             ))
+        } else if method == "POST", headers[HouseholdHostAnswer.marker] != nil {
+            guard let hostAnswer, sameOrigin, let length = HouseholdNoteProposal.bodyLength(
+                headers: headers, marker: HouseholdHostAnswer.marker, contentType: "application/json",
+                maximumBytes: HouseholdHostAnswer.maximumBodyBytes
+            ) else {
+                send(connection, id: id, text: "Not found", status: "404 Not Found")
+                return
+            }
+            receiveBody(connection, id: id, body: initialBody, length: length, complete: complete) { [self] body in
+                answerGuest(connection, id: id, body: body, using: hostAnswer)
+            }
         } else if request[0] == "POST", sameOrigin, let length = HouseholdNoteProposal.bodyLength(
             headers: headers, marker: Self.familyEditMarker, contentType: "application/json",
             maximumBytes: HouseholdFamilyEditRequest.maximumBodyBytes
@@ -658,6 +686,40 @@ final class HouseholdShareServer: @unchecked Sendable {
     private func currentPage() -> HouseholdSharePage {
         guard let familyEditing else { return page }
         return DispatchQueue.main.sync { familyEditing.page() }
+    }
+
+    private func answerGuest(_ connection: NWConnection, id: UUID, body: Data, using hostAnswer: HouseholdHostAnswer) {
+        guard let question = HouseholdHostAnswer.Question.parse(body) else {
+            sendAnswer(connection, id: id, reply: .init(message: "Enter a question of up to 240 characters."),
+                       status: "400 Bad Request")
+            return
+        }
+        let now = ContinuousClock.now
+        guard answerRequest == nil, nextAnswerTime.map({ $0 <= now }) ?? true else {
+            sendAnswer(connection, id: id, reply: .init(message: "The host phone is busy. Try again in a moment."),
+                       status: "429 Too Many Requests")
+            return
+        }
+        nextAnswerTime = now + .seconds(10)
+        let task = Task { [weak self] in
+            let reply = await hostAnswer.respond(to: question)
+            self?.queue.async { [weak self] in
+                guard let self, self.answerRequest?.id == id else { return }
+                self.answerRequest = nil
+                guard self.connectionGuests[id] != nil else { return }
+                self.sendAnswer(connection, id: id, reply: reply, status: "200 OK")
+            }
+        }
+        answerRequest = (id, task)
+        queue.asyncAfter(deadline: .now() + 50) { [weak self] in
+            guard let self, self.answerRequest?.id == id else { return }
+            self.close(id)
+        }
+    }
+
+    private func sendAnswer(_ connection: NWConnection, id: UUID, reply: HouseholdHostAnswer.Reply, status: String) {
+        guard let body = try? JSONEncoder().encode(reply) else { close(id); return }
+        send(connection, id: id, data: response(status: status, type: "application/json", body: body))
     }
 
     private func applyFamilyEdit(_ connection: NWConnection, id: UUID, body: Data) {
@@ -786,6 +848,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     }
 
     private func close(_ id: UUID) {
+        if answerRequest?.id == id { answerRequest?.task.cancel() }
         connectionGuests.removeValue(forKey: id)
         connections.removeValue(forKey: id)?.cancel()
     }
