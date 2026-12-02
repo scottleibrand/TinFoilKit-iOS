@@ -38,6 +38,21 @@ struct NearbyView: View {
                     set: { nearby.setPublicSyncEnabled($0) }
                 ))
                 if nearby.publicSyncEnabled {
+                    Picker("Keep free on this iPhone", selection: Binding(
+                        get: { nearby.storageReserve },
+                        set: { nearby.setStorageReserve($0) }
+                    )) {
+                        ForEach(NearbyLifecycle.StorageReserve.allCases) { reserve in
+                            if reserve == .automatic {
+                                Text("Automatic").tag(reserve)
+                            } else {
+                                Text(reserve.bytes.formatted(.byteCount(style: .decimal))).tag(reserve)
+                            }
+                        }
+                    }
+                    Text("Nearby checks this reserve before starting or resuming a book or regional download.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     if let progress = discovery.publicFileReceive {
                         let title = NearbyBasemapCatalog.edition(for: progress.pin)?.title
                             ?? NearbyRegionalCatalog.asset(for: progress.pin)?.title ?? "Offline reference"

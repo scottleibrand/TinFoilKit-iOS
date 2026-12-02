@@ -4,11 +4,20 @@ import UIKit
 /// Keeps opt-in discovery alive across tabs and gives established public transfers time to finish.
 @MainActor
 final class NearbyLifecycle: ObservableObject {
+    enum StorageReserve: Int, CaseIterable, Identifiable {
+        case automatic = 0, oneGB = 1, fiveGB = 5, tenGB = 10
+
+        var id: Self { self }
+        var bytes: Int64 { Int64(rawValue) * 1_000_000_000 }
+    }
+
     let discovery: NearbyDiscovery
     let notifications: NearbyResumeNotifications
     @Published private(set) var publicSyncEnabled: Bool
+    @Published private(set) var storageReserve: StorageReserve
 
     private static let preferenceKey = "nearbyPublicSyncEnabled"
+    private static let storageReserveKey = "nearbyPublicStorageReserveGB"
     private let defaults: UserDefaults
     private var phase: ScenePhase = .inactive
     private var nearbyScreens: Set<UUID> = []
@@ -19,6 +28,7 @@ final class NearbyLifecycle: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         publicSyncEnabled = defaults.bool(forKey: Self.preferenceKey)
+        storageReserve = Self.readStorageReserve(defaults)
         let catalog = NearbyArchiveCatalog(downloads: .shared)
         let basemaps = NearbyBasemapCatalog()
         let regional = NearbyRegionalCatalog()
@@ -47,7 +57,8 @@ final class NearbyLifecycle: ObservableObject {
                 if let asset = NearbyRegionalCatalog.asset(for: pin) { return asset.kind == .routing }
                 return NearbyBasemapCatalog.edition(for: pin) == nil
             }),
-            directory: archiveStage
+            directory: archiveStage,
+            freeSpaceReserve: { Self.readStorageReserve(defaults).bytes }
         )
         if archiveTransfer == nil {
             Task { try? await NearbyArchiveFiles(directory: archiveStage).prune(keeping: []) }
@@ -95,6 +106,16 @@ final class NearbyLifecycle: ObservableObject {
             endBackgroundTask()
         }
         updateDiscovery()
+    }
+
+    func setStorageReserve(_ reserve: StorageReserve) {
+        guard reserve != storageReserve else { return }
+        defaults.set(reserve.rawValue, forKey: Self.storageReserveKey)
+        storageReserve = reserve
+    }
+
+    private static func readStorageReserve(_ defaults: UserDefaults) -> StorageReserve {
+        StorageReserve(rawValue: defaults.integer(forKey: storageReserveKey)) ?? .automatic
     }
 
     private func updateDiscovery() {
