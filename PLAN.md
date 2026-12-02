@@ -189,6 +189,8 @@ Implement the most useful mobile workflows independently before resuming desktop
 
 The [nearby disaster-sharing plan](DISASTER-SHARING.md) covers a lightweight install, automatic nearby exchange of verified public content, and explicit approval for private material.
 
+Nearby saves a free-space reserve for automatic public book and regional downloads. It checks the reserve and install footprint before connecting to a peer and keeps a partial download if space is insufficient.
+
 Downloads shows bytes received, measured speed, and estimated time remaining for library, regional, and model transfers. Resumed offsets and verified local assets do not contribute to the speed estimate. A stalled transfer keeps its byte count and drops its stale estimate.
 
 Offline Ask uses on-device query planning and the original question together for installed books, so a literal match does not prevent a related term from surfacing a passage. Search remains model-free. A simulator fixture checks both buttons and opens the retrieved PDF; verify real query generation with Apple Intelligence and Gemma on an iPhone.

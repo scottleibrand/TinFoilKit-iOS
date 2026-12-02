@@ -102,6 +102,29 @@ final class NearbyArchiveFilesTests: XCTestCase {
         XCTAssertEqual(offset, 2)
     }
 
+    func testConfiguredReservePreservesCheckpointWhenOneByteShort() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = NearbyArchiveFiles(directory: directory)
+        let bytes = Data([1, 2, 3])
+        let digest = sha256(bytes)
+        let size = UInt64(bytes.count)
+        let reserve: Int64 = 1_000_000_000
+        _ = try await files.prepare(digest: digest, byteCount: size, availableBytes: .max)
+        _ = try await files.append(bytes.prefix(2), at: 0, digest: digest, byteCount: size)
+
+        await expect(.insufficientStorage) {
+            _ = try await files.prepare(digest: digest, byteCount: size, availableBytes: reserve + 3,
+                                        freeSpaceReserve: reserve)
+        }
+        let offset = try await files.prepare(digest: digest, byteCount: size, availableBytes: reserve + 4,
+                                             freeSpaceReserve: reserve)
+        XCTAssertEqual(offset, 2)
+        _ = try await files.append(bytes.suffix(1), at: offset, digest: digest, byteCount: size)
+        let source = try await files.verifiedFile(digest: digest, byteCount: size)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
     func testRejectsBadBytesAndUnsafePaths() async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -44,7 +44,7 @@ actor NearbyArchiveFiles {
 
     /// A file's length determines its resume point. Each appended range is synchronized before returning.
     func prepare(digest: String, byteCount: UInt64, availableBytes: Int64? = nil,
-                 reservesIndexSpace: Bool = true) throws -> UInt64 {
+                 reservesIndexSpace: Bool = true, freeSpaceReserve: Int64 = 0) throws -> UInt64 {
         try Task.checkCancellation()
         let file = try stagingFile(digest: digest, byteCount: byteCount)
         var directory = self.directory
@@ -67,9 +67,10 @@ actor NearbyArchiveFiles {
         ).volumeAvailableCapacityForImportantUsage
         // ZIM archives need room for indexing. Routing packs need room to unpack their graphs.
         let indexBytes = reservesIndexSpace ? Int64(byteCount) : 0
-        guard let available, available >= Self.storageMargin,
-              indexBytes <= available - Self.storageMargin,
-              Int64(byteCount - offset) <= available - Self.storageMargin - indexBytes else {
+        let margin = max(Self.storageMargin, freeSpaceReserve)
+        guard let available, available >= margin,
+              indexBytes <= available - margin,
+              Int64(byteCount - offset) <= available - margin - indexBytes else {
             throw TransferError.insufficientStorage
         }
         return offset

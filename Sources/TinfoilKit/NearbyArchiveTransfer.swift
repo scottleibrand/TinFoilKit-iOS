@@ -50,6 +50,7 @@ final class NearbyArchiveTransfer {
 
     private let catalog: Catalog
     private let files: NearbyArchiveFiles
+    private let freeSpaceReserve: @MainActor () -> Int64
     private var targets: [String: NWEndpoint] = [:]
     private var attempted: [String: [String: ContinuousClock.Instant]] = [:]
     private var retry: Task<Void, Never>?
@@ -65,9 +66,10 @@ final class NearbyArchiveTransfer {
     var hasActiveTransfers: Bool { inbound?.active == true || receiveProgress != nil }
     var activeReceiveID: String? { receiveProgress.map { Self.receiveID($0.pin) } }
 
-    init(catalog: Catalog, directory: URL) {
+    init(catalog: Catalog, directory: URL, freeSpaceReserve: @escaping @MainActor () -> Int64 = { 0 }) {
         self.catalog = catalog
         files = NearbyArchiveFiles(directory: directory)
+        self.freeSpaceReserve = freeSpaceReserve
     }
 
     func updateTargets(_ targets: [String: NWEndpoint]) {
@@ -194,7 +196,8 @@ final class NearbyArchiveTransfer {
         let total = UInt64(pin.byteCount)
         do {
             var offset = try await files.prepare(digest: pin.sha256, byteCount: total,
-                                                 reservesIndexSpace: catalog.reservesIndexSpace(pin))
+                                                 reservesIndexSpace: catalog.reservesIndexSpace(pin),
+                                                 freeSpaceReserve: freeSpaceReserve())
             guard !draining, !link.closed else { return }
             if offset < total {
                 guard await link.connect(), !draining,
