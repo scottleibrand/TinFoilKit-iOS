@@ -541,5 +541,261 @@
     "allowsArchiveSharing": false,
     "detail": "Consulta las introducciones y fichas de una selección de artículos populares en español.",
     "termsURL": "https://es.wikipedia.org/wiki/Wikipedia:Derechos_de_autor"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-en-top-mini",
+      "title": "English Wikipedia · top articles, introductions",
+      "version": "2026-09",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_en_top_mini_2026-09.zim",
+      "sha256": "9e75b5f03b4ff61864772d811bd9715c9cdc27a429229abb779aaa3cc3aa8e05",
+      "sizeEstimate": 296858160,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "wikipediaEdition": "top_mini",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Opening paragraphs from a selection of English Wikipedia articles.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_en_top_mini_2026-09.zim"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-en-top-maxi",
+      "title": "English Wikipedia · top articles, with pictures",
+      "version": "2026-09",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_en_top_maxi_2026-09.zim",
+      "sha256": "7c08d2a7557ef7e3da751bb429d081e1c7c8971e50fee4fef097021a03ea6b0a",
+      "sizeEstimate": 6991081681,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "en",
+    "isDefault": true,
+    "wikipediaEdition": "top_maxi",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Full articles and pictures from a selection of English Wikipedia.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_en_top_maxi_2026-09.zim",
+    "individualDownloadOnly": true
+  },
+  {
+    "pack": {
+      "id": "wikipedia-ar-top-mini",
+      "title": "Arabic Wikipedia · top articles, introductions",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_ar_top_mini_2026-10.zim",
+      "sha256": "30f05284aa71cadf38dff937fc7bb1dc23f30026baa05afaff0f06c04a90c182",
+      "sizeEstimate": 249757206,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "ar",
+    "isDefault": true,
+    "wikipediaEdition": "top_mini",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Opening paragraphs from a selection of Arabic Wikipedia articles.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_ar_top_mini_2026-10.zim",
+    "requiresLanguageSelection": true
+  },
+  {
+    "pack": {
+      "id": "wikipedia-ar-top-nopic",
+      "title": "Arabic Wikipedia · top articles, text only",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_ar_top_nopic_2026-10.zim",
+      "sha256": "d8d5abee1c93cb525c35065aa94bc1fdc9e36e6705212f6c73664db6d2a3fecc",
+      "sizeEstimate": 1001279253,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "ar",
+    "isDefault": true,
+    "wikipediaEdition": "top_nopic",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Full articles from a selection of Arabic Wikipedia without pictures.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_ar_top_nopic_2026-10.zim",
+    "requiresLanguageSelection": true,
+    "recommendedInsteadOf": "wikipedia-ar-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-ja-top-mini",
+      "title": "Japanese Wikipedia · top articles, introductions",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_ja_top_mini_2026-10.zim",
+      "sha256": "d5b7cc4afb2d4097980882cd6090ebbdf769e52e00996d1220b720dff75987f1",
+      "sizeEstimate": 190596768,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "ja",
+    "isDefault": true,
+    "wikipediaEdition": "top_mini",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Opening paragraphs from a selection of Japanese Wikipedia articles.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_ja_top_mini_2026-10.zim",
+    "requiresLanguageSelection": true
+  },
+  {
+    "pack": {
+      "id": "wikipedia-ja-top-nopic",
+      "title": "Japanese Wikipedia · top articles, text only",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_ja_top_nopic_2026-10.zim",
+      "sha256": "b1d7c29ee623a45aed5e6c68178d7cac72f94fc34be2507d20bb7f56a02cd599",
+      "sizeEstimate": 1930844310,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "ja",
+    "isDefault": true,
+    "wikipediaEdition": "top_nopic",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Full articles from a selection of Japanese Wikipedia without pictures.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_ja_top_nopic_2026-10.zim",
+    "requiresLanguageSelection": true,
+    "recommendedInsteadOf": "wikipedia-ja-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-ko-top-mini",
+      "title": "Korean Wikipedia · top articles, introductions",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_ko_top_mini_2026-10.zim",
+      "sha256": "49e6c701bc1ac40af99157b63d97e05f611ef171f4f9ff53ef95ea953d592a2e",
+      "sizeEstimate": 170537796,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "ko",
+    "isDefault": true,
+    "wikipediaEdition": "top_mini",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Opening paragraphs from a selection of Korean Wikipedia articles.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_ko_top_mini_2026-10.zim",
+    "requiresLanguageSelection": true
+  },
+  {
+    "pack": {
+      "id": "wikipedia-ko-top-nopic",
+      "title": "Korean Wikipedia · top articles, text only",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_ko_top_nopic_2026-10.zim",
+      "sha256": "31990149bd80b0d229ab18d6e249f4ee46886eb4fe9d437186a26ac5757ff0e7",
+      "sizeEstimate": 883966571,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "ko",
+    "isDefault": true,
+    "wikipediaEdition": "top_nopic",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Full articles from a selection of Korean Wikipedia without pictures.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_ko_top_nopic_2026-10.zim",
+    "requiresLanguageSelection": true,
+    "recommendedInsteadOf": "wikipedia-ko-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-uk-top-mini",
+      "title": "Ukrainian Wikipedia · top articles, introductions",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_uk_top_mini_2026-10.zim",
+      "sha256": "ea0f7733c20e23ec1238f2948e6d294d9926f4cacb84e182c83a0f3916663145",
+      "sizeEstimate": 206087707,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "uk",
+    "isDefault": true,
+    "wikipediaEdition": "top_mini",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Opening paragraphs from a selection of Ukrainian Wikipedia articles.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_uk_top_mini_2026-10.zim",
+    "requiresLanguageSelection": true
+  },
+  {
+    "pack": {
+      "id": "wikipedia-uk-top-nopic",
+      "title": "Ukrainian Wikipedia · top articles, text only",
+      "version": "2026-10",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_uk_top_nopic_2026-10.zim",
+      "sha256": "6d02c7c7bb0e69c2d8b58568764970812867d73eea4f71c2649ae3a18bcfd178",
+      "sizeEstimate": 1005106095,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "uk",
+    "isDefault": true,
+    "wikipediaEdition": "top_nopic",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Full articles from a selection of Ukrainian Wikipedia without pictures.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_uk_top_nopic_2026-10.zim",
+    "requiresLanguageSelection": true,
+    "recommendedInsteadOf": "wikipedia-uk-top-mini"
+  },
+  {
+    "pack": {
+      "id": "wikipedia-zh-top-mini",
+      "title": "Chinese Wikipedia · top articles, introductions",
+      "version": "2026-09",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_zh_top_mini_2026-09.zim",
+      "sha256": "a782bc79017f17afd970a49136a9b4b85defc4c237566482220c737a51bef44f",
+      "sizeEstimate": 277179909,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "essentials",
+    "language": "zh",
+    "isDefault": true,
+    "wikipediaEdition": "top_mini",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Opening paragraphs from a selection of Chinese Wikipedia articles.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_zh_top_mini_2026-09.zim",
+    "requiresLanguageSelection": true
+  },
+  {
+    "pack": {
+      "id": "wikipedia-zh-top-nopic",
+      "title": "Chinese Wikipedia · top articles, text only",
+      "version": "2026-09",
+      "source": "https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_zh_top_nopic_2026-09.zim",
+      "sha256": "f0ffd1233ea17dec02a968cb9459824da296380f506fa864e0f782ca3159a9a2",
+      "sizeEstimate": 1550956661,
+      "attribution": "Wikipedia contributors · CC BY-SA · Packaged by Kiwix"
+    },
+    "section": "extended",
+    "language": "zh",
+    "isDefault": true,
+    "wikipediaEdition": "top_nopic",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": false,
+    "detail": "Full articles from a selection of Chinese Wikipedia without pictures.",
+    "termsURL": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "fallbackMirror": "https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_zh_top_nopic_2026-09.zim",
+    "requiresLanguageSelection": true,
+    "recommendedInsteadOf": "wikipedia-zh-top-mini"
   }
 ]

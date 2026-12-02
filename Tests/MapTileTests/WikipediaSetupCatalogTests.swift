@@ -4,9 +4,11 @@ import XCTest
 
 final class WikipediaSetupCatalogTests: XCTestCase {
     func testOnlyPinnedVariantsAreOfferedForEachLanguage() throws {
-        XCTAssertEqual(PackCatalog.wikipediaVariants(for: .english), [.topText, .completeText, .completeIllustrated])
-        XCTAssertNil(PackCatalog.wikipediaPack(for: .english, edition: .topIntros))
+        XCTAssertEqual(PackCatalog.wikipediaVariants(for: .english),
+                       [.topIntros, .topText, .topIllustrated, .completeText, .completeIllustrated])
+        XCTAssertEqual(PackCatalog.wikipediaPack(for: .english, edition: .topIntros)?.id, "wikipedia-en-top-mini")
         XCTAssertEqual(PackCatalog.wikipediaPack(for: .english, edition: .topText)?.id, "wikipedia-en-top-nopic")
+        XCTAssertEqual(PackCatalog.wikipediaPack(for: .english, edition: .topIllustrated)?.id, "wikipedia-en-top-maxi")
         XCTAssertEqual(PackCatalog.wikipediaPack(for: .english, edition: .completeText)?.id, "wikipedia-en-all-nopic")
         XCTAssertEqual(PackCatalog.wikipediaPack(for: .english, edition: .completeIllustrated)?.id, "wikipedia-en-all-maxi")
 
@@ -19,6 +21,21 @@ final class WikipediaSetupCatalogTests: XCTestCase {
             XCTAssertLessThan(compact.sizeEstimate, text.sizeEstimate)
             XCTAssertTrue(PackCatalog.isWikipediaSetupChoice(compact))
             XCTAssertTrue(PackCatalog.isWikipediaSetupChoice(text))
+        }
+    }
+
+    func testAdditionalLanguagesRequireExplicitSelectionInCompactPresets() {
+        let additional: [PackCatalog.Language] = [.arabic, .chinese, .japanese, .korean, .ukrainian]
+        let essentials = Set(PackCatalog.packs(for: .essentials, language: nil).map(\.id))
+        let recommended = Set(PackCatalog.packs(for: .recommended, language: nil).map(\.id))
+        let all = Set(PackCatalog.packs(for: .all, language: nil).map(\.id))
+        for language in additional {
+            let compact = "wikipedia-\(language.rawValue)-top-mini"
+            let text = "wikipedia-\(language.rawValue)-top-nopic"
+            XCTAssertFalse(essentials.contains(compact))
+            XCTAssertFalse(recommended.contains(text))
+            XCTAssertTrue(all.contains(compact))
+            XCTAssertTrue(all.contains(text))
         }
     }
 
