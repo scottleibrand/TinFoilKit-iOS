@@ -622,6 +622,62 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["North Hospital"].exists)
     }
 
+    func testAskRoutesBetweenTwoInstalledPlaces() throws {
+        try requireWashingtonMapFixture()
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "NO", "-mapDownloadPolicy", "off"]
+        app.launch()
+        submitMapQuestion("Walk from Georgetown Waterfront Park to 1735 North Lynn Street", in: app)
+
+        XCTAssertTrue(app.staticTexts["Directions from Georgetown Waterfront Park"].waitForExistence(timeout: 10))
+        let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Walking to 1735 North Lynn Street")).firstMatch
+        XCTAssertTrue(choice.exists)
+        choice.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        let steps = app.buttons["Route steps"]
+        XCTAssertTrue(steps.waitForExistence(timeout: 15))
+        steps.tap()
+        XCTAssertTrue(app.navigationBars["Route steps"].waitForExistence(timeout: 5))
+    }
+
+    func testAskShowsAnInstalledPlaceOnMap() throws {
+        try requireWashingtonMapFixture()
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "NO", "-mapDownloadPolicy", "off"]
+        app.launch()
+        submitMapQuestion("Show Georgetown Waterfront Park on the map", in: app)
+        let place = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Georgetown Waterfront Park")).firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        place.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        XCTAssertTrue(app.navigationBars["Map"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Georgetown Waterfront Park"].exists)
+    }
+
+    private func requireWashingtonMapFixture() throws {
+        guard ProcessInfo.processInfo.environment["TFK_TEST_ASK_WASHINGTON_REGION"] == "1" else {
+            throw XCTSkip("Install the Washington, DC regional bundle in the dedicated simulator first.")
+        }
+    }
+
+    private func submitMapQuestion(_ text: String, in app: XCUIApplication) {
+        app.tabBars.buttons["Ask"].tap()
+        let question = app.descendants(matching: .any)["ask-question"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 10))
+        question.tap()
+        question.typeText(text)
+        app.buttons["ask-dismiss-keyboard"].tap()
+        app.buttons["ask-submit"].tap()
+    }
+
     func testAskCoordinatesOfferBothModesAndOpenDrivingSteps() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO", "-mapDownloadPolicy", "off"]

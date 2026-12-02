@@ -89,14 +89,41 @@ final class HomeRouteQuestionTests: XCTestCase {
         XCTAssertEqual(shared.matchingPins(in: ["Meeting Place", "Meeting Place North"]), [0])
     }
 
-    func testLeavesUnsupportedOriginsAndCompoundQuestionsWithOrdinaryAsk() {
+    func testResolvesAnExplicitStartingPointOrMapLookup() throws {
+        let drive = try XCTUnwrap(HomeRouteQuestion.parse("Drive from 7117 Arlington Road, Bethesda to Home."))
+        XCTAssertEqual(drive.origin, "7117 Arlington Road, Bethesda")
+        XCTAssertTrue(drive.refersToHome)
+        XCTAssertEqual(drive.mode, .driving)
+
+        let walk = try XCTUnwrap(HomeRouteQuestion.parse("Walk from .5, -122.33 to 47°36′22″N, 122°19′55″W."))
+        XCTAssertEqual(walk.origin, ".5, -122.33")
+        XCTAssertEqual(walk.rawDestination, "47°36′22″N, 122°19′55″W")
+
+        guard case let .destination(nearest) = OfflineAskIntent.parse("Drive from Bethesda to the nearest hospital") else {
+            return XCTFail("Expected directions from an explicit origin")
+        }
+        XCTAssertEqual(nearest.origin, "Bethesda")
+        XCTAssertEqual(NearbyServiceQuestion.parse(nearest.rawDestination), .hospital)
+
+        guard case let .place(query) = OfflineAskIntent.parse("Find Georgetown Waterfront Park on the map.") else {
+            return XCTFail("Expected a map lookup")
+        }
+        XCTAssertEqual(query.rawDestination, "Georgetown Waterfront Park")
+        XCTAssertFalse(OfflineAskIntent.place(query).canUseHouseholdNotes)
+        let ambiguous = try XCTUnwrap(HomeRouteQuestion.parse("How do I get from worry to sleep?"))
+        XCTAssertTrue(ambiguous.allowsLibraryFallback)
+        XCTAssertNil(HomeRouteQuestion.parseLookup("Show me the park. Is it open on the map?"))
+    }
+
+    func testLeavesUnsupportedSyntaxAndCompoundQuestionsWithOrdinaryAsk() {
         for question in [
             "Walk to Meeting Place",
-            "Drive from work to Meeting Place",
+            "Drive from work",
             "How do I repair a walking stick?",
             "Walk from home to",
             "Walk from home to Meeting Place? Is it open?",
-            "Directions from work to Meeting Place",
+            "Directions from work to",
+            "Directions from work to the park to the store",
             "Directions to Meeting Place; is it open?",
             "Directions to Meeting Place. Where do I park?",
             "Directions to Meeting Place, and tell me if it's open",

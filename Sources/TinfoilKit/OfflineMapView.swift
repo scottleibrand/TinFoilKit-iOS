@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct MapOpenRequest: Identifiable {
     struct Route {
-        let origin: HouseholdPlace
+        let origin: MapPlace
         let mode: MapTravelMode
     }
 
@@ -251,7 +251,9 @@ struct OfflineMapView: View {
                     routeRequest = nil
                     route = nil
                     show(request.place)
+                    routeOrigin = request.route?.origin
                     if let route = request.route {
+                        routeMode = route.mode
                         startRoute(from: route.origin.coordinate, to: request.place.coordinate, mode: route.mode)
                     }
                 }

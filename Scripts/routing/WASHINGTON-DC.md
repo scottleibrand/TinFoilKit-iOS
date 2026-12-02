@@ -31,6 +31,8 @@ Build the installable edition with the [regional catalog bundle tool](README.md#
 
 Stage the release files in `Washington DC Regional Fixture` in the dedicated simulator app’s Documents folder. Run `MapTileTests/WashingtonDCRegionTests` to install the bundle, read local map tiles, search for places and a hospital, walk and drive across the Potomac in both directions, and drive from Maryland into the district.
 
+For the Ask UI checks, import that bundle in Map on a dedicated simulator. Run `TinfoilKitUITests/LibraryAndMapsTests/testAskRoutesBetweenTwoInstalledPlaces` and `testAskShowsAnInstalledPlaceOnMap` with `TEST_RUNNER_TFK_TEST_ASK_WASHINGTON_REGION=1`.
+
 ## Edition files
 
 The app downloads 322,291,347 bytes before temporary installation space. The manifest SHA-256 is `5ed76a8e1b7710f7b3d9638022901d44aaa8ecb2b44bf2af155b1e85e2031d07`. The place index has 630,249 entries. The routing graph has 14 Valhalla tiles. [Data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-washington-dc-2026-11-30)

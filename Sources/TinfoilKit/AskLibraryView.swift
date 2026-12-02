@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 import ZIMArchive
 
@@ -43,7 +44,9 @@ struct AskLibraryView: View {
     @State private var fallbackQuestion: String?
     @State private var nearbyResult: NearbyAnswer?
     @State private var needsMapSetup = false
-    @State private var homeRoutes: [HomeDestination] = []
+    @State private var routeDestinations: [RouteDestination] = []
+    @State private var mapMatches: [MapPlace] = []
+    @State private var routeOrigins: [MapPlace] = []
 
     private var currentQuestion: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var modelAvailable: Bool {
@@ -145,7 +148,9 @@ struct AskLibraryView: View {
                 if scenePhase == .background { dictation.cancel() }
             }
             .onChange(of: question) {
-                homeRoutes = []
+                routeDestinations = []
+                mapMatches = []
+                routeOrigins = []
                 nearbyResult = nil
                 includeHouseholdNotes = false
                 quotedQuestion = nil
@@ -256,9 +261,23 @@ struct AskLibraryView: View {
         if let nearbyResult {
             nearbyAnswer(nearbyResult)
         }
-        if !homeRoutes.isEmpty {
-            Section("Directions from Home") {
-                ForEach(homeRoutes) { destination in
+        if !routeOrigins.isEmpty {
+            Section("Choose a starting point") {
+                ForEach(routeOrigins) { place in
+                    Button {
+                        start(.ask, chosenOrigin: place)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Label(place.name, systemImage: "location")
+                            Text(place.kind).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        if let origin = routeDestinations.first?.origin {
+            Section("Directions from \(origin.name)") {
+                ForEach(routeDestinations) { destination in
                     ForEach(destination.modes) { mode in
                         Button {
                             openMap(MapOpenRequest(place: destination.place,
@@ -269,6 +288,20 @@ struct AskLibraryView: View {
                                       systemImage: mode == .walking ? "figure.walk" : "car")
                                 Text(destination.place.kind).font(.caption).foregroundStyle(.secondary)
                             }
+                        }
+                    }
+                }
+            }
+        }
+        if !mapMatches.isEmpty {
+            Section("Places on the map") {
+                ForEach(mapMatches) { place in
+                    Button {
+                        openMap(MapOpenRequest(place: place))
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Label(place.name, systemImage: "mappin")
+                            Text(place.kind).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -383,7 +416,9 @@ struct AskLibraryView: View {
         message = nil
         historyError = nil
         nearbyResult = nil
-        homeRoutes = []
+        routeDestinations = []
+        mapMatches = []
+        routeOrigins = []
         needsMapSetup = false
         unreadableArchives = 0
     }
@@ -400,11 +435,11 @@ struct AskLibraryView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(place.name).font(.headline)
                 if !place.address.isEmpty { Text(place.address) }
-                Text("\(distance) straight-line distance from Home")
+                Text("\(distance) straight-line distance from \(result.routeOrigin.name)")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(result.routeModes) { mode in
-                Button(mode == .walking ? "Walk from Home" : "Drive from Home",
+                Button(mode == .walking ? "Walk from \(result.routeOrigin.name)" : "Drive from \(result.routeOrigin.name)",
                        systemImage: mode == .walking ? "figure.walk" : "car") {
                     openMap(MapOpenRequest(place: destinationPlace, route: .init(origin: result.routeOrigin, mode: mode)))
                 }
@@ -428,7 +463,7 @@ struct AskLibraryView: View {
         }
     }
 
-    private func start(_ mode: Mode) {
+    private func start(_ mode: Mode, chosenOrigin: MapPlace? = nil) {
         let question = currentQuestion
         guard !question.isEmpty, request == nil else { return }
         questionFocused = false
@@ -449,12 +484,13 @@ struct AskLibraryView: View {
         historyError = nil
         nearbyResult = nil
         needsMapSetup = false
-        homeRoutes = []
+        routeDestinations = []
+        mapMatches = []
+        routeOrigins = []
         let onDevice = modelEnabled
         let wantsNotes = includeHouseholdNotes
         if mode != .search { includeHouseholdNotes = false }
         let intent = mode == .ask ? OfflineAskIntent.parse(question) : .reference
-        if case let .destination(destination) = intent, prepareKnownRoute(destination) { return }
 
         switch (mode, intent) {
         case (.answerFromPassages, _): progress = "Reading the matching passages"
@@ -469,36 +505,9 @@ struct AskLibraryView: View {
             nil
         }
         request = Request(question: question, mode: mode, useModel: onDevice, waterContext: context,
-                          intent: intent, householdNotes: notes, conversationID: conversationID,
+                          intent: intent, chosenOrigin: chosenOrigin, householdNotes: notes, conversationID: conversationID,
                           previousQuestion: mode == .ask && context == nil && intent.canUseHouseholdNotes
                             ? previousQuestion : nil)
-    }
-
-    private func prepareKnownRoute(_ question: HomeRouteQuestion) -> Bool {
-        let snapshot = household.snapshot
-        let matches = question.matchingPins(in: snapshot.pins.map(\.name))
-        guard matches.count <= 1 else {
-            message = "More than one saved pin has that name. Rename one in Household to choose a unique destination."
-            return true
-        }
-        let destination: MapPlace
-        if let index = matches.first {
-            let pin = snapshot.pins[index]
-            destination = MapPlace(id: pin.id.uuidString, name: pin.name, kind: "Saved pin",
-                                   latitude: pin.latitude, longitude: pin.longitude)
-        } else if let point = MapCoordinateText.parse(question.rawDestination) {
-            let coordinates = MapCoordinateText.decimal(point)
-            destination = MapPlace(id: coordinates, name: coordinates, kind: "Coordinates",
-                                   latitude: point.latitude, longitude: point.longitude)
-        } else {
-            return false
-        }
-        guard let home = snapshot.home else {
-            showMissingHome()
-            return true
-        }
-        homeRoutes = [HomeDestination(place: destination, origin: home, modes: question.mode.travelModes)]
-        return true
     }
 
     private func stop() {
@@ -555,6 +564,10 @@ struct AskLibraryView: View {
             if await answerDestinationRoute(destinationRoute, request: request) { return }
             guard self.request?.id == request.id, !Task.isCancelled else { return }
             progress = "Searching the library"
+        }
+        if case let .place(query) = request.intent {
+            await answerMapLookup(query, request: request)
+            return
         }
         if case let .service(service, mode) = request.intent,
            let category = RegionalPlaceIndex.Category(rawValue: service.rawValue) {
@@ -659,53 +672,127 @@ struct AskLibraryView: View {
 
     /// Returns false for ambiguous wording that did not resolve to a local destination.
     private func answerDestinationRoute(_ question: HomeRouteQuestion, request: Request) async -> Bool {
-        guard self.request?.id == request.id, !Task.isCancelled else { return true }
-        guard let home = household.snapshot.home else {
-            if question.allowsLibraryFallback { return false }
-            showMissingHome()
-            return true
-        }
+        let snapshot = household.snapshot
         do {
-            let matches = try await RegionalPlaceSearch.destinationsInstalled(
-                matching: question, from: home, storage: RegionalPlaceStorage()
-            )
-            guard self.request?.id == request.id, !Task.isCancelled else { return true }
-            guard let matches else {
-                if question.allowsLibraryFallback { return false }
-                message = "Import regional place data from Map to look up this destination offline."
-                needsMapSetup = true
-                return true
-            }
-            guard !matches.isEmpty else {
-                if question.allowsLibraryFallback { return false }
-                message = "No exact match in installed place data. Check the name or address, or search in Map."
-                needsMapSetup = true
-                return true
-            }
-            homeRoutes = matches.map { match in
-                let place = match.place
-                let region = match.region.metadata.region
-                let name = question.isStreetAddress ? place.address : place.name
-                let context = question.isStreetAddress ? place.name : place.address
-                let detail: String
-                if !context.isEmpty, name != context {
-                    detail = "\(context) · \(region)"
-                } else if matches.count > 1 {
-                    detail = "\(MapCoordinateText.decimal(place.coordinate)) · \(region)"
-                } else {
-                    detail = region
+            let origin: MapPlace
+            if let chosenOrigin = request.chosenOrigin {
+                origin = chosenOrigin
+            } else if let rawOrigin = question.origin, let query = HomeRouteQuestion.endpoint(rawOrigin) {
+                let matches = try await lookup(query, in: snapshot, near: nil)
+                guard isActive(request) else { return true }
+                guard let matches, let start = matches.first else {
+                    if question.allowsLibraryFallback { return false }
+                    showLookupIssue(matches, isOrigin: true)
+                    return true
                 }
-                let destination = MapPlace(id: match.id, name: name, kind: detail,
-                                           latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
-                return HomeDestination(place: destination, origin: home, modes: question.mode.travelModes)
+                if matches.count > 1 {
+                    routeOrigins = matches
+                    return true
+                }
+                origin = start
+            } else if let home = snapshot.home {
+                origin = homePlace(home)
+            } else {
+                if question.allowsLibraryFallback, knownPlaces(question, in: snapshot) == nil { return false }
+                showMissingHome()
+                return true
             }
+            if let service = NearbyServiceQuestion.parse(question.rawDestination),
+               let category = RegionalPlaceIndex.Category(rawValue: service.rawValue) {
+                await answerNearby(category, routeModes: question.mode.travelModes, request: request, origin: origin)
+                return true
+            }
+            if let known = knownPlaces(question, in: snapshot), known.count > 1 {
+                message = "More than one saved pin has that name. Rename one in Household to choose a unique destination."
+                return true
+            }
+            let matches = try await lookup(question, in: snapshot, near: origin.coordinate)
+            guard isActive(request) else { return true }
+            guard let matches, !matches.isEmpty else {
+                if question.allowsLibraryFallback { return false }
+                if question.refersToHome { showMissingHome() }
+                else { showLookupIssue(matches, isOrigin: false) }
+                return true
+            }
+            routeDestinations = matches.map { RouteDestination(place: $0, origin: origin, modes: question.mode.travelModes) }
         } catch {
-            guard self.request?.id == request.id, !Task.isCancelled else { return true }
+            guard isActive(request) else { return true }
             if question.allowsLibraryFallback { return false }
-            message = "The installed place data could not be searched."
-            needsMapSetup = true
+            showPlaceSearchError()
         }
         return true
+    }
+
+    private func answerMapLookup(_ query: HomeRouteQuestion, request: Request) async {
+        let snapshot = household.snapshot
+        do {
+            let matches = try await lookup(query, in: snapshot, near: snapshot.home?.coordinate)
+            guard isActive(request) else { return }
+            if let matches, !matches.isEmpty {
+                mapMatches = matches
+            } else if query.refersToHome {
+                showMissingHome()
+            } else {
+                showLookupIssue(matches, isOrigin: false)
+            }
+        } catch {
+            if isActive(request) { showPlaceSearchError() }
+        }
+    }
+
+    private func knownPlaces(_ query: HomeRouteQuestion, in snapshot: HouseholdSnapshot) -> [MapPlace]? {
+        if query.refersToHome { return snapshot.home.map { [homePlace($0)] } ?? [] }
+        let pins = query.matchingPins(in: snapshot.pins.map(\.name))
+        if !pins.isEmpty { return pins.map { .saved(snapshot.pins[$0]) } }
+        if let point = MapCoordinateText.parse(query.rawDestination) {
+            let coordinates = MapCoordinateText.decimal(point)
+            return [MapPlace(id: coordinates, name: coordinates, kind: "Coordinates",
+                             latitude: point.latitude, longitude: point.longitude)]
+        }
+        return nil
+    }
+
+    private func lookup(_ query: HomeRouteQuestion, in snapshot: HouseholdSnapshot,
+                        near origin: CLLocationCoordinate2D?) async throws -> [MapPlace]? {
+        if let known = knownPlaces(query, in: snapshot) { return known }
+        guard let matches = try await RegionalPlaceSearch.destinationsInstalled(
+            matching: query, near: origin, storage: RegionalPlaceStorage()
+        ) else { return nil }
+        return matches.map { match in
+            let place = match.place
+            let region = match.region.metadata.region
+            let name = query.isStreetAddress ? place.address : place.name
+            let context = query.isStreetAddress ? place.name : place.address
+            let detail: String
+            if !context.isEmpty, name != context {
+                detail = "\(context) · \(region)"
+            } else if matches.count > 1 {
+                detail = "\(MapCoordinateText.decimal(place.coordinate)) · \(region)"
+            } else {
+                detail = region
+            }
+            return MapPlace(id: match.id, name: name, kind: detail,
+                            latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
+        }
+    }
+
+    private func homePlace(_ home: HouseholdPlace) -> MapPlace {
+        MapPlace(id: home.id.uuidString, name: "Home", kind: home.coordinateText,
+                 latitude: home.latitude, longitude: home.longitude)
+    }
+
+    private func isActive(_ request: Request) -> Bool {
+        self.request?.id == request.id && !Task.isCancelled
+    }
+
+    private func showLookupIssue(_ matches: [MapPlace]?, isOrigin: Bool) {
+        if matches == nil {
+            message = "Import regional place data from Map to look up places offline."
+        } else {
+            message = isOrigin ? "No exact match for the starting point. Check its name or address, or search in Map."
+                : "No exact match in installed place data. Check the name or address, or search in Map."
+        }
+        needsMapSetup = true
     }
 
     private func showMissingHome() {
@@ -713,29 +800,34 @@ struct AskLibraryView: View {
         needsMapSetup = true
     }
 
-    private func answerNearby(_ category: RegionalPlaceIndex.Category, routeModes: [MapTravelMode], request: Request) async {
-        guard self.request?.id == request.id, !Task.isCancelled else { return }
-        guard let home = household.snapshot.home else {
+    private func showPlaceSearchError() {
+        message = "The installed place data could not be searched."
+        needsMapSetup = true
+    }
+
+    private func answerNearby(_ category: RegionalPlaceIndex.Category, routeModes: [MapTravelMode],
+                              request: Request, origin: MapPlace? = nil) async {
+        guard isActive(request) else { return }
+        guard let origin = origin ?? household.snapshot.home.map(homePlace) else {
             showMissingHome()
             return
         }
         do {
-            let result = try await RegionalPlaceSearch.nearestInstalled(category, from: home, storage: RegionalPlaceStorage())
-            guard self.request?.id == request.id, !Task.isCancelled else { return }
+            let result = try await RegionalPlaceSearch.nearestInstalled(category, near: origin.coordinate,
+                                                                        storage: RegionalPlaceStorage())
+            guard isActive(request) else { return }
             switch result {
             case .noPlaceData:
                 message = "Import regional place data from Map to look up nearby services offline."
                 needsMapSetup = true
             case .noMatch:
-                message = "No matching service near Home was found in the installed place data."
+                message = "No matching service near \(origin.name) was found in the installed place data."
                 fallbackQuestion = request.question
             case .match(let nearby):
-                nearbyResult = NearbyAnswer(nearby: nearby, routeOrigin: home, routeModes: routeModes)
+                nearbyResult = NearbyAnswer(nearby: nearby, routeOrigin: origin, routeModes: routeModes)
             }
         } catch {
-            guard self.request?.id == request.id, !Task.isCancelled else { return }
-            message = "The installed place data could not be searched."
-            needsMapSetup = true
+            if isActive(request) { showPlaceSearchError() }
         }
     }
 
@@ -804,6 +896,7 @@ struct AskLibraryView: View {
         let useModel: Bool
         let waterContext: WaterOutageContext?
         let intent: OfflineAskIntent
+        let chosenOrigin: MapPlace?
         let householdNotes: String?
         let conversationID: UUID
         let previousQuestion: String?
@@ -816,13 +909,13 @@ struct AskLibraryView: View {
 
     private struct NearbyAnswer {
         let nearby: RegionalPlaceSearch.Nearby
-        let routeOrigin: HouseholdPlace
+        let routeOrigin: MapPlace
         let routeModes: [MapTravelMode]
     }
 
-    private struct HomeDestination: Identifiable {
+    private struct RouteDestination: Identifiable {
         let place: MapPlace
-        let origin: HouseholdPlace
+        let origin: MapPlace
         let modes: [MapTravelMode]
 
         var id: String { place.id }

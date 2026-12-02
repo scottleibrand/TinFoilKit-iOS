@@ -21,10 +21,15 @@ struct RegionalPlaceSearch: Sendable {
 
     static func nearestInstalled(_ category: RegionalPlaceIndex.Category, from home: HouseholdPlace,
                                  storage: RegionalPlaceStorage) async throws -> InstalledLookup {
+        try await nearestInstalled(category, near: home.coordinate, storage: storage)
+    }
+
+    static func nearestInstalled(_ category: RegionalPlaceIndex.Category, near origin: CLLocationCoordinate2D,
+                                 storage: RegionalPlaceStorage) async throws -> InstalledLookup {
         let regions = try await storage.installedIndexes()
         guard !regions.isEmpty else { return .noPlaceData }
         let lookup = Task.detached {
-            try RegionalPlaceSearch(regions: regions).nearest(category, to: home.coordinate, limit: 1).first
+            try RegionalPlaceSearch(regions: regions).nearest(category, to: origin, limit: 1).first
         }
         let match = try await withTaskCancellationHandler { try await lookup.value } onCancel: { lookup.cancel() }
         return match.map(InstalledLookup.match) ?? .noMatch
@@ -32,11 +37,16 @@ struct RegionalPlaceSearch: Sendable {
 
     static func destinationsInstalled(matching question: HomeRouteQuestion, from home: HouseholdPlace,
                                       storage: RegionalPlaceStorage) async throws -> [Match]? {
+        try await destinationsInstalled(matching: question, near: home.coordinate, storage: storage)
+    }
+
+    static func destinationsInstalled(matching question: HomeRouteQuestion, near origin: CLLocationCoordinate2D?,
+                                      storage: RegionalPlaceStorage) async throws -> [Match]? {
         let regions = try await storage.installedIndexes()
         guard !regions.isEmpty else { return nil }
         let lookup = Task.detached {
             try RegionalPlaceSearch(regions: regions)
-                .search(near: home.coordinate, limit: 40) { region in
+                .search(near: origin, limit: 40) { region in
                     try region.index.destinations(matching: question, limit: 40)
                 }
         }
