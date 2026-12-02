@@ -14,10 +14,24 @@ final class ExploredMapTileTests: XCTestCase {
         """#
         let route = try ValhallaRouteResponse.decode(Data(response.utf8))
         XCTAssertEqual(route.meters, 1036, accuracy: 0.001)
+        XCTAssertNil(route.languageCode)
         XCTAssertEqual(try XCTUnwrap(route.seconds), 108.693, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(route.points.first).longitude, -122.0004, accuracy: 0.000001)
         XCTAssertEqual(route.steps[1].start.latitude, route.points[2].latitude)
         XCTAssertThrowsError(try ValhallaRouteResponse.decodePolyline("?"))
+    }
+
+    func testKeepsTheLanguageReturnedWithRouteSteps() throws {
+        let response = #"""
+        {"trip":{"status":0,"language":"fr-FR","summary":{"length":1,"time":90},"legs":[
+          {"shape":"_mdryA~_iugF?_XozD??~xFnzD??g^","maneuvers":[
+            {"begin_shape_index":0,"instruction":"Tournez à gauche.","length":0.25}
+          ]}
+        ]}}
+        """#
+        let route = try ValhallaRouteResponse.decode(Data(response.utf8))
+        XCTAssertEqual(route.languageCode, "fr-FR")
+        XCTAssertEqual(route.steps.first?.instruction, "Tournez à gauche.")
     }
 
     func testDecodesValhallaMilesAndKilometersInMeters() throws {

@@ -52,6 +52,15 @@ struct MapRoute: Sendable {
     let steps: [Step]
     let meters: Double
     let seconds: Double?
+    let languageCode: String?
+
+    init(points: [Point], steps: [Step], meters: Double, seconds: Double?, languageCode: String? = nil) {
+        self.points = points
+        self.steps = steps
+        self.meters = meters
+        self.seconds = seconds
+        self.languageCode = languageCode
+    }
 }
 
 enum RouteError: LocalizedError {

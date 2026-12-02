@@ -79,6 +79,7 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 - Regional place indexes are excluded from device backup.
 - Installed routing packs support walking and driving directions with individual steps. Verify each mode on a physical iPhone in airplane mode.
 - Map can follow the system's road units or use metric or miles and feet explicitly. New walking and driving directions use the selected units while route geometry, lengths, and proximity checks use meters internally.
+- Map can follow the system's preferred languages or use a selected narration locale supported by the bundled routing engine. New route steps carry the engine's returned language and use a matching iOS speech voice when available. Verify voice playback and automatic follow-up after an off-route update on a physical iPhone. [Valhalla route API](https://valhalla.github.io/valhalla/api/route/api-reference/#directions-options)
 - Map can cache WSDOT’s reported Puget Sound closures after opt-in and flag a closure near an offline route. Verify overlay restoration after a style reload, bounded reconnect updates, source freshness, and offline reopening on iPhone. A proximity match provides an advisory. Matching closures to graph edges and travel directions is a separate milestone. [WSDOT Road Closures](https://data.wsdot.wa.gov/arcgis/rest/services/TravelInformation/TravelInfoRoadAlerts/FeatureServer/2)
 
 ### Ask

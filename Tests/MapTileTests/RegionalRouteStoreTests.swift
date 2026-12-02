@@ -3,6 +3,31 @@ import XCTest
 @testable import TinfoilKit
 
 final class RegionalRouteStoreTests: XCTestCase {
+    func testRouteStoreReturnsFrenchAndJapaneseWalkingAndDrivingSteps() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Synthetic", withExtension: "tfkroute"))
+        let store = RegionalRouteStore(directory: directory)
+        let installed = try await store.install(fixture)
+        let origin = MapRoute.Point(latitude: 47.50002, longitude: -122.0004)
+        let destination = MapRoute.Point(latitude: 47.50003, longitude: -122.0035)
+        let french = try XCTUnwrap(RouteNarrationLanguage(rawValue: "fr-FR"))
+        let japanese = try XCTUnwrap(RouteNarrationLanguage(rawValue: "ja-JP"))
+
+        for mode in MapTravelMode.allCases {
+            let fr = try await store.route(from: origin, to: destination, mode: mode, units: .metric, language: french)
+            let ja = try await store.route(installed, from: origin, to: destination, mode: mode,
+                                           units: .metric, language: japanese)
+            XCTAssertEqual(fr.languageCode, "fr-FR", mode.rawValue)
+            XCTAssertEqual(ja.languageCode, "ja-JP", mode.rawValue)
+            XCTAssertEqual(fr.points, ja.points, mode.rawValue)
+            XCTAssertEqual(fr.meters, ja.meters, accuracy: 0.001, mode.rawValue)
+            XCTAssertFalse(fr.steps.isEmpty, mode.rawValue)
+            XCTAssertFalse(ja.steps.isEmpty, mode.rawValue)
+            XCTAssertNotEqual(fr.steps.map(\.instruction), ja.steps.map(\.instruction), mode.rawValue)
+        }
+    }
+
     func testRouteEngineKeepsWalkingAndDrivingDistancesInMetersAcrossUnitChoices() throws {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

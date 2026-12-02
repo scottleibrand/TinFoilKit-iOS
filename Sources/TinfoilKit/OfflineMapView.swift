@@ -35,6 +35,7 @@ struct OfflineMapView: View {
     @StateObject private var exploration = MapExploration()
     @AppStorage("lastOfflineMapPosition") private var savedPosition = ""
     @AppStorage(MapDistanceUnits.preferenceKey) private var distanceUnits = MapDistanceUnits.automatic
+    @AppStorage(RouteNarrationLanguage.preferenceKey) private var routeLanguage = RouteNarrationLanguage.automatic
     @State private var map: OfflineMap?
     @State private var style: OfflineMapStyle?
     @State private var mapSurfaceID = UUID()
@@ -66,6 +67,7 @@ struct OfflineMapView: View {
     @State private var downloadingRegionalBundle = false
     @State private var showingMapDownloads = false
     @State private var showingDistanceUnits = false
+    @State private var showingRouteLanguage = false
     @State private var showingMapLegend = false
     @State private var showingBasemapCoverage = false
     @State private var basemapCoverage: BasemapTileCoverage?
@@ -254,6 +256,9 @@ struct OfflineMapView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Done") { showingDistanceUnits = false } }
                 }
+            }
+            .sheet(isPresented: $showingRouteLanguage) {
+                RouteNarrationLanguagePicker(selection: $routeLanguage)
             }
             .sheet(isPresented: $showingMapLegend) { MapServiceLegend() }
             .sheet(isPresented: $showingWSDOTClosures) {
@@ -516,6 +521,7 @@ struct OfflineMapView: View {
                 Menu {
                     Button("Map downloads", systemImage: "arrow.down.circle") { showingMapDownloads = true }
                     Button("Distance units", systemImage: "ruler") { showingDistanceUnits = true }
+                    Button("Directions language", systemImage: "globe") { showingRouteLanguage = true }
                     Button("Map symbols", systemImage: "map") { showingMapLegend = true }
                     Button(showingBasemapCoverage ? "Hide basemap coverage" : "Show basemap coverage",
                            systemImage: "square.dashed") {
@@ -795,12 +801,15 @@ struct OfflineMapView: View {
 
     private func calculate(_ request: RouteRequest) async {
         defer { if routeRequest?.id == request.id { routeRequest = nil } }
-        let units = distanceUnits.resolved()
+        let previous = request.replacesGuidedRoute.flatMap { route?.id == $0 ? route : nil }
+        let units = previous?.units ?? distanceUnits.resolved()
+        let language = previous?.route.languageCode.flatMap(RouteNarrationLanguage.init(rawValue:)) ?? routeLanguage
         do {
             let result: MapRoute
             if request.replacesGuidedRoute != nil || request.mode == .driving
                 || supportsOfflineRoute(from: request.origin.coordinate, to: request.destination.coordinate) {
-                result = try await routeStorage.route(from: request.origin, to: request.destination, mode: request.mode, units: units)
+                result = try await routeStorage.route(from: request.origin, to: request.destination,
+                                                      mode: request.mode, units: units, language: language)
             } else if request.mode == .walking, let index = walkingIndex {
                 let preview = try await Task.detached {
                     try WalkingRouter(index: index).route(
@@ -944,6 +953,44 @@ private struct DisplayedRoute {
         guard let seconds = route.seconds else { return "Walking preview · \(distance)" }
         let time = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
         return "\(mode.title) · \(distance) · \(time)"
+    }
+}
+
+private struct RouteNarrationLanguagePicker: View {
+    @Binding var selection: RouteNarrationLanguage
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var query = ""
+
+    private var choices: [RouteNarrationLanguage] {
+        let languages = RouteNarrationLanguage.supported.filter {
+            query.isEmpty || $0.title(in: locale).localizedStandardContains(query)
+        }.sorted {
+            $0.title(in: locale).localizedStandardCompare($1.title(in: locale)) == .orderedAscending
+        }
+        return query.isEmpty ? [.automatic] + languages : languages
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(choices) { language in
+                Button {
+                    selection = language
+                } label: {
+                    HStack {
+                        Text(language.title(in: locale))
+                        Spacer()
+                        if selection == language { Image(systemName: "checkmark").accessibilityHidden(true) }
+                    }
+                }
+                .accessibilityAddTraits(selection == language ? .isSelected : [])
+                .accessibilityIdentifier("route-language-\(language.rawValue)")
+            }
+            .navigationTitle("Directions language")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+            .toolbar { Button("Done") { dismiss() } }
+        }
     }
 }
 

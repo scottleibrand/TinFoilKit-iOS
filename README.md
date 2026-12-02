@@ -118,6 +118,8 @@ Import compatible `.tfkroute` packs from Map, then tap **Directions** to choose 
 
 Use **Map → + → Distance units** to follow the system preference or choose metric or miles and feet. The choice applies to distance labels and newly calculated route steps, including spoken directions.
 
+Use **Map → + → Directions language** to follow the system's preferred languages or pick a supported language for new route steps. Spoken steps use a matching iOS voice when available.
+
 If your installed routing data does not cover a trip, **Download for this trip** lists catalog bundles whose coverage includes both endpoints. Pick a bundle to review its verified edition and size. After installation, Directions keeps both endpoints and the selected travel mode. The Portland area edition supports walking and driving across the Columbia River between Portland and Vancouver. [Portland area bundle](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-portland-2026-11-21)
 
 When a route has turn instructions, tap **Start spoken directions** and go to the start of the route. Allow location access so the app can announce each step as you approach it, including while the screen is off. Tap **Stop spoken directions** or clear the route to stop location updates.

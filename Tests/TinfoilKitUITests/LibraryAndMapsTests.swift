@@ -872,6 +872,50 @@ final class LibraryAndMapsTests: XCTestCase {
         original.tap()
     }
 
+    func testDirectionsLanguagePersistsAcrossRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
+
+        func openLanguagePicker() {
+            app.tabBars.buttons["Map"].tap()
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let denyLocation = springboard.alerts.buttons.matching(
+                NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+            ).firstMatch
+            if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+            let menu = app.buttons["Import map data"]
+            XCTAssertTrue(menu.waitForExistence(timeout: 10))
+            menu.tap()
+            app.buttons["Directions language"].tap()
+            XCTAssertTrue(app.navigationBars["Directions language"].waitForExistence(timeout: 5))
+        }
+
+        func frenchChoice() -> XCUIElement {
+            let search = app.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            search.tap()
+            search.typeText("French")
+            let french = app.buttons["route-language-fr-FR"]
+            XCTAssertTrue(french.waitForExistence(timeout: 5))
+            return french
+        }
+
+        app.launch()
+        openLanguagePicker()
+        let french = frenchChoice()
+        french.tap()
+        XCTAssertTrue(french.isSelected)
+        app.terminate()
+        app.launch()
+        openLanguagePicker()
+        XCTAssertTrue(frenchChoice().isSelected)
+        let clear = app.buttons["Clear text"]
+        if clear.exists { clear.tap() }
+        else { app.buttons["Cancel"].tap() }
+        app.buttons["route-language-automatic"].tap()
+    }
+
     func testMapSymbolsLegendOpensFromMap() {
         let app = XCUIApplication()
         app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
