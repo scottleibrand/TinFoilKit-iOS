@@ -52,6 +52,18 @@ final class OfflineModelStore: ObservableObject {
     }
 
     var hasPartialDownload: Bool { files.hasPartial }
+    var hasInstalledModelFiles: Bool { files.hasInstalledFiles }
+
+    func verifyInstalledModel(checksums: Bool) async throws {
+        let verification = Task.detached(priority: .utility) { [files] in
+            try files.verifyInstalled(checksums: checksums)
+        }
+        try await withTaskCancellationHandler {
+            try await verification.value
+        } onCancel: {
+            verification.cancel()
+        }
+    }
 
     func download(cellular: Bool = false) {
         guard operation == nil, installedURL == nil else { return }
@@ -125,12 +137,13 @@ struct OfflineModelFiles: Sendable {
     }
 
     private enum InstallError: LocalizedError {
-        case storage, checksum
+        case storage, checksum, invalidReceipt
 
         var errorDescription: String? {
             switch self {
             case .storage: "Free some device storage for the offline model and try again."
             case .checksum: "The model did not match the publisher’s checksum. Download it again."
+            case .invalidReceipt: "The installed model files have changed since download. Download the model again."
             }
         }
     }
@@ -164,6 +177,21 @@ struct OfflineModelFiles: Sendable {
               let current = identity(of: model), receipt.digest == current.digest,
               receipt.byteCount == current.byteCount, receipt.modified == current.modified else { return nil }
         return model
+    }
+
+    var hasInstalledFiles: Bool { FileManager.default.fileExists(atPath: installed.path) }
+
+    func verifyInstalled(checksums: Bool) throws {
+        try Task.checkCancellation()
+        try artifact.download.validateFile(at: model)
+        guard verifiedInstalledURL() != nil, let before = identity(of: model)?.modified else {
+            throw InstallError.invalidReceipt
+        }
+        if checksums {
+            let hash = try RegionalDownloadState.hash(model, byteCount: artifact.download.byteCount)
+            guard identity(of: model)?.modified == before else { throw InstallError.invalidReceipt }
+            guard RegionalDownloadState.hex(hash) == artifact.download.sha256 else { throw InstallError.checksum }
+        }
     }
 
     func install(cellular: Bool, progress: @escaping @Sendable (Progress) -> Void) async throws -> URL {

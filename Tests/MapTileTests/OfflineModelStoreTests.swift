@@ -71,6 +71,23 @@ final class OfflineModelStoreTests: XCTestCase {
         XCTAssertNil(try files.partial.resume())
     }
 
+    func testFullVerificationDetectsSameSizeDamageEvenWithUnchangedModificationDate() async throws {
+        let (files, payload) = fixture()
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        try files.prepare()
+        try payload.write(to: files.partial.file)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: files.partial.file.path)
+        let installed = try await files.install(cellular: false) { _ in }
+        XCTAssertTrue(files.hasInstalledFiles)
+        try files.verifyInstalled(checksums: true)
+        try Data(repeating: 0, count: payload.count).write(to: installed)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: installed.path)
+        try files.verifyInstalled(checksums: false)
+        XCTAssertThrowsError(try files.verifyInstalled(checksums: true))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: installed.path))
+    }
+
     private func fixture() -> (OfflineModelFiles, Data) {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let payload = Data("Synthetic fixture model".utf8)

@@ -39,6 +39,7 @@ final class ZIMArchiveTests: XCTestCase {
         bytes[bytes.count - 1] ^= 1
         try bytes.write(to: installed, options: .atomic)
         XCTAssertGreaterThan(try ZIMArchive(fileURL: installed).entryCount, 0)
+        try await library.verifyArchive(imported, checksums: false)
 
         do {
             try await library.verifyArchive(imported)
@@ -46,6 +47,31 @@ final class ZIMArchiveTests: XCTestCase {
         } catch {
             XCTAssertEqual(error.localizedDescription, "The ZIM archive does not match its embedded checksum.")
         }
+        try Data(bytes.dropLast()).write(to: installed, options: .atomic)
+        do {
+            try await library.verifyArchive(imported, checksums: false)
+            XCTFail("A size check must reject a truncated archive")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The archive size has changed since installation.")
+        }
+    }
+
+    func testVerificationInventoryLeavesStagingIntactAndReportsDamagedArchive() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = InstalledLibrary(directory: directory)
+        let missing = try await library.verificationInventory()
+        XCTAssertTrue(missing.archives.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        let damagedID = UUID()
+        let staging = directory.appendingPathComponent(".\(UUID().uuidString).partial", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: directory.appendingPathComponent(damagedID.uuidString), withIntermediateDirectories: true
+        )
+        let inventory = try await library.verificationInventory()
+        XCTAssertEqual(inventory.damaged, [damagedID])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staging.path))
     }
 
     func testDamagedManifestDoesNotHideOtherArchives() async throws {

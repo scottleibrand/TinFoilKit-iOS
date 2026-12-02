@@ -52,6 +52,7 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 - The reader adds local Show and Hide controls to marked MediaWiki blocks and tables, including legacy Wikipedia navigation boxes and Appropedia tables. An anchor link reveals a hidden parent section. The controls run as app-owned code in an isolated WebKit content world. Archive JavaScript remains disabled and the network block stays in place. Other script-dependent archive interactions still need review by pack. [MediaWiki markup](https://www.mediawiki.org/wiki/Manual:Collapsible_elements)
 - PDF catalog collections and imports without a readable landing page open the document list. Other archives offer a PDF documents button. Document listing scans entry metadata only when opened and cancels when left.
 - Library can verify the embedded ZIM checksum of imported files and the publisher SHA-256 checksum of catalog packs. Verify both on a device.
+- Offline readiness can check installed book, regional bundle, and downloaded model sizes or run a full checksum scan. Full scans include received book digests and the original routing pack checksum reconstructed from installed bytes. The scan reports damaged content and offers an explicit Wi-Fi redownload for repairable catalog editions. Verify a scan of large publisher archives and cancellation on a physical iPhone.
 - The reader has back and forward controls and find within articles and PDFs. Reading history and bookmarks persist, including PDF page and article section links.
 
 ### Content packs
