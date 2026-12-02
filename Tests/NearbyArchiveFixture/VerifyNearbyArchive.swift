@@ -58,7 +58,11 @@ struct VerifyNearbyArchive {
         let reopenedDiscovery = NearbyDiscovery(publicReferences: [], archiveTransfer: reopened)
         reopenedDiscovery.start(publicSync: true)
         defer { reopenedDiscovery.stop() }
-        try await wait("resumed receive", for: { reopened.activeReceiveID != nil })
+        try await wait("sender rediscovery", seconds: 60, for: {
+            reopenedDiscovery.peers.contains { $0.id == server.localID }
+        })
+        // Allow an entire catalog retry interval if the first connection follows a stale Bonjour result.
+        try await wait("resumed receive", seconds: 60, for: { reopened.activeReceiveID != nil })
         reopenedDiscovery.finishTransfersWithoutDiscovery()
         precondition(!reopenedDiscovery.isRunning)
         try await wait("verified install", seconds: 120, for: { FileManager.default.fileExists(atPath: received.path) && !reopened.hasActiveTransfers })
