@@ -839,6 +839,39 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Clear saved tiles"].exists)
     }
 
+    func testMapDistanceUnitsPersistAcrossRelaunch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]
+
+        func openDistanceUnits() {
+            app.tabBars.buttons["Map"].tap()
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let denyLocation = springboard.alerts.buttons.matching(
+                NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+            ).firstMatch
+            if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+            let menu = app.buttons["Import map data"]
+            XCTAssertTrue(menu.waitForExistence(timeout: 10))
+            menu.tap()
+            app.buttons["Distance units"].tap()
+            XCTAssertTrue(app.navigationBars["Distance units"].waitForExistence(timeout: 5))
+        }
+
+        app.launch()
+        openDistanceUnits()
+        let choices = ["automatic", "metric", "imperial"].map { app.buttons["map-distance-\($0)"] }
+        let original = try XCTUnwrap(choices.first(where: { $0.isSelected }))
+        let newChoice = try XCTUnwrap(choices.first(where: { !$0.isSelected }))
+        newChoice.tap()
+        XCTAssertTrue(newChoice.isSelected)
+        app.terminate()
+        app.launch()
+        openDistanceUnits()
+        XCTAssertTrue(newChoice.isSelected)
+        original.tap()
+    }
+
     func testMapSymbolsLegendOpensFromMap() {
         let app = XCUIApplication()
         app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off"]

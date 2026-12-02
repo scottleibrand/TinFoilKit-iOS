@@ -264,7 +264,7 @@ enum HouseholdPrinting {
     }
 
     private static func formatDistance(_ meters: Double) -> String {
-        Measurement(value: meters, unit: UnitLength.meters).formatted(.measurement(width: .abbreviated, usage: .road))
+        MapDistanceUnits.current.format(meters)
     }
 
     private static func direction(from origin: CLLocationCoordinate2D, to target: CLLocationCoordinate2D) -> String {
