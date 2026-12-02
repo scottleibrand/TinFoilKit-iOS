@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 struct RoutingPack: Codable, Equatable, Sendable {
@@ -70,12 +71,27 @@ actor RegionalRouteStore {
         let bundleID: UUID?
     }
 
+    private struct GraphIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(folder: URL) throws {
+            let graph = folder.appendingPathComponent("tiles.tar")
+            var info = stat()
+            guard lstat(graph.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+                throw RouteError.invalidPack
+            }
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
     private static let maximumManifestBytes = 65_536
     private static let importLock = NSLock()
     private let directory: URL
     private let bundleDirectory: URL?
     private let nearbyAssets: [NearbyRegionalAsset]
-    private var loadedEngine: (id: UUID, engine: RouteEngine)?
+    private var loadedEngine: (id: UUID, graph: GraphIdentity, engine: RouteEngine)?
     private var graphs: URL { directory.appendingPathComponent("Installed", isDirectory: true) }
     private var legacySelection: URL { directory.appendingPathComponent("current") }
 
@@ -235,9 +251,11 @@ actor RegionalRouteStore {
     private func calculate(using installed: Installed, from origin: MapRoute.Point, to destination: MapRoute.Point,
                            mode: MapTravelMode) throws -> MapRoute {
         try Task.checkCancellation()
-        if loadedEngine?.id != installed.id {
+        let folder = routingFolder(installed)
+        let graph = try GraphIdentity(folder: folder)
+        if loadedEngine?.id != installed.id || loadedEngine?.graph != graph {
             loadedEngine = nil
-            loadedEngine = (installed.id, try RouteEngine(folder: routingFolder(installed)))
+            loadedEngine = (installed.id, graph, try RouteEngine(folder: folder))
         }
         guard let engine = loadedEngine?.engine else { throw RouteError.engineUnavailable }
         let route = try engine.route(from: origin, to: destination, mode: mode)

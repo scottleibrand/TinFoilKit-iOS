@@ -125,7 +125,7 @@ struct OfflineMapStyle: Identifiable {
         if let seed {
             let attribution = seed.attribution?.replacingOccurrences(of: "&", with: "&amp;")
                 .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") ?? attributes
-            sources["installed"] = ["type": "vector", "url": "pmtiles://" + seed.archive.absoluteString,
+            sources["installed"] = ["type": "vector", "url": "pmtiles://" + renderedArchive(seed).absoluteString,
                                     "attribution": attribution]
         }
         var style: [String: Any] = [
@@ -173,6 +173,26 @@ struct OfflineMapStyle: Identifiable {
         }
 
         return String(decoding: try JSONSerialization.data(withJSONObject: style), as: UTF8.self)
+    }
+
+    private func renderedArchive(_ seed: OfflineMap) -> URL {
+        guard seed.regionalBundleID != nil else { return seed.archive }
+        var archive = stat()
+        guard lstat(seed.archive.path, &archive) == 0, archive.st_mode & S_IFMT == S_IFREG else {
+            return seed.archive
+        }
+        // MapLibre caches the PMTiles directory by URL. An inode-specific hard link
+        // gives a repaired archive a fresh URL without copying its data.
+        let alias = seed.archive.deletingLastPathComponent()
+            .appendingPathComponent("render-\(archive.st_dev)-\(archive.st_ino).pmtiles")
+        if link(seed.archive.path, alias.path) == 0 { return alias }
+        if errno == EEXIST {
+            var existing = stat()
+            if lstat(alias.path, &existing) == 0, existing.st_dev == archive.st_dev, existing.st_ino == archive.st_ino {
+                return alias
+            }
+        }
+        return seed.archive
     }
 
     private func serviceLayer(_ kind: OfflineServiceIcons.Kind, name: [Any]?) -> [String: Any] {

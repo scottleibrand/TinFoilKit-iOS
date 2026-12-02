@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 actor RegionalBundleStorage {
@@ -61,15 +62,67 @@ actor RegionalBundleStorage {
         }
     }
 
-    func install(_ source: URL, matchingManifestSHA256: String? = nil) throws -> Installed {
-        guard source.isFileURL else { throw RegionalBundleManifest.Error.invalidManifest }
+    func repairTarget(id: UUID, matching manifest: RegionalBundleManifest) throws -> Installed {
+        try Self.lock.withLock {
+            let folder = try repairTargetFolder(id: id, matching: manifest)
+            // A crash after publication can leave the old directory at the staging path.
+            removeStagingFolder(folder.url.appendingPathExtension("partial"))
+            return Self.storedEdition(folder, manifest: manifest).installed
+        }
+    }
+
+    func seedRepairAsset(_ expected: RegionalBundleManifest.Asset, for target: Installed, at destination: URL) throws -> Bool {
+        try Self.lock.withLock {
+            try Task.checkCancellation()
+            let files = FileManager.default
+            guard destination.isFileURL, destination.lastPathComponent == expected.filename,
+                  Self.isDirectory(destination.deletingLastPathComponent()),
+                  !files.fileExists(atPath: destination.path),
+                  !files.fileExists(atPath: destination.appendingPathExtension("checkpoint").path) else { return false }
+            let staging = RegionalDownloadState.Asset.repairSeedDirectory(for: destination)
+            do {
+                if Self.isDirectory(staging) {
+                    try files.removeItem(at: staging)
+                }
+                let folder = try repairTargetFolder(id: target.id, matching: target.manifest).url
+                let assets = target.manifest.assets
+                let source: URL
+                let prefix: Data
+                if expected == assets.routing {
+                    (source, prefix) = try Self.routingAssetComponents(in: folder.appendingPathComponent("routing"),
+                                                                       manifest: target.manifest)
+                } else {
+                    guard expected == assets.places || expected == assets.basemap?.asset else { return false }
+                    source = folder.appendingPathComponent(expected.filename)
+                    prefix = Data()
+                }
+                try files.createDirectory(at: staging, withIntermediateDirectories: false)
+                defer { try? files.removeItem(at: staging) }
+                let temporary = staging.appendingPathComponent(expected.filename)
+                try Self.writeVerified(expected, from: source, to: temporary, prefix: prefix)
+                try Task.checkCancellation()
+                return renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return false
+            }
+        }
+    }
+
+    func install(_ source: URL, matchingManifestSHA256: String? = nil, repairTargetID: UUID? = nil) throws -> Installed {
+        guard source.isFileURL, repairTargetID == nil || matchingManifestSHA256 != nil else {
+            throw RegionalBundleManifest.Error.invalidManifest
+        }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
         guard accessed || matchingManifestSHA256 != nil else { return try installFolder(source) }
         var coordinationError: NSError?
         var result: Result<Installed, Swift.Error>?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { folder in
-            result = Result { try installFolder(folder, matchingManifestSHA256: matchingManifestSHA256) }
+            result = Result {
+                try installFolder(folder, matchingManifestSHA256: matchingManifestSHA256, repairTargetID: repairTargetID)
+            }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw RegionalBundleManifest.Error.invalidManifest }
@@ -121,16 +174,7 @@ actor RegionalBundleStorage {
         try bundleFolders(in: directory)
             .compactMap { candidate in
                 guard let manifest = try? RegionalBundleManifest.read(from: candidate.manifest) else { return nil }
-                let id = candidate.id
-                let folder = candidate.url
-                let basemap = try? Self.validatedBasemap(in: folder, id: id, manifest: manifest)
-                let routing = folder.appendingPathComponent("routing", isDirectory: true)
-                let isUsable = (manifest.assets.basemap == nil || basemap != nil) && Self.isDirectory(routing)
-                    && (try? Self.regularFileSize(folder.appendingPathComponent("places.sqlite"))) == manifest.assets.places.byteCount
-                    && (try? Self.regularFileSize(routing.appendingPathComponent("manifest.json"))) != nil
-                    && (try? Self.regularFileSize(routing.appendingPathComponent("tiles.tar"))) != nil
-                let installed = Installed(id: id, manifest: manifest, isUsable: isUsable)
-                return Edition(folder: folder, installed: installed, basemap: basemap)
+                return Self.storedEdition(candidate, manifest: manifest)
             }.sorted { lhs, rhs in
                 let order = lhs.installed.manifest.region.localizedStandardCompare(rhs.installed.manifest.region)
                 return order == .orderedSame
@@ -138,7 +182,33 @@ actor RegionalBundleStorage {
             }
     }
 
+    private static func storedEdition(_ candidate: BundleFolder, manifest: RegionalBundleManifest) -> Edition {
+        let id = candidate.id
+        let folder = candidate.url
+        let basemap = try? Self.validatedBasemap(in: folder, id: id, manifest: manifest)
+        let routing = folder.appendingPathComponent("routing", isDirectory: true)
+        let isUsable = (manifest.assets.basemap == nil || basemap != nil) && Self.isDirectory(routing)
+            && (try? Self.regularFileSize(folder.appendingPathComponent("places.sqlite"))) == manifest.assets.places.byteCount
+            && (try? Self.regularFileSize(routing.appendingPathComponent("manifest.json"))) != nil
+            && (try? Self.regularFileSize(routing.appendingPathComponent("tiles.tar"))) != nil
+        let installed = Installed(id: id, manifest: manifest, isUsable: isUsable)
+        return Edition(folder: folder, installed: installed, basemap: basemap)
+    }
+
+    private func repairTargetFolder(id: UUID, matching manifest: RegionalBundleManifest) throws -> BundleFolder {
+        guard let folder = try Self.bundleFolders(in: directory).first(where: { $0.id == id }),
+              try RegionalBundleManifest.read(from: folder.manifest) == manifest else {
+            throw RegionalBundleManifest.Error.invalidManifest
+        }
+        return folder
+    }
+
     private static func verifyRouting(in folder: URL, manifest: RegionalBundleManifest, checksums: Bool) throws {
+        let (graph, prefix) = try routingAssetComponents(in: folder, manifest: manifest)
+        try verifyArtifact(manifest.assets.routing, from: graph, prefix: prefix, checksums: checksums)
+    }
+
+    private static func routingAssetComponents(in folder: URL, manifest: RegionalBundleManifest) throws -> (URL, Data) {
         let asset = manifest.assets.routing
         let invalid = RegionalBundleManifest.Error.invalidArtifact(asset.filename)
         guard isDirectory(folder) else { throw invalid }
@@ -160,7 +230,7 @@ actor RegionalBundleStorage {
         guard asset.byteCount - Int64(prefix.count) == routing.graphByteCount,
               try regularFileSize(graph) == routing.graphByteCount else { throw invalid }
         try checkRoutingIndex(in: graph, byteCount: routing.graphByteCount, invalid: invalid)
-        try verifyArtifact(asset, from: graph, prefix: prefix, checksums: checksums)
+        return (graph, prefix)
     }
 
     private static func checkRoutingIndex(in file: URL, byteCount: Int64,
@@ -199,7 +269,7 @@ actor RegionalBundleStorage {
               RegionalDownloadState.hex(hash) == asset.sha256 else { throw invalid }
     }
 
-    private func installFolder(_ source: URL, matchingManifestSHA256: String? = nil) throws -> Installed {
+    private func installFolder(_ source: URL, matchingManifestSHA256: String? = nil, repairTargetID: UUID? = nil) throws -> Installed {
         try Self.lock.withLock {
             try Task.checkCancellation()
             guard Self.isDirectory(source) else { throw RegionalBundleManifest.Error.invalidManifest }
@@ -217,6 +287,7 @@ actor RegionalBundleStorage {
             let manifest = try Self.withFileAccess(manifestURL) {
                 try RegionalBundleManifest.read(from: manifestURL, matchingSHA256: matchingManifestSHA256)
             }
+            let repairTarget = try repairTargetID.map { try repairTargetFolder(id: $0, matching: manifest) }
             var root = directory
             try files.createDirectory(at: root, withIntermediateDirectories: true)
             var attributes = URLResourceValues()
@@ -233,9 +304,9 @@ actor RegionalBundleStorage {
             if let available = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                 .volumeAvailableCapacityForImportantUsage, available < needed { throw RouteError.storage }
 
-            let id = UUID()
+            let id = repairTarget?.id ?? UUID()
             let installed = Installed(id: id, manifest: manifest, isUsable: true)
-            let ready = root.appendingPathComponent(id.uuidString, isDirectory: true)
+            let ready = repairTarget?.url ?? root.appendingPathComponent(id.uuidString, isDirectory: true)
             let staging = ready.appendingPathExtension("partial")
             try files.createDirectory(at: staging, withIntermediateDirectories: false)
             defer { try? files.removeItem(at: staging) }
@@ -253,6 +324,14 @@ actor RegionalBundleStorage {
             try files.removeItem(at: routeFile)
             try JSONEncoder().encode(manifest).write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
             try Task.checkCancellation()
+            if repairTarget != nil {
+                // The two directories are on the same volume. The installed path always points
+                // to a complete bundle and staging holds the former bundle after the swap.
+                guard renamex_np(staging.path, ready.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                return installed
+            }
             if let existing = try installedBundles().first(where: { $0.isUsable && $0.manifest == manifest }) { return existing }
             try files.moveItem(at: staging, to: ready)
             return installed
@@ -280,6 +359,11 @@ actor RegionalBundleStorage {
         }
     }
 
+    private func removeStagingFolder(_ folder: URL) {
+        guard Self.isDirectory(folder) else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     private static func withFileAccess<Value>(_ file: URL, read: () throws -> Value) rethrows -> Value {
         let accessed = file.startAccessingSecurityScopedResource()
         defer { if accessed { file.stopAccessingSecurityScopedResource() } }
@@ -287,28 +371,36 @@ actor RegionalBundleStorage {
     }
 
     private static func copyVerified(_ asset: RegionalBundleManifest.Asset, from: URL, to folder: URL) throws -> URL {
+        let to = folder.appendingPathComponent(asset.filename)
+        try writeVerified(asset, from: from, to: to)
+        return to
+    }
+
+    private static func writeVerified(_ asset: RegionalBundleManifest.Asset, from: URL, to: URL,
+                                      prefix: Data = Data()) throws {
         let accessed = from.startAccessingSecurityScopedResource()
         defer { if accessed { from.stopAccessingSecurityScopedResource() } }
-        try asset.validateFile(at: from)
-        let to = folder.appendingPathComponent(asset.filename)
+        let invalid = RegionalBundleManifest.Error.invalidArtifact(asset.filename)
+        var remaining = asset.byteCount - Int64(prefix.count)
+        guard remaining > 0, try regularFileSize(from) == remaining else { throw invalid }
         guard FileManager.default.createFile(atPath: to.path, contents: nil) else { throw RouteError.storage }
         let input = try FileHandle(forReadingFrom: from)
         defer { try? input.close() }
         let output = try FileHandle(forWritingTo: to)
         defer { try? output.close() }
-        var remaining = asset.byteCount
         var sha256 = SHA256()
+        sha256.update(data: prefix)
+        try output.write(contentsOf: prefix)
         while let bytes = try input.read(upToCount: 1024 * 1024), !bytes.isEmpty {
             try Task.checkCancellation()
             remaining -= Int64(bytes.count)
-            guard remaining >= 0 else { throw RegionalBundleManifest.Error.invalidArtifact(asset.filename) }
+            guard remaining >= 0 else { throw invalid }
             sha256.update(data: bytes)
             try output.write(contentsOf: bytes)
         }
         let digest = sha256.finalize().map { String(format: "%02x", $0) }.joined()
-        guard remaining == 0, digest == asset.sha256 else { throw RegionalBundleManifest.Error.invalidArtifact(asset.filename) }
+        guard remaining == 0, digest == asset.sha256 else { throw invalid }
         try output.synchronize()
-        return to
     }
 
     private static func regularFileSize(_ file: URL) throws -> Int64 {

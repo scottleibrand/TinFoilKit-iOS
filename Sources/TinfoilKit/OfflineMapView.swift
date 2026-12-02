@@ -36,6 +36,7 @@ struct OfflineMapView: View {
     @AppStorage("lastOfflineMapPosition") private var savedPosition = ""
     @State private var map: OfflineMap?
     @State private var style: OfflineMapStyle?
+    @State private var mapSurfaceID = UUID()
     @State private var choosing = false
     @State private var choosingBundle = false
     @State private var importKind = MapImportKind.tiles
@@ -138,9 +139,10 @@ struct OfflineMapView: View {
                     } catch { errorMessage = error.localizedDescription }
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .offlineSetupRegionalBundleInstalled)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .offlineSetupRegionalBundleInstalled)) { notification in
+                let repairedBundleID = notification.object as? UUID
                 Task {
-                    do { try await regionalBundlesChanged() }
+                    do { try await regionalBundlesChanged(repairedBundleID: repairedBundleID) }
                     catch { errorMessage = error.localizedDescription }
                 }
             }
@@ -345,7 +347,7 @@ struct OfflineMapView: View {
                     },
                     onError: { errorMessage = $0.localizedDescription }
                 )
-                .id(style.id)
+                .id(mapSurfaceID)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(alignment: .leading, spacing: 5) {
                         if let message = location.message {
@@ -638,7 +640,8 @@ struct OfflineMapView: View {
         try await regionalBundlesChanged(selecting: basemapID)
     }
 
-    private func regionalBundlesChanged(selecting basemapID: OfflineMap.ID? = nil) async throws {
+    private func regionalBundlesChanged(selecting basemapID: OfflineMap.ID? = nil,
+                                        repairedBundleID: UUID? = nil) async throws {
         routeRequest = nil
         route = nil
         async let places = regionStorage.installedIndexes()
@@ -652,7 +655,12 @@ struct OfflineMapView: View {
         } else {
             currentMap = try await storage.current()
         }
-        if map != currentMap {
+        if let repairedBundleID, let currentMap, currentMap.regionalBundleID == repairedBundleID,
+           map?.id == currentMap.id {
+            map = currentMap
+            basemapCoverage = nil
+            style = OfflineMapStyle(seed: currentMap, downloadedTiles: ExploredMapTiles.directory)
+        } else if map != currentMap {
             savedPosition = ""
             setMap(currentMap)
         }
@@ -685,6 +693,7 @@ struct OfflineMapView: View {
         basemapCoverage = nil
         if map == nil { showingBasemapCoverage = false }
         style = OfflineMapStyle(seed: map, downloadedTiles: ExploredMapTiles.directory)
+        mapSurfaceID = UUID()
         viewport = nil
         marker = initialMarker
         selectedPlace = initialSelection
@@ -920,7 +929,8 @@ private struct MapSurface: UIViewRepresentable {
     let onError: (Error) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(tileRevision: tileRevision, closureSnapshot: closureSnapshot, basemapCoverage: basemapCoverage,
+        Coordinator(styleID: style.id, tileRevision: tileRevision, closureSnapshot: closureSnapshot,
+                    basemapCoverage: basemapCoverage,
                     onViewport: onViewport, onHold: onHold, onServiceTap: onServiceTap, onError: onError)
     }
 
@@ -956,7 +966,8 @@ private struct MapSurface: UIViewRepresentable {
         coordinator.onViewport = onViewport
         coordinator.onHold = onHold
         coordinator.onServiceTap = onServiceTap
-        if coordinator.tileRevision != tileRevision {
+        if coordinator.styleID != style.id || coordinator.tileRevision != tileRevision {
+            coordinator.styleID = style.id
             coordinator.tileRevision = tileRevision
             do {
                 let json = try style.json(tileRevision: tileRevision)
@@ -1009,6 +1020,7 @@ private struct MapSurface: UIViewRepresentable {
         var onViewport: (MapViewport, MapPosition) -> Void
         var onHold: (CLLocationCoordinate2D) -> Void
         var onServiceTap: (MapPlace) -> Void
+        var styleID: UUID
         var tileRevision: Int
         private var publishedViewport = false
         private var closureSnapshot: WSDOTClosureSnapshot?
@@ -1023,11 +1035,13 @@ private struct MapSurface: UIViewRepresentable {
         var savedPlaces: [HouseholdPlace] = []
         var savedAnnotations: [MLNPointAnnotation] = []
 
-        init(tileRevision: Int, closureSnapshot: WSDOTClosureSnapshot?, basemapCoverage: BasemapTileCoverage?,
+        init(styleID: UUID, tileRevision: Int, closureSnapshot: WSDOTClosureSnapshot?,
+             basemapCoverage: BasemapTileCoverage?,
              onViewport: @escaping (MapViewport, MapPosition) -> Void,
              onHold: @escaping (CLLocationCoordinate2D) -> Void,
              onServiceTap: @escaping (MapPlace) -> Void,
              onError: @escaping (Error) -> Void) {
+            self.styleID = styleID
             self.tileRevision = tileRevision
             self.closureSnapshot = closureSnapshot
             self.basemapCoverage = basemapCoverage
