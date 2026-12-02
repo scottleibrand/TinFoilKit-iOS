@@ -20,6 +20,29 @@ final class ExploredMapTileTests: XCTestCase {
         XCTAssertThrowsError(try ValhallaRouteResponse.decodePolyline("?"))
     }
 
+    func testDecodesValhallaMilesAndKilometersInMeters() throws {
+        func response(units: String) -> Data {
+            Data("""
+            {"trip":{"status":0,"units":"\(units)","summary":{"length":1.5,"time":90},"legs":[
+              {"shape":"_mdryA~_iugF?_XozD??~xFnzD??g^","maneuvers":[
+                {"begin_shape_index":0,"instruction":"Head east.","length":0.25}
+              ]}
+            ]}}
+            """.utf8)
+        }
+
+        for (units, metersPerUnit) in [("miles", 1_609.344), ("mi", 1_609.344),
+                                      ("kilometers", 1_000), ("kilometres", 1_000), ("km", 1_000)] {
+            let route = try ValhallaRouteResponse.decode(response(units: units))
+            let step = try XCTUnwrap(route.steps.first)
+            XCTAssertEqual(route.meters, 1.5 * metersPerUnit, accuracy: 0.001, units)
+            XCTAssertEqual(step.meters, 0.25 * metersPerUnit, accuracy: 0.001, units)
+        }
+        XCTAssertThrowsError(try ValhallaRouteResponse.decode(response(units: "feet"))) {
+            XCTAssertEqual($0 as? RouteError, .invalidResponse)
+        }
+    }
+
     func testCoordinatesRoundTripAcrossDecimalAndDMSFormats() throws {
         let original = try XCTUnwrap(MapCoordinateText.parse("48.3404, -122.3414"))
         let dms = MapCoordinateText.degreesMinutesSeconds(original)

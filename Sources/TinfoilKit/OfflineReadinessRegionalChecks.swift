@@ -51,13 +51,13 @@ enum OfflineReadinessRegionalChecks {
 
         do {
             try Task.checkCancellation()
-            let route = try await RegionalRouteStore().route(from: origin, to: destination, mode: mode)
+            let units = MapDistanceUnits.current
+            let route = try await RegionalRouteStore().route(from: origin, to: destination, mode: mode, units: units)
             try Task.checkCancellation()
             guard route.meters.isFinite, route.meters > 0, !route.steps.isEmpty else {
                 return .failed("The routing pack returned no distance or directions. Try locations farther apart.")
             }
-            let distance = Measurement(value: route.meters, unit: UnitLength.meters)
-                .formatted(.measurement(width: .abbreviated, usage: .road))
+            let distance = units.format(route.meters)
             let steps = route.steps.count
             let stepLabel = steps == 1 ? "step" : "steps"
             return .passed("Calculated a \(mode.rawValue) route of \(distance) with \(steps.formatted()) \(stepLabel).")

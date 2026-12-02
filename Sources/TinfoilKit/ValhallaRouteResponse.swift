@@ -5,22 +5,30 @@ enum ValhallaRouteResponse {
     static func decode(_ data: Data) throws -> MapRoute {
         let response = try JSONDecoder().decode(Response.self, from: data)
         guard let trip = response.trip else { throw RouteError.noRoute }
-        guard trip.status == 0, !trip.legs.isEmpty, (0...).contains(trip.summary.length),
-              (0...).contains(trip.summary.time) else { throw RouteError.invalidResponse }
+        let metersPerUnit: Double
+        switch trip.units?.lowercased() {
+        case nil, "kilometers", "kilometres", "km": metersPerUnit = 1_000
+        case "miles", "mi": metersPerUnit = 1_609.344
+        default: throw RouteError.invalidResponse
+        }
+        let totalMeters = trip.summary.length * metersPerUnit
+        guard trip.status == 0, !trip.legs.isEmpty, totalMeters.isFinite, totalMeters >= 0,
+              trip.summary.time.isFinite, trip.summary.time >= 0 else { throw RouteError.invalidResponse }
         var points: [MapRoute.Point] = []
         var steps: [MapRoute.Step] = []
         for leg in trip.legs {
             let line = try decodePolyline(leg.shape)
             guard line.count >= 2 else { throw RouteError.invalidResponse }
             for maneuver in leg.maneuvers {
+                let meters = maneuver.length * metersPerUnit
                 guard line.indices.contains(maneuver.begin_shape_index),
-                      (0...).contains(maneuver.length) else { throw RouteError.invalidResponse }
+                      meters.isFinite, meters >= 0 else { throw RouteError.invalidResponse }
                 steps.append(MapRoute.Step(id: steps.count, instruction: maneuver.instruction,
-                                           start: line[maneuver.begin_shape_index], meters: maneuver.length * 1000))
+                                           start: line[maneuver.begin_shape_index], meters: meters))
             }
             points += line
         }
-        return MapRoute(points: points, steps: steps, meters: trip.summary.length * 1000, seconds: trip.summary.time)
+        return MapRoute(points: points, steps: steps, meters: totalMeters, seconds: trip.summary.time)
     }
 
     static func decodePolyline(_ shape: String) throws -> [MapRoute.Point] {
@@ -71,6 +79,7 @@ enum ValhallaRouteResponse {
             }
 
             let status: Int
+            let units: String?
             let summary: Summary
             let legs: [Leg]
         }

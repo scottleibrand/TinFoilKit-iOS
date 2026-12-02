@@ -9,6 +9,7 @@ struct AskLibraryView: View {
     let openMap: (MapOpenRequest?) -> Void
     @EnvironmentObject private var deferredAsk: DeferredAskController
     @AppStorage("askUsesOnDeviceModel") private var useModel = true
+    @AppStorage(MapDistanceUnits.preferenceKey) private var distanceUnits = MapDistanceUnits.automatic
     @State private var includeHouseholdNotes = false
     @FocusState private var questionFocused: Bool
     @FocusState private var serviceAreaFocused: Bool
@@ -429,8 +430,7 @@ struct AskLibraryView: View {
         let metadata = match.region.metadata
         let destinationPlace = MapPlace(id: match.id, name: place.name, kind: place.categoryLabel,
                                         latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
-        let distance = Measurement(value: result.nearby.distanceMeters, unit: UnitLength.meters)
-            .formatted(.measurement(width: .abbreviated, usage: .road))
+        let distance = distanceUnits.format(result.nearby.distanceMeters, locale: locale)
         return Section {
             VStack(alignment: .leading, spacing: 5) {
                 Text(place.name).font(.headline)

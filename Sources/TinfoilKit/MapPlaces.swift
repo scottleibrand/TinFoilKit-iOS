@@ -197,8 +197,7 @@ struct MapPlaceSearch: View {
         let task = Task.detached {
             if let category, let origin {
                 return try local.nearest(category, to: origin).map { nearby in
-                    let distance = Measurement(value: nearby.distanceMeters, unit: UnitLength.meters)
-                        .formatted(.measurement(width: .abbreviated, usage: .road))
+                    let distance = MapDistanceUnits.current.format(nearby.distanceMeters)
                     return Self.mapPlace(nearby.match, detail: distance)
                 }
             }

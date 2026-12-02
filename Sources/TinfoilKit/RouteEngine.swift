@@ -43,11 +43,12 @@ final class RouteEngine {
 
     deinit { tfk_valhalla_close(handle) }
 
-    func route(from origin: MapRoute.Point, to destination: MapRoute.Point, mode: MapTravelMode) throws -> MapRoute {
+    func route(from origin: MapRoute.Point, to destination: MapRoute.Point, mode: MapTravelMode,
+               units: MapDistanceUnits = .current) throws -> MapRoute {
         let request: [String: Any] = [
             "locations": [origin, destination].map { ["lat": $0.latitude, "lon": $0.longitude, "radius": 250] },
             "costing": mode.costing,
-            "units": "kilometers",
+            "units": units.valhallaUnits,
             "shape_format": "polyline6"
         ]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)

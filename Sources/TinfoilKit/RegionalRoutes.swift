@@ -208,19 +208,20 @@ actor RegionalRouteStore {
     }
 
     func route(_ installed: Installed, from origin: MapRoute.Point, to destination: MapRoute.Point,
-               mode: MapTravelMode) throws -> MapRoute {
+               mode: MapTravelMode, units: MapDistanceUnits = .current) throws -> MapRoute {
         guard try installedPacks().contains(installed), covers(installed, origin, destination) else {
             throw RouteError.outsideRegion
         }
-        return try calculate(using: installed, from: origin, to: destination, mode: mode)
+        return try calculate(using: installed, from: origin, to: destination, mode: mode, units: units)
     }
 
-    func route(from origin: MapRoute.Point, to destination: MapRoute.Point, mode: MapTravelMode) throws -> MapRoute {
-        try routeWithSource(from: origin, to: destination, mode: mode).route
+    func route(from origin: MapRoute.Point, to destination: MapRoute.Point, mode: MapTravelMode,
+               units: MapDistanceUnits = .current) throws -> MapRoute {
+        try routeWithSource(from: origin, to: destination, mode: mode, units: units).route
     }
 
     func routeWithSource(from origin: MapRoute.Point, to destination: MapRoute.Point,
-                         mode: MapTravelMode) throws -> (route: MapRoute, pack: RoutingPack) {
+                         mode: MapTravelMode, units: MapDistanceUnits = .current) throws -> (route: MapRoute, pack: RoutingPack) {
         try Task.checkCancellation()
         let candidates = try installedPacks().filter { covers($0, origin, destination) }.sorted { lhs, rhs in
             let a = lhs.pack.bounds.area
@@ -233,7 +234,7 @@ actor RegionalRouteStore {
         guard !candidates.isEmpty else { throw RouteError.outsideRegion }
         var failure: Error?
         for candidate in candidates {
-            do { return (try calculate(using: candidate, from: origin, to: destination, mode: mode), candidate.pack) }
+            do { return (try calculate(using: candidate, from: origin, to: destination, mode: mode, units: units), candidate.pack) }
             catch is CancellationError { throw CancellationError() }
             catch {
                 try Task.checkCancellation()
@@ -249,7 +250,7 @@ actor RegionalRouteStore {
     }
 
     private func calculate(using installed: Installed, from origin: MapRoute.Point, to destination: MapRoute.Point,
-                           mode: MapTravelMode) throws -> MapRoute {
+                           mode: MapTravelMode, units: MapDistanceUnits) throws -> MapRoute {
         try Task.checkCancellation()
         let folder = routingFolder(installed)
         let graph = try GraphIdentity(folder: folder)
@@ -258,7 +259,7 @@ actor RegionalRouteStore {
             loadedEngine = (installed.id, graph, try RouteEngine(folder: folder))
         }
         guard let engine = loadedEngine?.engine else { throw RouteError.engineUnavailable }
-        let route = try engine.route(from: origin, to: destination, mode: mode)
+        let route = try engine.route(from: origin, to: destination, mode: mode, units: units)
         try Task.checkCancellation()
         return route
     }

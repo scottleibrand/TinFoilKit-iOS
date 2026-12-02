@@ -3,6 +3,29 @@ import XCTest
 @testable import TinfoilKit
 
 final class RegionalRouteStoreTests: XCTestCase {
+    func testRouteEngineKeepsWalkingAndDrivingDistancesInMetersAcrossUnitChoices() throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Synthetic", withExtension: "tfkroute"))
+        try RegionalRouteStore.stagePack(fixture, at: directory) { _ in }
+        let engine = try RouteEngine(folder: directory)
+        let origin = MapRoute.Point(latitude: 47.50002, longitude: -122.0004)
+        let destination = MapRoute.Point(latitude: 47.50003, longitude: -122.0035)
+
+        for mode in MapTravelMode.allCases {
+            let metric = try engine.route(from: origin, to: destination, mode: mode, units: .metric)
+            let imperial = try engine.route(from: origin, to: destination, mode: mode, units: .imperial)
+            XCTAssertEqual(metric.points, imperial.points, mode.rawValue)
+            XCTAssertGreaterThan(metric.meters, 100, mode.rawValue)
+            XCTAssertEqual(metric.meters, imperial.meters, accuracy: 2, mode.rawValue)
+            XCTAssertFalse(metric.steps.isEmpty, mode.rawValue)
+            XCTAssertEqual(metric.steps.count, imperial.steps.count, mode.rawValue)
+            for (metricStep, imperialStep) in zip(metric.steps, imperial.steps) {
+                XCTAssertEqual(metricStep.meters, imperialStep.meters, accuracy: 2, mode.rawValue)
+            }
+        }
+    }
+
     func testRouteReopensGraphAfterReplacementAtTheSamePath() async throws {
         let files = FileManager.default
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

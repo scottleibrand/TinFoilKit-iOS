@@ -34,6 +34,7 @@ struct OfflineMapView: View {
     @StateObject private var spokenGuidance = SpokenRouteGuidance()
     @StateObject private var exploration = MapExploration()
     @AppStorage("lastOfflineMapPosition") private var savedPosition = ""
+    @AppStorage(MapDistanceUnits.preferenceKey) private var distanceUnits = MapDistanceUnits.automatic
     @State private var map: OfflineMap?
     @State private var style: OfflineMapStyle?
     @State private var mapSurfaceID = UUID()
@@ -64,6 +65,7 @@ struct OfflineMapView: View {
     @State private var showingRegionalBundles = false
     @State private var downloadingRegionalBundle = false
     @State private var showingMapDownloads = false
+    @State private var showingDistanceUnits = false
     @State private var showingMapLegend = false
     @State private var showingBasemapCoverage = false
     @State private var basemapCoverage: BasemapTileCoverage?
@@ -223,6 +225,35 @@ struct OfflineMapView: View {
             }
             .sheet(isPresented: $showingMapDownloads) {
                 MapDownloadsView(exploration: exploration)
+            }
+            .sheet(isPresented: $showingDistanceUnits) {
+                NavigationStack {
+                    Form {
+                        Section {
+                            ForEach(MapDistanceUnits.allCases) { units in
+                                Button {
+                                    distanceUnits = units
+                                } label: {
+                                    HStack {
+                                        Text(units.title)
+                                        Spacer()
+                                        if distanceUnits == units {
+                                            Image(systemName: "checkmark")
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                                }
+                                .accessibilityAddTraits(distanceUnits == units ? .isSelected : [])
+                                .accessibilityIdentifier("map-distance-\(units.rawValue)")
+                            }
+                        } footer: {
+                            Text("Applies to distance labels and new directions.")
+                        }
+                    }
+                    .navigationTitle("Distance units")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { showingDistanceUnits = false } }
+                }
             }
             .sheet(isPresented: $showingMapLegend) { MapServiceLegend() }
             .sheet(isPresented: $showingWSDOTClosures) {
@@ -484,6 +515,7 @@ struct OfflineMapView: View {
                 ) { handleLocationButton() }
                 Menu {
                     Button("Map downloads", systemImage: "arrow.down.circle") { showingMapDownloads = true }
+                    Button("Distance units", systemImage: "ruler") { showingDistanceUnits = true }
                     Button("Map symbols", systemImage: "map") { showingMapLegend = true }
                     Button(showingBasemapCoverage ? "Hide basemap coverage" : "Show basemap coverage",
                            systemImage: "square.dashed") {
@@ -763,11 +795,12 @@ struct OfflineMapView: View {
 
     private func calculate(_ request: RouteRequest) async {
         defer { if routeRequest?.id == request.id { routeRequest = nil } }
+        let units = distanceUnits.resolved()
         do {
             let result: MapRoute
             if request.replacesGuidedRoute != nil || request.mode == .driving
                 || supportsOfflineRoute(from: request.origin.coordinate, to: request.destination.coordinate) {
-                result = try await routeStorage.route(from: request.origin, to: request.destination, mode: request.mode)
+                result = try await routeStorage.route(from: request.origin, to: request.destination, mode: request.mode, units: units)
             } else if request.mode == .walking, let index = walkingIndex {
                 let preview = try await Task.detached {
                     try WalkingRouter(index: index).route(
@@ -784,6 +817,7 @@ struct OfflineMapView: View {
             if routeRequest?.id == request.id, !Task.isCancelled {
                 if let original = request.replacesGuidedRoute, route?.id != original { return }
                 route = DisplayedRoute(route: result, destination: request.destination, mode: request.mode,
+                                       units: units,
                                        resumesGuidance: request.replacesGuidedRoute != nil && spokenGuidance.isActive)
             }
         } catch is CancellationError {
@@ -822,8 +856,7 @@ struct OfflineMapView: View {
                     VStack(alignment: .leading) {
                         Text(step.instruction)
                         if step.meters > 0 {
-                            Text(Measurement(value: step.meters, unit: UnitLength.meters)
-                                .formatted(.measurement(width: .abbreviated, usage: .road)))
+                            Text(displayed.units.format(step.meters))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -903,11 +936,11 @@ private struct DisplayedRoute {
     let route: MapRoute
     let destination: MapRoute.Point
     let mode: MapTravelMode
+    let units: MapDistanceUnits
     let resumesGuidance: Bool
 
     var summary: String {
-        let distance = Measurement(value: route.meters, unit: UnitLength.meters)
-            .formatted(.measurement(width: .abbreviated, usage: .road))
+        let distance = units.format(route.meters)
         guard let seconds = route.seconds else { return "Walking preview · \(distance)" }
         let time = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
         return "\(mode.title) · \(distance) · \(time)"
