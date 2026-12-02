@@ -64,3 +64,17 @@ The downloaded Wikipedia Climate Change 2026-10 mini edition matched the catalog
 ## Additional Wikipedia languages
 
 The September 2026 English top-introduction and top-illustrated editions, September 2026 Chinese selections, and October 2026 Arabic, Japanese, Korean, and Ukrainian selections match 12 Kiwix Metalinks. One-byte HTTPS range requests returned the exact advertised lengths at both Wikimedia and the Kiwix fallback mirror. The five additional languages enter Essentials or Recommended when explicitly selected. [Kiwix archive index](https://download.kiwix.org/zim/wikipedia/) · [Wikimedia archive index](https://dumps.wikimedia.org/kiwix/zim/wikipedia/)
+
+## Desktop extended archives
+
+On December 2, 2026, all seven Kiwix Metalinks supplied the exact archive lengths and SHA-256 digests pinned in the iOS catalog. A one-byte HTTPS range request through each download URL returned HTTP 206 and the exact published file length. These English archives are individual downloads in Extended library and are also available through Download all. Archive sharing is disabled. [Desktop catalog](https://github.com/tudor-city-ventures/tinfoil-kit/blob/64179271bcebffc5d76f1e3d13d2592e0089b6b1/kit.json) · [iOS content notices](THIRD-PARTY.md#downloaded-by-the-app)
+
+| Pack | Edition | Exact bytes | Kiwix Metalink |
+| --- | --- | ---: | --- |
+| Amateur Radio Q&A | 2026-10 | 77,108,284 | [Metadata](https://download.kiwix.org/zim/stack_exchange/ham.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Great Outdoors Q&A | 2026-10 | 141,820,374 | [Metadata](https://download.kiwix.org/zim/stack_exchange/outdoors.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Home Improvement Q&A | 2026-10 | 2,086,024,326 | [Metadata](https://download.kiwix.org/zim/stack_exchange/diy.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Energypedia | 2026-06 text only | 722,590,405 | [Metadata](https://download.kiwix.org/zim/other/energypedia_en_all_nopic_2026-06.zim.meta4) |
+| CD3WD Practical Manuals | 2026-11 | 572,637,480 | [Metadata](https://download.kiwix.org/zim/zimit/cd3wdproject.org_en_all_2026-11.zim.meta4) |
+| CDC Travelers’ Health | 2024-11 | 178,326,622 | [Metadata](https://download.kiwix.org/zim/zimit/wwwnc.cdc.gov_en_all_2024-11.zim.meta4) |
+| MedlinePlus Health Reference | 2025-01 | 1,944,841,111 | [Metadata](https://download.kiwix.org/zim/zimit/medlineplus.gov_en_all_2025-01.zim.meta4) |

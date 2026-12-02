@@ -108,6 +108,47 @@ final class PackCatalogTests: XCTestCase {
         XCTAssertFalse(ready.allowsArchiveSharing)
     }
 
+    func testDesktopExtendedEditionsArePinnedAndKeepTheirPublisherTerms() throws {
+        let catalog = try XCTUnwrap(Bundle.main.url(forResource: "PackCatalog", withExtension: "json"))
+        let entries = try PackCatalog.load(from: catalog)
+        let editions: [(id: String, path: String, bytes: Int64, sha256: String)] = [
+            ("ham-stackexchange-en", "stack_exchange/ham.stackexchange.com_en_all_2026-10",
+             77_108_284, "cb8a0cd7ae0078279ace1cd2a05e60505aa2494c29e82dac1942bf4cd54fcf9c"),
+            ("outdoors-stackexchange-en", "stack_exchange/outdoors.stackexchange.com_en_all_2026-10",
+             141_820_374, "73752057bd2253af6cf80c69caf0def158bcf378188f0fbc7ab8ed07bbbe9bc5"),
+            ("diy-stackexchange-en", "stack_exchange/diy.stackexchange.com_en_all_2026-10",
+             2_086_024_326, "df795a094698282164ddee422814f88bf84841a2413c89ac23401efd71f22731"),
+            ("energypedia-en-all-nopic", "other/energypedia_en_all_nopic_2026-06",
+             722_590_405, "f1b2cf0afde2927eab9acd2b6365144eae35986894c2a8eac7071045fd01d295"),
+            ("cd3wd-project-en", "zimit/cd3wdproject.org_en_all_2026-11",
+             572_637_480, "17043a699b43dac79b8a3887c99e67cc754d97cfa8df887c2a746bd0c64ed53c"),
+            ("cdc-travelers-health-en", "zimit/wwwnc.cdc.gov_en_all_2024-11",
+             178_326_622, "45c1c8d79a38a814098be41044a42d4ac7cc3dfa5cdfe398e9974e08d80591dc"),
+            ("medlineplus-en", "zimit/medlineplus.gov_en_all_2025-01",
+             1_944_841_111, "3ce8933e8b249cf685f5f108e8f10d9a7e3becb2ee4e91f3aedb5b0cf4d2e596")
+        ]
+
+        let essentials = Set(PackCatalog.packs(for: .essentials, language: .english).map(\.id))
+        let recommended = Set(PackCatalog.packs(for: .recommended, language: .english).map(\.id))
+        let all = Set(PackCatalog.packs(for: .all, language: .english).map(\.id))
+        for edition in editions {
+            let entry = try XCTUnwrap(entries.first { $0.pack.id == edition.id })
+            XCTAssertEqual(entry.pack.source.absoluteString, "https://download.kiwix.org/zim/\(edition.path).zim")
+            XCTAssertEqual(entry.pack.sizeEstimate, edition.bytes)
+            XCTAssertEqual(entry.pack.sha256, edition.sha256)
+            XCTAssertEqual(entry.section, .extended)
+            XCTAssertEqual(entry.language, .english)
+            XCTAssertEqual(entry.termsURL?.scheme, "https")
+            XCTAssertTrue(entry.isDefault)
+            XCTAssertFalse(entry.isBulkEligible)
+            XCTAssertFalse(entry.allowsArchiveSharing)
+            XCTAssertFalse(essentials.contains(edition.id))
+            XCTAssertFalse(recommended.contains(edition.id))
+            XCTAssertTrue(all.contains(edition.id))
+            XCTAssertNil(PackCatalog.bundledCopy(for: entry.pack))
+        }
+    }
+
     func testCompleteEnglishWikipediaIsCurrentAndIndividualOnly() throws {
         let catalog = try XCTUnwrap(Bundle.main.url(forResource: "PackCatalog", withExtension: "json"))
         let entries = try PackCatalog.load(from: catalog)
