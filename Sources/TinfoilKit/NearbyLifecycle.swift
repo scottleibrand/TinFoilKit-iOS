@@ -1,9 +1,13 @@
+import BackgroundTasks
 import SwiftUI
 import UIKit
 
 /// Keeps opt-in discovery alive across tabs and gives established public transfers time to finish.
 @MainActor
 final class NearbyLifecycle: ObservableObject {
+    static let shared = NearbyLifecycle()
+    static let refreshIdentifier = "org.tinfoilkit.ios.nearby-refresh"
+
     enum StorageReserve: Int, CaseIterable, Identifiable {
         case automatic = 0, oneGB = 1, fiveGB = 5, tenGB = 10
 
@@ -24,6 +28,11 @@ final class NearbyLifecycle: ObservableObject {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var assertionID: UUID?
     private var backgroundReceiveIDs: [String] = []
+    private var refreshRegistered = false
+    private var checkingRefreshRequests = false
+    private var refreshTask: BGAppRefreshTask?
+    private var refreshDeadline: Task<Void, Never>?
+    private var refreshReceiveIDs: Set<String> = []
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -68,12 +77,31 @@ final class NearbyLifecycle: ObservableObject {
         discovery.publicReferenceReceived = NearbyPublicWebCatalog.notifyIfWebReference
         notifications = NearbyResumeNotifications(defaults: defaults)
         discovery.activityDidChange = { [weak self] active in self?.transferActivityChanged(active) }
+        discovery.archiveReceiveDidStart = { [weak self] id in
+            guard let self, self.refreshTask != nil else { return }
+            self.refreshReceiveIDs.insert(id)
+        }
+    }
+
+    func registerRefresh() {
+        refreshRegistered = BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshIdentifier, using: .main) {
+            [weak self] task in
+            MainActor.assumeIsolated {
+                guard let self, let refresh = task as? BGAppRefreshTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.runRefresh(refresh)
+            }
+        }
     }
 
     func updatePhase(_ phase: ScenePhase) {
         guard phase != self.phase else { return }
         self.phase = phase
         if phase == .background {
+            scheduleRefresh()
+            guard refreshTask == nil else { return }
             backgroundReceiveIDs = publicSyncEnabled ? discovery.activePublicReceiveIDs : []
             if backgroundTask != .invalid, publicSyncEnabled, discovery.hasActivePublicTransfer {
                 discovery.finishTransfersWithoutDiscovery()
@@ -82,10 +110,12 @@ final class NearbyLifecycle: ObservableObject {
                 discovery.stop()
                 endBackgroundTask()
             }
-        } else {
+        } else if phase == .active {
+            if let refreshTask { finishRefresh(refreshTask, success: true, foreground: true) }
             backgroundReceiveIDs = []
-            if phase == .active { notifications.clear() }
+            notifications.clear()
             updateDiscovery()
+            if publicSyncEnabled, discovery.hasActivePublicTransfer { beginBackgroundTask() }
         }
     }
 
@@ -100,12 +130,74 @@ final class NearbyLifecycle: ObservableObject {
         publicSyncEnabled = enabled
         defaults.set(enabled, forKey: Self.preferenceKey)
         if !enabled {
+            if refreshRegistered {
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier)
+            }
+            if let refreshTask { finishRefresh(refreshTask, success: true) }
             backgroundReceiveIDs = []
             notifications.clear()
             discovery.stop()
             endBackgroundTask()
         }
         updateDiscovery()
+    }
+
+    private func scheduleRefresh() {
+        guard refreshRegistered, publicSyncEnabled, !checkingRefreshRequests else { return }
+        checkingRefreshRequests = true
+        let identifier = Self.refreshIdentifier
+        BGTaskScheduler.shared.getPendingTaskRequests { [weak self] requests in
+            let pending = requests.contains { $0.identifier == identifier }
+            Task { @MainActor in
+                guard let self else { return }
+                self.checkingRefreshRequests = false
+                guard self.publicSyncEnabled, !pending else { return }
+                let request = BGAppRefreshTaskRequest(identifier: identifier)
+                request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+                try? BGTaskScheduler.shared.submit(request)
+            }
+        }
+    }
+
+    private func runRefresh(_ task: BGAppRefreshTask) {
+        guard publicSyncEnabled, refreshTask == nil, backgroundTask == .invalid,
+              UIApplication.shared.applicationState == .background else {
+            scheduleRefresh()
+            task.setTaskCompleted(success: true)
+            return
+        }
+        refreshTask = task
+        refreshReceiveIDs.removeAll()
+        task.expirationHandler = { [weak self, weak task] in
+            Task { @MainActor in
+                guard let task else { return }
+                self?.finishRefresh(task, success: false)
+            }
+        }
+        // Finish before the usual app-refresh allowance, or sooner if iOS expires it.
+        refreshDeadline = Task { [weak self, weak task] in
+            do { try await Task.sleep(for: .seconds(20)) }
+            catch { return }
+            guard let task else { return }
+            self?.finishRefresh(task, success: true)
+        }
+        discovery.start(publicSync: true)
+    }
+
+    private func finishRefresh(_ task: BGAppRefreshTask, success: Bool, foreground: Bool = false) {
+        guard refreshTask === task else { return }
+        refreshTask = nil
+        refreshDeadline?.cancel()
+        refreshDeadline = nil
+        if !foreground {
+            if publicSyncEnabled, refreshReceiveIDs.contains(where: { !discovery.receivedPublicItem($0) }) {
+                notifications.notifyInterruptedReceive()
+            }
+            discovery.stop()
+        }
+        refreshReceiveIDs.removeAll()
+        scheduleRefresh()
+        task.setTaskCompleted(success: success)
     }
 
     func setStorageReserve(_ reserve: StorageReserve) {
@@ -129,6 +221,7 @@ final class NearbyLifecycle: ObservableObject {
     }
 
     private func transferActivityChanged(_ active: Bool) {
+        guard refreshTask == nil else { return }
         if active {
             if publicSyncEnabled, phase != .background { beginBackgroundTask() }
         } else {

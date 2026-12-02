@@ -11,7 +11,7 @@ struct TinfoilKitApp: App {
     @StateObject private var packs = PackDownloads.shared
     @StateObject private var indexing = LibraryIndexingLifecycle.shared.indexing
     @StateObject private var household = HouseholdStore()
-    @StateObject private var nearby = NearbyLifecycle()
+    @StateObject private var nearby = NearbyLifecycle.shared
     @StateObject private var deferredAsk = DeferredAskController()
     @StateObject private var readingShelf = ReadingShelf()
     @StateObject private var nwsAlerts = NWSAlertStore()

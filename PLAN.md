@@ -191,6 +191,8 @@ The [nearby disaster-sharing plan](DISASTER-SHARING.md) covers a lightweight ins
 
 The Weather Safety and Radio Directory adds a separately downloadable Nearby book with nine official-source safety guides and a dated NWS directory searchable by county, transmitter, and SAME alert code. Verify receipt, indexing and offline citation on two iPhones. [Edition provenance and build](Scripts/weather-safety/README.md)
 
+When public sync is enabled, Nearby can discover and sync during short iOS app-refresh windows. The optional notification uses an actual public archive offer as evidence. Verify system scheduling and the alert on two physical iPhones.
+
 Nearby saves a free-space reserve for automatic public book and regional downloads. It checks the reserve and install footprint before connecting to a peer and keeps a partial download if space is insufficient.
 
 Nearby archive transfers read and synchronize up to 1 MiB at a time for larger files. The public receiver can process 256 KiB as it arrives. The transfer keeps its byte-offset framing and verifies the complete digest before installation.

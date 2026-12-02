@@ -79,8 +79,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
-        UIBackgroundModes: [processing, location, audio]
-        BGTaskSchedulerPermittedIdentifiers: [org.tinfoilkit.ios.library-indexing]
+        UIBackgroundModes: [processing, location, audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [org.tinfoilkit.ios.library-indexing, org.tinfoilkit.ios.nearby-refresh]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
