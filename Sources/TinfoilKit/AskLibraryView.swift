@@ -505,6 +505,7 @@ struct AskLibraryView: View {
             nil
         }
         request = Request(question: question, mode: mode, useModel: onDevice,
+                          plansLibraryQueries: useModel && LibraryAnswer.queryPlanningAvailable,
                           interpretsMaps: useModel && LibraryAnswer.mapInterpretationAvailable, waterContext: context,
                           intent: intent, chosenOrigin: chosenOrigin, householdNotes: notes, conversationID: conversationID,
                           previousQuestion: mode == .ask && context == nil && intent.canUseHouseholdNotes
@@ -576,13 +577,22 @@ struct AskLibraryView: View {
         progress = request.mode == .answerFromPassages ? "Reading the matching passages" : "Searching the library"
         do {
             if request.mode != .answerFromPassages {
+                var suggestedQueries: [String] = []
+                if request.mode == .ask, request.plansLibraryQueries, request.waterContext == nil,
+                   !indexing.archives.isEmpty {
+                    progress = "Choosing related search terms on this device"
+                    suggestedQueries = (try? await LibraryAnswer.suggestedQueries(for: request.retrievalQuestion)) ?? []
+                    guard isActive(request) else { return }
+                    progress = "Searching the library"
+                }
                 await refreshSavedContent(for: request.question, waterContext: request.waterContext,
                                           lookupQuestion: request.retrievalQuestion)
                 let referenceQuery = request.waterContext?.searchQuestion(request.question) ?? request.retrievalQuestion
                 let hasSavedReferenceText = !AskEvidence.combine([], savedAnswers: savedAnswers,
                     savedWebSources: savedWebSources, question: referenceQuery).isEmpty
                 var found = try await LibraryPassages.search(
-                    question: request.retrievalQuestion, waterContext: request.waterContext, archives: indexing.archives, library: library
+                    question: request.retrievalQuestion, suggestedQueries: suggestedQueries,
+                    waterContext: request.waterContext, archives: indexing.archives, library: library
                 )
                 let retryUntil = ContinuousClock.now + .seconds(12)
                 while found.sources.isEmpty, !hasSavedReferenceText, request.mode != .search || receivedText.isEmpty,
@@ -592,20 +602,9 @@ struct AskLibraryView: View {
                     progress = "Waiting for matching articles to finish indexing"
                     try await Task.sleep(for: .seconds(3))
                     found = try await LibraryPassages.search(
-                        question: request.retrievalQuestion, waterContext: request.waterContext, archives: indexing.archives, library: library
+                        question: request.retrievalQuestion, suggestedQueries: suggestedQueries,
+                        waterContext: request.waterContext, archives: indexing.archives, library: library
                     )
-                }
-                if found.sources.isEmpty, !hasSavedReferenceText, !indexing.hasPendingIndexes,
-                   request.mode == .ask, request.useModel, request.waterContext == nil {
-                    progress = "Checking related search terms"
-                    let queries = (try? await LibraryAnswer.suggestedQueries(for: request.retrievalQuestion)) ?? []
-                    try Task.checkCancellation()
-                    if !queries.isEmpty {
-                        found = try await LibraryPassages.search(
-                            question: request.retrievalQuestion, suggestedQueries: queries, archives: indexing.archives,
-                            library: library
-                        )
-                    }
                 }
                 try Task.checkCancellation()
                 guard self.request?.id == request.id else { return }
@@ -954,6 +953,7 @@ struct AskLibraryView: View {
         let question: String
         let mode: Mode
         let useModel: Bool
+        let plansLibraryQueries: Bool
         let interpretsMaps: Bool
         let waterContext: WaterOutageContext?
         let intent: OfflineAskIntent

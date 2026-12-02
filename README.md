@@ -58,6 +58,8 @@ Use **Queue for GPT** or **Queue for Claude** in Ask online to review and approv
 
 After finding an article or PDF in your browser, copy its link and paste it into **Ask online → Save a web source**. You can also open **Saved web sources** from Ask options. Ask can cite readable text the publisher allows the app to save, and you can reopen or remove the source from that list. These copies stay on the device. Saved online answers remain available in their own results section. Offline Ask uses installed references and readable saved source copies for citations.
 
+With a local model enabled, **Ask** searches installed books using your wording and related terms chosen on the phone. **Search** uses the words you enter and runs without a model. From its results, **Answer from these passages** can use the same evidence to write a cited answer.
+
 Choose **Find newer publisher editions** on a catalog pack to check Kiwix for the same language and archive variant. A newer edition is available as an individual download after you review the publisher’s file details.
 
 Use **Library → Content packs → Check installed books for updates** to see replacements already available in the app catalog. View them offline and review the size before approving a Wi-Fi download. **Check now** sends the archive series names of supported installed books to Kiwix and lets you review newer publisher editions. The working edition stays searchable until its replacement is ready.

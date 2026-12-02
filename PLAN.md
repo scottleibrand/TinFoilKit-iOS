@@ -191,6 +191,8 @@ The [nearby disaster-sharing plan](DISASTER-SHARING.md) covers a lightweight ins
 
 Downloads shows bytes received, measured speed, and estimated time remaining for library, regional, and model transfers. Resumed offsets and verified local assets do not contribute to the speed estimate. A stalled transfer keeps its byte count and drops its stale estimate.
 
+Offline Ask uses on-device query planning and the original question together for installed books, so a literal match does not prevent a related term from surfacing a passage. Search remains model-free. A simulator fixture checks both buttons and opens the retrieved PDF; verify real query generation with Apple Intelligence and Gemma on an iPhone.
+
 Compare the iOS app to desktop revision `6417927`. Revisit the inventory as each milestone lands, including the desktop portal, command-line setup and maintenance, and the household sharing service. Use native iOS workflows for equivalent outcomes and track any outcome the platform cannot provide. [Desktop design](https://github.com/tudor-city-ventures/tinfoil-kit/blob/64179271bcebffc5d76f1e3d13d2592e0089b6b1/docs/DESIGN.md)
 
 | Milestone | Beta | Verify on iOS |
