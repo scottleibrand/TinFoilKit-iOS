@@ -87,6 +87,7 @@ enum VerifyHouseholdSharing {
         precondition(!received.contains("Household check-in worksheet"))
         precondition(!received.contains("Neighborhood status log"))
         precondition(http?.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        precondition(http?.value(forHTTPHeaderField: "Referrer-Policy") == "same-origin")
         let policy = http?.value(forHTTPHeaderField: "Content-Security-Policy")
         precondition(policy == page.contentSecurityPolicy)
         precondition(policy?.contains("default-src 'none'") == true)
@@ -541,6 +542,7 @@ enum VerifyHouseholdSharing {
             let (preview, previewResponse) = try await browser.data(from: invitation)
             let http = previewResponse as? HTTPURLResponse
             precondition(http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Set-Cookie") == nil)
+            precondition(http?.value(forHTTPHeaderField: "Referrer-Policy") == "same-origin")
             let html = String(decoding: preview, as: UTF8.self)
             precondition(!html.contains("Meet by") && !html.contains("Household check-in worksheet"))
         }
@@ -552,6 +554,7 @@ enum VerifyHouseholdSharing {
             fatalError("Invitation did not yield a browser session")
         }
         precondition(http.statusCode == 303)
+        precondition(http.value(forHTTPHeaderField: "Referrer-Policy") == "no-referrer")
         precondition(URL(string: redirect, relativeTo: invitation)?.absoluteURL == link)
         precondition(rawCookie.lowercased().contains("httponly"))
         precondition(rawCookie.lowercased().contains("samesite=strict"))

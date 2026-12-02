@@ -114,6 +114,8 @@ struct HouseholdShareDirections: Sendable {
 
 struct HouseholdSharePage: Sendable {
     static let basePolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+    // Keep the browser's same-origin POST origin so the server can validate it.
+    static let referrerPolicy = "same-origin"
     static let waypointQuery = "download=waypoints"
     let body: Data
     let waypointDownload: Data?
@@ -153,7 +155,7 @@ struct HouseholdSharePage: Sendable {
         <!doctype html>
         <html lang="en">
         <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="referrer" content="no-referrer"><title>Household information</title>
+        <meta name="referrer" content="\(Self.referrerPolicy)"><title>Household information</title>
         <style>
         :root{color-scheme:light dark}body{margin:2rem auto;padding:0 1.25rem;max-width:42rem;font:1rem/1.55 system-ui,sans-serif}
         h1,h2{line-height:1.2}section{border-top:1px solid GrayText;margin:1.4rem 0}
@@ -652,7 +654,8 @@ final class HouseholdShareServer: @unchecked Sendable {
             let page = currentPage()
             send(connection, id: id, data: response(
                 status: "200 OK", type: "text/html; charset=utf-8", body: page.body,
-                headOnly: request[0] == "HEAD", contentSecurityPolicy: page.contentSecurityPolicy
+                headOnly: request[0] == "HEAD", contentSecurityPolicy: page.contentSecurityPolicy,
+                referrerPolicy: HouseholdSharePage.referrerPolicy
             ))
         } else if method == "POST", headers[HouseholdHostAnswer.marker] != nil {
             guard let hostAnswer, sameOrigin, let length = HouseholdNoteProposal.bodyLength(
@@ -757,7 +760,8 @@ final class HouseholdShareServer: @unchecked Sendable {
                 """
             send(connection, id: id, data: response(status: "200 OK", type: "text/html; charset=utf-8",
                 body: Data(html.utf8), headOnly: method == "HEAD",
-                contentSecurityPolicy: HouseholdSharePage.basePolicy + "; form-action 'self'"))
+                contentSecurityPolicy: HouseholdSharePage.basePolicy + "; form-action 'self'",
+                referrerPolicy: HouseholdSharePage.referrerPolicy))
         case "POST" where canJoin:
             do {
                 guard let credential = try access.redeem(path) else {
@@ -833,10 +837,11 @@ final class HouseholdShareServer: @unchecked Sendable {
 
     private func response(status: String, type: String, body: Data, headOnly: Bool = false,
                           contentSecurityPolicy: String = HouseholdSharePage.basePolicy, attachment: String? = nil,
+                          referrerPolicy: String = "no-referrer",
                           extraHeaders: [String] = []) -> Data {
         var headers = [
             "HTTP/1.1 \(status)", "Content-Type: \(type)", "Content-Length: \(body.count)",
-            "Connection: close", "Cache-Control: no-store", "Referrer-Policy: no-referrer",
+            "Connection: close", "Cache-Control: no-store", "Referrer-Policy: \(referrerPolicy)",
             "X-Content-Type-Options: nosniff", "X-Frame-Options: DENY",
             "Content-Security-Policy: \(contentSecurityPolicy)"
         ]
