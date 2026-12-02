@@ -22,6 +22,8 @@ To copy directly from a desktop kit on the same Wi-Fi, open **Share with family*
 
 After pairing, tap **Review household data** to preview and select desktop notes, Home, or pins to copy. The selected data is saved in Household for offline use. You can replace your notes, update Home, and add or update matching pins. Pins that exist only on your iPhone and your supplies stay in Household.
 
+If the host allows family editing, **Edit desktop notes** lets you update the notes on that desktop kit. If someone changes the notes while you edit, the app shows the newer desktop text and lets you use it or keep your draft for another review and save.
+
 Tap **Find desktop kits** to see computers advertising a kit on the local network. Select a kit, then scan its pairing QR code or paste the link encoded in it. The app uses the advertised address and checks the key from the invitation before sharing the access code. Use **Use invitation address instead** to connect directly by link. [Desktop discovery protocol](https://github.com/tudor-city-ventures/tinfoil-kit/blob/84406b2e6ba089076e8793be1272469bea9d3cce/docs/DESIGN.md#sharing-and-home-servers)
 
 To copy street tiles around a location, tap **Choose a smaller map area**. The selection must fit inside the desktop kit’s advertised detail coverage. Pan the Apple Maps preview or enter coordinates, choose a size, and tap **Copy this area**. Coordinate entry works without internet. The app copies the selected tiles over local Wi-Fi and makes the resulting offline basemap active in Map. Keep Tinfoil Kit open until the area finishes copying.

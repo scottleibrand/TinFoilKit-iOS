@@ -26,6 +26,7 @@ struct DesktopKitView: View {
     @State private var choosingMapArea: DesktopKitConnection.Part?
     @State private var transferID: UUID?
     @State private var householdCopy: DesktopHouseholdFiles.SharedCopy?
+    @State private var showingDesktopNotes = false
 
     var body: some View {
         Form {
@@ -66,6 +67,8 @@ struct DesktopKitView: View {
             if let catalog {
                 Section(catalog.name) {
                     Button("Review household data", systemImage: "house") { reviewHousehold() }
+                        .disabled(operation != nil)
+                    Button("Edit desktop notes", systemImage: "square.and.pencil") { showingDesktopNotes = true }
                         .disabled(operation != nil)
                     ForEach(catalog.books, id: \.id) { part in
                         ForEach(part.files, id: \.path) { asset in
@@ -153,6 +156,9 @@ struct DesktopKitView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showingDesktopNotes) {
+            if let kit { DesktopNotesEditor(kit: kit) }
         }
     }
 
@@ -379,6 +385,124 @@ struct DesktopKitView: View {
     private struct DesktopConnection: Identifiable {
         let id = UUID()
         let url: URL
+    }
+}
+
+private struct DesktopNotesEditor: View {
+    let kit: DesktopKitConnection
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var editing: Bool
+    @State private var base: DesktopKitConnection.SharedNotes?
+    @State private var conflict: DesktopKitConnection.SharedNotes?
+    @State private var draft = ""
+    @State private var loading = true
+    @State private var saving = false
+    @State private var error: String?
+    @State private var saved = false
+    @State private var confirmingDiscard = false
+
+    private var hasDraft: Bool {
+        base.map { !$0.matches(draft) } ?? false
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if loading {
+                    ProgressView("Reading desktop notes")
+                } else if base != nil {
+                    if let conflict {
+                        Section("Notes changed on the desktop") {
+                            Text(conflict.text.isEmpty ? "The desktop notes are now empty." : conflict.text)
+                                .textSelection(.enabled)
+                                .privacySensitive()
+                            Button("Use desktop notes") { resolve(conflict, keepDraft: false) }
+                            Button("Keep my draft") { resolve(conflict, keepDraft: true) }
+                        }
+                    }
+                    Section {
+                        TextEditor(text: $draft)
+                            .frame(minHeight: 150)
+                            .focused($editing)
+                            .accessibilityLabel("Desktop notes")
+                            .privacySensitive()
+                            .disabled(saving)
+                    } footer: {
+                        Text("Save to update the paired desktop kit. Its host must allow family editing.")
+                    }
+                } else {
+                    Button("Try again") { Task { await load() } }
+                }
+                if saving { ProgressView("Saving desktop notes") }
+                if let error { Text(error).foregroundStyle(.secondary) }
+                if saved && !hasDraft { Label("Saved to desktop kit", systemImage: "checkmark.circle") }
+            }
+            .navigationTitle("Desktop notes")
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        if hasDraft { confirmingDiscard = true }
+                        else { dismiss() }
+                    }
+                    .disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }
+                        .disabled(!hasDraft || conflict != nil || saving)
+                }
+            }
+            .confirmationDialog("Discard your desktop notes draft?", isPresented: $confirmingDiscard,
+                                titleVisibility: .visible) {
+                Button("Discard draft", role: .destructive) { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            }
+        }
+        .interactiveDismissDisabled(saving || hasDraft)
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        error = nil
+        defer { loading = false }
+        do {
+            let notes = try await kit.sharedNotes()
+            base = notes
+            draft = notes.text
+        } catch where Task.isCancelled {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func save() async {
+        guard !saving, conflict == nil, let base, hasDraft else { return }
+        editing = false
+        error = nil
+        saved = false
+        saving = true
+        defer { saving = false }
+        do {
+            switch try await kit.saveSharedNotes(draft, basedOn: base) {
+            case .saved(let notes):
+                self.base = notes
+                draft = notes.text
+                saved = true
+            case .conflict(let notes):
+                conflict = notes
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func resolve(_ notes: DesktopKitConnection.SharedNotes, keepDraft: Bool) {
+        base = notes
+        conflict = nil
+        if !keepDraft { draft = notes.text }
     }
 }
 
