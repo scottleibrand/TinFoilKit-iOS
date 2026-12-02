@@ -29,6 +29,7 @@ final class RegionalDownloadController: ObservableObject {
     @Published private(set) var pending: RegionalBundleDownload.Pending?
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var fraction: Double?
+    @Published private(set) var transferEstimate: DownloadTransferEstimate?
     @Published private(set) var isReady = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var invalidPending = false
@@ -45,6 +46,10 @@ final class RegionalDownloadController: ObservableObject {
     private let mapStorage: MapStorage
     private var operation: Task<Void, Never>?
     private var attempt: UUID?
+    private var transferMeter = DownloadTransferMeter()
+    private var measuredAsset: String?
+    private var lastProgressAt: TimeInterval = 0
+    private var estimatePublishedAt: TimeInterval = 0
 
     init(storage: RegionalBundleStorage = RegionalBundleStorage(),
          downloader: RegionalBundleDownload = .shared,
@@ -114,6 +119,7 @@ final class RegionalDownloadController: ObservableObject {
     func pause() {
         guard let operation, canPause else { return }
         phase = .pausing
+        transferEstimate = nil
         operation.cancel()
     }
 
@@ -136,8 +142,10 @@ final class RegionalDownloadController: ObservableObject {
         let repairing = pending?.repairTargetID != nil
         phase = .downloading
         let bundle = try await downloader.install(in: storage) { [weak self] progress in
-            Task { @MainActor [weak self] in self?.report(progress, for: id) }
+            let now = DownloadTransferMeter.now
+            Task { @MainActor [weak self] in self?.report(progress, for: id, at: now) }
         }
+        transferEstimate = nil
         let failure = repairing ? nil : await Self.selectBasemap(of: bundle, in: mapStorage)
         NotificationCenter.default.post(name: .offlineSetupRegionalBundleInstalled, object: repairing ? bundle.id : nil)
         completedID = bundle.id
@@ -154,12 +162,18 @@ final class RegionalDownloadController: ObservableObject {
         completedID = nil
         error = nil
         fraction = nil
+        transferEstimate = nil
+        transferMeter = DownloadTransferMeter()
+        measuredAsset = nil
+        lastProgressAt = 0
+        estimatePublishedAt = 0
         operation = Task { [weak self] in
             guard let self else { return }
             do { try await action(self, id) }
             catch is CancellationError {}
             catch { self.error = error.localizedDescription }
             attempt = nil
+            transferEstimate = nil
             // A pause cancels the transfer task. Read the saved manifest in a separate task.
             let failure = await Task { await self.reload() }.value
             if let failure, error == nil { error = failure }
@@ -170,15 +184,34 @@ final class RegionalDownloadController: ObservableObject {
         }
     }
 
-    private func report(_ next: RegionalBundleDownload.Progress, for id: UUID) {
+    private func report(_ next: RegionalBundleDownload.Progress, for id: UUID, at now: TimeInterval) {
         guard attempt == id, phase == .downloading else { return }
         switch next {
-        case let .receiving(_, received, total):
-            guard total > 0 else { return }
-            fraction = max(fraction ?? 0, min(1, Double(received) / Double(total)))
+        case let .receiving(asset, received, total, network):
+            guard total > 0, now >= lastProgressAt else { return }
+            lastProgressAt = now
+            let updatedFraction = max(fraction ?? 0, min(1, Double(received) / Double(total)))
+            if fraction != updatedFraction { fraction = updatedFraction }
+
+            let startsAsset = measuredAsset != asset
+            if startsAsset {
+                transferMeter = DownloadTransferMeter()
+                measuredAsset = asset
+            }
+            if network { transferMeter.record(receivedBytes: received, totalBytes: total, at: now) }
+            let measured = network ? transferMeter.estimate : nil
+            let estimate = measured ?? DownloadTransferEstimate(
+                receivedBytes: received, totalBytes: total, bytesPerSecond: nil, measuredAt: now
+            )
+            if transferEstimate == nil || startsAsset || now - estimatePublishedAt >= 1
+                || estimate.receivedBytes < (transferEstimate?.receivedBytes ?? 0) {
+                transferEstimate = estimate
+                estimatePublishedAt = now
+            }
         case .installing:
             phase = .installing
             fraction = nil
+            transferEstimate = nil
         }
     }
 

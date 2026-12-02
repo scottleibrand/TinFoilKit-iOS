@@ -213,6 +213,7 @@ struct OfflineSetupView: View {
             }
             if region.isRunning {
                 regionProgress
+                if let estimate = region.transferEstimate { DownloadTransferDetails(estimate: estimate) }
                 Button(region.isPausing ? "Pausing…" : "Pause regional download") { region.pause() }
                     .disabled(!region.canPause)
             } else if region.isRefreshing || (!region.isReady && region.error == nil) {

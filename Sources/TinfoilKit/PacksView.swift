@@ -158,6 +158,7 @@ struct PackDownloadControls: View {
                 } else {
                     ProgressView(label)
                 }
+                if let estimate = downloads.transferEstimate(for: pack) { DownloadTransferDetails(estimate: estimate) }
                 Button("Pause") { downloads.pause(pack) }
             case .retrying:
                 ProgressView("Waiting to retry download")
