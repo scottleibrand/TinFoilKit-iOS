@@ -253,6 +253,44 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertEqual(app.textViews["Household notes"].value as? String, "Meet at the library after the drill.")
     }
 
+    func testAddsAndRemovesADesktopPin() throws {
+        guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_PLACES_INVITATION"] else {
+            throw XCTSkip("Start the isolated desktop places fixture with family editing enabled.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off", "-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        app.buttons["Desktop kit"].tap()
+        let field = app.textFields["Desktop invitation link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(invitation)
+        app.buttons["Connect and copy files"].tap()
+        let editor = app.buttons["Edit desktop places"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.tap()
+        let add = app.buttons["Add desktop pin"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let name = "UI test pin " + String(UUID().uuidString.prefix(8))
+        let nameField = app.textFields["Name"]
+        nameField.tap()
+        nameField.typeText(name)
+        let coordinates = app.textFields["Latitude and longitude"]
+        coordinates.tap()
+        coordinates.typeText("47.61, -122.33")
+        app.navigationBars["Desktop pin"].buttons["Save"].tap()
+        let pin = app.staticTexts[name]
+        XCTAssertTrue(pin.waitForExistence(timeout: 15))
+        pin.tap()
+        let delete = app.buttons["Delete desktop pin"]
+        if !delete.isHittable { app.swipeUp() }
+        delete.tap()
+        app.buttons["Delete from desktop kit"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertFalse(pin.exists)
+    }
+
     func testCopiesSelectedMapAreaFromPairedDesktopKit() throws {
         guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_INVITATION"] else {
             throw XCTSkip("Start the desktop transfer fixture with Seattle detail on a dedicated simulator.")

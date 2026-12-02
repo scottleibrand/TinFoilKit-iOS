@@ -24,6 +24,8 @@ After pairing, tap **Review household data** to preview and select desktop notes
 
 If the host allows family editing, **Edit desktop notes** lets you update the notes on that desktop kit. If someone changes the notes while you edit, the app shows the newer desktop text and lets you use it or keep your draft for another review and save.
 
+Under **Edit desktop places**, you can set or update Home and add, edit, or delete pins on the paired desktop. Your iPhone’s saved household stays separate. The app checks the desktop place for changes immediately before writing. The desktop API cannot make the check and write atomic, so another edit in that interval can still be overwritten.
+
 Tap **Find desktop kits** to see computers advertising a kit on the local network. Select a kit, then scan its pairing QR code or paste the link encoded in it. The app uses the advertised address and checks the key from the invitation before sharing the access code. Use **Use invitation address instead** to connect directly by link. [Desktop discovery protocol](https://github.com/tudor-city-ventures/tinfoil-kit/blob/84406b2e6ba089076e8793be1272469bea9d3cce/docs/DESIGN.md#sharing-and-home-servers)
 
 To copy street tiles around a location, tap **Choose a smaller map area**. The selection must fit inside the desktop kit’s advertised detail coverage. Pan the Apple Maps preview or enter coordinates, choose a size, and tap **Copy this area**. Coordinate entry works without internet. The app copies the selected tiles over local Wi-Fi and makes the resulting offline basemap active in Map. Keep Tinfoil Kit open until the area finishes copying.

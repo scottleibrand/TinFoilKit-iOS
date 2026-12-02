@@ -3,6 +3,32 @@ import XCTest
 @testable import TinfoilKit
 
 final class DesktopHouseholdFilesTests: XCTestCase {
+    func testDesktopPlaceEditsValidateCoordinatesAndKeepWireIdentity() throws {
+        let data = Data("""
+            {"home":{"label":"Desktop home","lat":47.123456789,"lon":-122.4,"zoom":14},
+             "pins":[{"id":"UPSTREAM-pin_12","name":"Gate","note":"North","lat":47.6,"lon":-122.3}]}
+            """.utf8)
+        let places = try DesktopHouseholdFiles.sharedPlaces(data)
+        let pin = try XCTUnwrap(places.pins.first)
+        XCTAssertEqual(DesktopHouseholdFiles.desktopID(for: pin), "UPSTREAM-pin_12")
+        let pinJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: DesktopHouseholdFiles.pinEditBody(pin)) as? [String: Any])
+        XCTAssertEqual(Set(pinJSON.keys), ["name", "note", "lat", "lon"])
+        XCTAssertEqual(pinJSON["note"] as? String, "North")
+        var composed = pin
+        composed.note = "Café"
+        var decomposed = composed
+        decomposed.note = "Cafe\u{301}"
+        XCTAssertFalse(DesktopHouseholdFiles.representsSamePin(composed, decomposed))
+        let home = try XCTUnwrap(places.home)
+        let homeJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: DesktopHouseholdFiles.homeEditBody(home)) as? [String: Any])
+        XCTAssertEqual(homeJSON["lat"] as? Double, 47.123456789)
+        XCTAssertEqual(homeJSON["zoom"] as? Double, 14)
+        XCTAssertThrowsError(try DesktopHouseholdFiles.sharedPlaces(Data(#"{"home":null}"#.utf8)))
+        XCTAssertThrowsError(try DesktopHouseholdFiles.pinEditBody(
+            HouseholdPlace(name: "Off map", latitude: 91, longitude: 0)
+        ))
+    }
+
     func testSharedNotesSaveCarriesTheDisplayedVersionAndPreservesUnicode() throws {
         let loaded = try DesktopKitConnection.SharedNotes(response: Data(
             #"{"text":"Earlier draft","version":"0123456789abcdef"}"#.utf8

@@ -63,7 +63,7 @@ final class DesktopKitConnection: Sendable {
     enum ConnectionError: LocalizedError {
         case invalidLink, rejected, invalidResponse, invalidAsset, sizeMismatch, checksumMismatch, insufficientStorage, copyInProgress
         case mapRangesUnavailable, invalidDiscoveredAddress, unverifiedDesktop
-        case notesEditingDisabled, notesTooLarge
+        case notesEditingDisabled, notesTooLarge, placesEditingDisabled
 
         var errorDescription: String? {
             switch self {
@@ -78,7 +78,7 @@ final class DesktopKitConnection: Sendable {
             case .mapRangesUnavailable: "This desktop kit can’t verify individual map ranges. Reconnect after updating the desktop kit, or copy the full basemap."
             case .invalidDiscoveredAddress: "This desktop kit did not advertise a usable local address."
             case .unverifiedDesktop: "The desktop kit did not match the invitation. Use its current pairing QR code."
-            case .notesEditingDisabled: "The desktop kit refused the edit. Ask the host to enable family editing in Share with family."
+            case .notesEditingDisabled, .placesEditingDisabled: "The desktop kit refused the edit. Ask the host to enable family editing in Share with family."
             case .notesTooLarge: "Desktop notes must fit within 100,000 characters and a 1 MB save."
             }
         }
@@ -217,6 +217,63 @@ final class DesktopKitConnection: Sendable {
         let updated = try SharedNotes(response: data)
         if status == 409 && !updated.matches(text) { return .conflict(updated) }
         return .saved(updated)
+    }
+
+    enum PlacesEditResult {
+        case saved(HouseholdSnapshot)
+        case changed(HouseholdSnapshot)
+    }
+
+    func sharedPlaces() async throws -> HouseholdSnapshot {
+        let data = try await Self.read(request("data/places"), through: session,
+                                       limit: DesktopHouseholdFiles.maxPlacesBytes)
+        return try DesktopHouseholdFiles.sharedPlaces(data)
+    }
+
+    func saveSharedPin(_ pin: HouseholdPlace, replacing previous: HouseholdPlace?) async throws -> PlacesEditResult {
+        let id = DesktopHouseholdFiles.desktopID(for: pin)
+        guard (previous.map({ DesktopHouseholdFiles.desktopID(for: $0) }) ?? id) == id else {
+            throw ConnectionError.invalidResponse
+        }
+        let body = try DesktopHouseholdFiles.pinEditBody(pin)
+        let latest = try await sharedPlaces()
+        let current = latest.pins.first { DesktopHouseholdFiles.desktopID(for: $0) == id }
+        if DesktopHouseholdFiles.representsSamePin(current, pin) { return .saved(latest) }
+        guard DesktopHouseholdFiles.representsSamePin(current, previous) else { return .changed(latest) }
+        return try await writePlaces("data/places/pins/" + id, method: "PUT", body: body)
+    }
+
+    func removeSharedPin(_ pin: HouseholdPlace) async throws -> PlacesEditResult {
+        let id = DesktopHouseholdFiles.desktopID(for: pin)
+        let latest = try await sharedPlaces()
+        guard let current = latest.pins.first(where: { DesktopHouseholdFiles.desktopID(for: $0) == id }) else {
+            return .saved(latest)
+        }
+        guard DesktopHouseholdFiles.representsSamePin(current, pin) else { return .changed(latest) }
+        return try await writePlaces("data/places/pins/" + id, method: "DELETE")
+    }
+
+    func saveSharedHome(_ home: HouseholdPlace, replacing previous: HouseholdPlace?) async throws -> PlacesEditResult {
+        let body = try DesktopHouseholdFiles.homeEditBody(home)
+        let latest = try await sharedPlaces()
+        if DesktopHouseholdFiles.representsSameHome(latest.home, home) {
+            return .saved(latest)
+        }
+        guard DesktopHouseholdFiles.representsSameHome(latest.home, previous) else { return .changed(latest) }
+        return try await writePlaces("data/places/home", method: "PUT", body: body)
+    }
+
+    private func writePlaces(_ path: String, method: String, body: Data? = nil) async throws -> PlacesEditResult {
+        var request = request(path)
+        request.httpMethod = method
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, status) = try await Self.readResponse(request, through: session,
+            limit: DesktopHouseholdFiles.maxPlacesBytes, additionalStatuses: [403])
+        guard status != 403 else { throw ConnectionError.placesEditingDisabled }
+        return .saved(try DesktopHouseholdFiles.sharedPlaces(data))
     }
 
     func download(
