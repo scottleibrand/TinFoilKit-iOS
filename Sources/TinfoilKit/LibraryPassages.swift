@@ -25,10 +25,12 @@ struct LibraryPassages: Sendable {
             indexed.append((archive, file))
         }
         let inputs = indexed
-        let queries = (waterContext?.scopedQueries ?? []) + queries(for: question, suggested: suggestedQueries)
+        let suggested = Self.cleanedSuggestions(suggestedQueries)
+        let queries = (waterContext?.scopedQueries ?? []) + queries(for: question, suggested: suggested)
+        let suggestedTerms = Set(suggested)
         let intent = SearchIntent(waterContext?.searchQuestion(question) ?? question)
         let task = Task.detached(priority: .userInitiated) {
-            try search(queries: queries, intent: intent, indexed: inputs)
+            try search(queries: queries, suggested: suggestedTerms, intent: intent, indexed: inputs)
         }
         return try await withTaskCancellationHandler {
             try await task.value
@@ -38,7 +40,7 @@ struct LibraryPassages: Sendable {
     }
 
     private static func search(
-        queries: [String], intent: SearchIntent, indexed: [(InstalledArchive, URL)]
+        queries: [String], suggested: Set<String>, intent: SearchIntent, indexed: [(InstalledArchive, URL)]
     ) throws -> Self {
         var candidates: [String: (source: SummarySource, score: Double)] = [:]
         var unreadable = 0
@@ -48,7 +50,9 @@ struct LibraryPassages: Sendable {
                 let index = ArticleIndex(archiveURL: file)
                 for (queryOrder, query) in queries.enumerated() {
                     let matches = try index.search(query, passageWords: 64, includeIncomplete: true, prefixMatching: true)
-                    add(matches, archive: archive, intent: intent, queryOrder: queryOrder, to: &candidates)
+                    let relatedTerms = suggested.contains(query) ? Set(words(in: query).map(folded)) : []
+                    add(matches, archive: archive, intent: intent, queryOrder: queryOrder,
+                        relatedTerms: relatedTerms, to: &candidates)
                 }
             } catch is CancellationError {
                 throw CancellationError()
@@ -64,12 +68,14 @@ struct LibraryPassages: Sendable {
 
     private static func add(
         _ matches: [ArticleIndex.Match], archive: InstalledArchive, intent: SearchIntent, queryOrder: Int,
+        relatedTerms: Set<String>,
         to candidates: inout [String: (source: SummarySource, score: Double)]
     ) {
         // A broad query may put single-topic passages ahead of the first useful match.
         let limit = intent.isWaterServiceOutage ? matches.count : min(matches.count, 8)
         for (rank, match) in matches.prefix(limit).enumerated() {
-            guard let score = intent.score(match, rank: rank, queryOrder: queryOrder) else { continue }
+            guard let score = intent.score(match, rank: rank, queryOrder: queryOrder, relatedTerms: relatedTerms)
+            else { continue }
             let source = SummarySource(archive: archive, match: match)
             if candidates[source.id].map({ $0.score >= score }) != true {
                 candidates[source.id] = (source, score)
@@ -97,16 +103,19 @@ struct LibraryPassages: Sendable {
                         usable.prefix(2).joined(separator: " ")]
                 + pairs + usable.filter { $0.count > 1 }.suffix(isSpanish ? 5 : 8)
         }
-        let cleanedSuggestions = suggested.compactMap { phrase -> String? in
-            let terms = words(in: phrase)
-            guard phrase.count <= 60, (1...4).contains(terms.count) else { return nil }
-            return terms.joined(separator: " ")
-        }.prefix(3)
         var seen: Set<String> = []
-        return (Array(cleanedSuggestions) + fallback).filter { query in
+        return (cleanedSuggestions(suggested) + fallback).filter { query in
             let normalized = folded(query).split(separator: " ").sorted().joined(separator: " ")
             return !normalized.isEmpty && seen.insert(normalized).inserted
         }
+    }
+
+    private static func cleanedSuggestions(_ suggested: [String]) -> [String] {
+        Array(suggested.lazy.compactMap { phrase -> String? in
+            let terms = words(in: phrase)
+            guard phrase.count <= 60, (1...4).contains(terms.count) else { return nil }
+            return terms.joined(separator: " ")
+        }.prefix(3))
     }
 
     /// Highlights complete retrieved excerpts so their surrounding conditions stay visible.
@@ -157,7 +166,8 @@ struct LibraryPassages: Sendable {
             isWaterServiceOutage = hasService && hasOutage
         }
 
-        func score(_ match: ArticleIndex.Match, rank: Int, queryOrder: Int) -> Double? {
+        func score(_ match: ArticleIndex.Match, rank: Int, queryOrder: Int,
+                   relatedTerms: Set<String> = []) -> Double? {
             guard !match.excerpt.isEmpty else { return nil }
             let title = LibraryPassages.words(in: match.title).map(LibraryPassages.folded)
             let excerpt = LibraryPassages.words(in: match.excerpt).map(LibraryPassages.folded)
@@ -170,7 +180,10 @@ struct LibraryPassages: Sendable {
             }
             let titleOverlap = Double(topic.intersection(title).count)
             let excerptOverlap = Double(topic.intersection(excerpt).count)
-            return relationshipScore + 2 * titleOverlap + 0.6 * excerptOverlap
+            // A specific alternate query can surface evidence that uses different vocabulary.
+            let relatedScore = relatedTerms.count > 1
+                && (relatedTerms.isSubset(of: title) || relatedTerms.isSubset(of: excerpt)) ? 2.5 : 0.0
+            return relationshipScore + 2 * titleOverlap + 0.6 * excerptOverlap + relatedScore
                 + 1 / Double(rank + 1) + 0.25 / Double(queryOrder + 1)
         }
 

@@ -92,6 +92,25 @@ final class LibraryPassagesTests: XCTestCase {
         XCTAssertGreaterThan(relevantScore, generalScore)
     }
 
+    func testSpecificSuggestedTermsCanOutrankWeakLiteralMatches() throws {
+        let question = "Which countertop filters stop parasites?"
+        let queries = LibraryPassages.queries(for: question, suggested: [
+            "porous ceramic protozoa", "this is a much longer generated sentence", "ceramic protozoa porous"
+        ])
+        XCTAssertEqual(queries.first, "porous ceramic protozoa")
+        XCTAssertTrue(queries.contains("countertop filters"))
+        XCTAssertFalse(queries.contains("ceramic protozoa porous"))
+
+        let intent = LibraryPassages.SearchIntent(question)
+        let relevant = match("Emergency water treatment", "Porous ceramic catches protozoa.")
+        let weak = match("Countertop installation", "Measure the clearance before installing.")
+        let relatedTerms: Set<String> = ["porous", "ceramic", "protozoa"]
+        let relevantScore = try XCTUnwrap(intent.score(relevant, rank: 1, queryOrder: 0, relatedTerms: relatedTerms))
+        let weakScore = try XCTUnwrap(intent.score(weak, rank: 0, queryOrder: 4))
+        XCTAssertGreaterThan(relevantScore, weakScore)
+        XCTAssertEqual(intent.score(weak, rank: 0, queryOrder: 4, relatedTerms: relatedTerms), weakScore)
+    }
+
     private func match(_ title: String, _ excerpt: String) -> ArticleIndex.Match {
         ArticleIndex.Match(path: title, title: title, excerpt: excerpt, rank: -1)
     }

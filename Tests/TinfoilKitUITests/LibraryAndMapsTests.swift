@@ -487,6 +487,29 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Find in document"].waitForExistence(timeout: 10))
     }
 
+    func testAskUsesRelatedModelQueriesAndSearchStaysLiteral() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "YES"]
+        app.launchEnvironment["TFK_TEST_LIBRARY_QUERY_RESPONSE"] = "ceramic filtration protozoa"
+        app.launch()
+        guard app.staticTexts["Offline Ask PDF Fixture"].waitForExistence(timeout: 8) else {
+            throw XCTSkip("Stage the synthetic PDF fixture as an installed Library archive.")
+        }
+        app.tabBars.buttons["Ask"].tap()
+        let question = app.descendants(matching: .any)["ask-question"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 10))
+        question.tap()
+        question.typeText("qzxvbnm")
+        app.buttons["Search"].tap()
+        XCTAssertTrue(app.staticTexts["No matching passages. Try other terms."].waitForExistence(timeout: 24))
+        app.buttons["ask-submit"].tap()
+
+        let result = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Ceramic filtration")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 18))
+        result.tap()
+        XCTAssertTrue(app.buttons["Find in document"].waitForExistence(timeout: 10))
+    }
+
     func testLocalAskHistoryReopensPDFAndContinuesAfterRelaunch() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO", "-mapDownloadPolicy", "off"]

@@ -17,6 +17,7 @@ enum LibraryAnswer {
     static var isAvailable: Bool { appleModelAvailable || downloadedModelURL != nil }
 
     static var mapInterpretationAvailable: Bool { mapFixtureResponse != nil || isAvailable }
+    static var queryPlanningAvailable: Bool { queryFixtureResponse != nil || isAvailable }
 
     private static var usesAppleModel: Bool {
         appleModelAvailable && !(downloadedModelURL != nil && UserDefaults.standard.bool(forKey: preferDownloadedModelKey))
@@ -30,12 +31,26 @@ enum LibraryAnswer {
             Return one search per line. Each search should have one to four words.
             Do not number the searches, explain them, or answer the question.
             """
-        guard let response = try await generateText(instructions: instructions, prompt: String(question.prefix(500)),
-                                                    maximumResponseTokens: 80) else { return [] }
+        let response: String?
+        if let fixture = queryFixtureResponse {
+            response = fixture
+        } else {
+            response = try await generateText(instructions: instructions, prompt: String(question.prefix(500)),
+                                              maximumResponseTokens: 80)
+        }
+        guard let response else { return [] }
         return response.split(whereSeparator: \.isNewline).prefix(6).map { line in
             line.replacingOccurrences(of: #"^\s*(?:[0-9]+[.)]|[-*•])\s*"#,
                                       with: "", options: .regularExpression)
         }
+    }
+
+    private static var queryFixtureResponse: String? {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["TFK_TEST_LIBRARY_QUERY_RESPONSE"]
+        #else
+        nil
+        #endif
     }
 
     static func mapInterpretation(for question: String) async throws -> OfflineMapInterpretation? {
