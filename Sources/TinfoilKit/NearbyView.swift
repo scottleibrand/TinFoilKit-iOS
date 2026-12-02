@@ -55,7 +55,9 @@ struct NearbyView: View {
                         .foregroundStyle(.secondary)
                     if let progress = discovery.publicFileReceive {
                         let title = NearbyBasemapCatalog.edition(for: progress.pin)?.title
-                            ?? NearbyRegionalCatalog.asset(for: progress.pin)?.title ?? "Offline reference"
+                            ?? NearbyRegionalCatalog.asset(for: progress.pin)?.title
+                            ?? PackCatalog.entries.first { $0.pack.editionKey == progress.pin.id }?.pack.title
+                            ?? "Offline reference"
                         if progress.isVerifying {
                             ProgressView("Verifying \(title)")
                         } else {

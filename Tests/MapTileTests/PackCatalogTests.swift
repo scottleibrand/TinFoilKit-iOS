@@ -26,14 +26,23 @@ final class PackCatalogTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyThePinnedMITStarterIsApprovedForNearbyAndStandardShipsItsExactBytes() async throws {
-        let entry = try XCTUnwrap(PackCatalog.entries.first { $0.allowsArchiveSharing })
-        XCTAssertEqual(PackCatalog.entries.filter(\.allowsArchiveSharing).map(\.pack.id), ["tinfoil-kit-offline-starter"])
+    func testNearbyPinsExactApprovedBookEditionsAndStandardBundlesTheStarter() async throws {
+        let permitted = PackCatalog.entries.filter(\.allowsArchiveSharing)
+        XCTAssertEqual(Set(permitted.map(\.pack.id)), ["tinfoil-kit-offline-starter", "nws-weather-safety"])
+        let entry = try XCTUnwrap(permitted.first { $0.pack.id == "tinfoil-kit-offline-starter" })
+        let weather = try XCTUnwrap(permitted.first { $0.pack.id == "nws-weather-safety" })
         XCTAssertFalse(entry.isBulkEligible)
+        XCTAssertTrue(weather.isBulkEligible)
+        XCTAssertTrue(PackCatalog.packs(for: .essentials, language: .english).contains(weather.pack))
+        XCTAssertNil(PackCatalog.bundledCopy(for: weather.pack))
         let catalog = NearbyArchiveCatalog(downloads: .shared)
-        let pin = try XCTUnwrap(catalog.pins.first)
-        XCTAssertEqual(catalog.pins.count, 1)
+        let pin = try XCTUnwrap(catalog.pins.first { $0.id == entry.pack.editionKey })
+        let weatherPin = try XCTUnwrap(catalog.pins.first { $0.id == weather.pack.editionKey })
+        XCTAssertEqual(catalog.pins.count, 2)
         XCTAssertEqual(pin.sha256, entry.pack.sha256)
+        XCTAssertEqual(weatherPin.sha256, "e567d500a11a34729ee003790103e69ba4ea2fd8edde1340509a2b2a8e5569bc")
+        XCTAssertEqual(weatherPin.byteCount, 524_313)
+        XCTAssertEqual(weather.termsURL?.absoluteString, "https://www.weather.gov/disclaimer")
 
         if Bundle.main.object(forInfoDictionaryKey: "TFKLightweightProfile") as? Bool == true {
             XCTAssertNil(PackCatalog.bundledCopy(for: entry.pack))
