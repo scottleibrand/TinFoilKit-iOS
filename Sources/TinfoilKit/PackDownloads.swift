@@ -446,22 +446,34 @@ final class PackDownloads: ObservableObject {
     }
 
     func start(_ preset: PackCatalog.Preset, language: PackCatalog.Language?) {
-        startBatch(PackCatalog.packs(for: preset, language: language))
+        startCatalogSelection(PackCatalog.packs(for: preset, language: language))
     }
 
     func sizeEstimate(for preset: PackCatalog.Preset, language: PackCatalog.Language?) -> Int64 {
-        PackCatalog.packs(for: preset, language: language).filter(canStartOnWiFi).reduce(0) { $0 + $1.sizeEstimate }
+        sizeEstimate(for: PackCatalog.packs(for: preset, language: language))
     }
 
-    private func startBatch(_ packs: [PublishedPack]) {
+    func sizeEstimate(for catalogSelection: [PublishedPack]) -> Int64 {
+        eligibleCatalogSelection(catalogSelection).reduce(0) { Self.addingCapacity($0, $1.sizeEstimate) }
+    }
+
+    func startCatalogSelection(_ packs: [PublishedPack]) {
         guard !restoring else { return }
-        let eligible = packs.filter(canStartOnWiFi)
+        let eligible = eligibleCatalogSelection(packs)
         guard !eligible.isEmpty else { return }
         downloadAllError = nil
         do {
             try enqueue(eligible)
         } catch {
             downloadAllError = error.localizedDescription
+        }
+    }
+
+    private func eligibleCatalogSelection(_ packs: [PublishedPack]) -> [PublishedPack] {
+        let catalog = Dictionary(uniqueKeysWithValues: PackCatalog.entries.map { ($0.id, $0.pack) })
+        var seen = Set<String>()
+        return packs.filter { pack in
+            catalog[pack.editionKey] == pack && seen.insert(pack.editionKey).inserted && canStartOnWiFi(pack)
         }
     }
 

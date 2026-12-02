@@ -55,6 +55,7 @@ jobs:
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdHostCanCancelOneInvitation \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testHouseholdHostCanTurnFamilyEditingOffDuringAShare \
             --ui-test TinfoilKitUITests/LibraryAndMapsTests/testOfflineChatOpensFromAskOptions \
+            --ui-test TinfoilKitUITests/OfflineSetupUITests/testWikipediaSetupSelectsDifferentEditionsInTwoLanguages \
             --ui-test TinfoilKitUITests/OfflineReadinessTests
 
       - name: Verify household browser sharing

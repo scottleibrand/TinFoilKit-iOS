@@ -34,6 +34,34 @@ enum PackCatalog {
         }
     }
 
+    enum WikipediaEdition: String, CaseIterable, Decodable {
+        case topIntros = "top_mini"
+        case topText = "top_nopic"
+        case completeText = "all_nopic"
+        case completeIllustrated = "all_maxi"
+
+        var title: String {
+            switch self {
+            case .topIntros: "Top articles, introductions"
+            case .topText: "Top articles, text only"
+            case .completeText: "Complete Wikipedia, text only"
+            case .completeIllustrated: "Complete Wikipedia, with pictures"
+            }
+        }
+    }
+
+    static func wikipediaVariants(for language: Language) -> [WikipediaEdition] {
+        WikipediaEdition.allCases.filter { wikipediaPack(for: language, edition: $0) != nil }
+    }
+
+    static func wikipediaPack(for language: Language, edition: WikipediaEdition) -> PublishedPack? {
+        entries.first { $0.language == language && $0.wikipediaEdition == edition }?.pack
+    }
+
+    static func isWikipediaSetupChoice(_ pack: PublishedPack) -> Bool {
+        entries.contains { $0.wikipediaEdition != nil && $0.pack == pack }
+    }
+
     enum Preset: CaseIterable {
         case essentials, recommended, all
 
@@ -79,6 +107,7 @@ enum PackCatalog {
         let allowsArchiveSharing: Bool
         let bundledStandardCopy: Bool?
         let recommendedInsteadOf: String?
+        let wikipediaEdition: WikipediaEdition?
 
         var id: String { pack.editionKey }
         var isBulkEligible: Bool { isDefault && individualDownloadOnly != true }
@@ -99,7 +128,7 @@ enum PackCatalog {
             return [Entry(pack: pack, section: .essentials, language: .english, isDefault: true,
                           individualDownloadOnly: nil, detail: nil, termsURL: nil, fallbackMirror: nil,
                           usesPDFDirectory: false, allowsArchiveSharing: false, bundledStandardCopy: nil,
-                          recommendedInsteadOf: nil)]
+                          recommendedInsteadOf: nil, wikipediaEdition: nil)]
         }
         #endif
         return (try? bundled.get()) ?? []
@@ -130,8 +159,12 @@ enum PackCatalog {
         let entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))
         let series = Set(entries.map(\.pack.id))
         let defaults = entries.filter(\.isDefault).map(\.pack.id)
+        let wikipediaChoices = entries.compactMap { entry in
+            entry.wikipediaEdition.map { "\(entry.language.rawValue)-\($0.rawValue)" }
+        }
         guard !entries.isEmpty, Set(entries.map(\.id)).count == entries.count,
               Set(defaults) == series, defaults.count == series.count,
+              Set(wikipediaChoices).count == wikipediaChoices.count,
               entries.allSatisfy(hasValidMetadata) else {
             throw CatalogError.invalidMetadata
         }
@@ -158,6 +191,10 @@ enum PackCatalog {
             && pack.source.scheme == "https" && pack.source.host != nil
             && (entry.bundledStandardCopy != true || (entry.allowsArchiveSharing && pack.source.pathExtension == "zim"))
             && (entry.fallbackMirror.map { validMirror($0, for: pack.source) } ?? true)
+            && (entry.wikipediaEdition.map { edition in
+                entry.isDefault && pack.source.lastPathComponent ==
+                    "wikipedia_\(entry.language.rawValue)_\(edition.rawValue)_\(pack.version).zim"
+            } ?? true)
             && pack.sha256.utf8.count == 64 && pack.sha256.utf8.allSatisfy {
                 (48...57).contains($0) || (97...102).contains($0)
             }
