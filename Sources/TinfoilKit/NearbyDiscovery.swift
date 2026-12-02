@@ -330,7 +330,8 @@ final class NearbyDiscovery: ObservableObject {
         if publicFileReceive != archiveTransfer?.receiveProgress {
             let previousPin = publicFileReceive?.pin
             publicFileReceive = archiveTransfer?.receiveProgress
-            if publicFileReceive?.pin != previousPin, let id = archiveTransfer?.activeReceiveID {
+            if let progress = publicFileReceive, !progress.isVerifying, progress.pin != previousPin,
+               let id = archiveTransfer?.activeReceiveID {
                 archiveReceiveDidStart?(id)
             }
         }
