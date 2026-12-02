@@ -58,6 +58,7 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 ### Content packs
 
 - Complete English Wikipedia is available in text-only and illustrated editions. Both are individual downloads. Measure download recovery, index size, and cold offline search on a device with space for the actual archives.
+- Offline setup lets users select a pinned Wikipedia edition independently for each of the six supported languages. It previews each edition's size and the combined Wi-Fi queue. Essentials references, maps, and the local model remain independent choices. More Wikipedia languages and editions need publisher pins and device verification.
 - **Beta.** Catalog pack rows can check Kiwix for newer editions with the same filename series and content variant. After review, a matching update targets the installed archive and preserves it through download, verification, and replacement indexing. Refreshing bundled defaults and expanding language, size, and preset choices remain open.
 - Book updates shows eligible replacements pinned in the app catalog as soon as it opens. It can also check supported installed books together for newer Kiwix editions, with per-book errors and a cancel action. Both routes use the verified replacement flow and keep the working edition available while the replacement indexes.
   Hosted simulator CI passed for the catalog update. The confirmation test with the staged older edition still needs a successful run on the dedicated simulator.

@@ -1,4 +1,5 @@
 import SwiftUI
+import ZIMArchive
 
 struct OfflineSetupView: View {
     @ObservedObject var packs: PackDownloads
@@ -8,6 +9,9 @@ struct OfflineSetupView: View {
     @State private var includeBooks = true
     @State private var includeModel = false
     @State private var language: PackCatalog.Language?
+    @State private var useEssentialsWikipedia = true
+    @State private var includeReferences = true
+    @State private var wikipediaEditions: [PackCatalog.Language: PackCatalog.WikipediaEdition] = [:]
     @State private var regionID: String?
     @State private var availableBytes: Int64?
     @State private var libraryError: String?
@@ -15,7 +19,17 @@ struct OfflineSetupView: View {
     private let regions = RegionalBundleCatalog.entries
 
     private var booksBytes: Int64 {
-        packs.restoring ? 0 : packs.sizeEstimate(for: .essentials, language: language)
+        packs.restoring ? 0 : packs.sizeEstimate(for: librarySelection)
+    }
+
+    private var librarySelection: [PublishedPack] {
+        let essentials = PackCatalog.packs(for: .essentials, language: language)
+        guard !useEssentialsWikipedia else { return essentials }
+        let references = includeReferences ? essentials.filter { !PackCatalog.isWikipediaSetupChoice($0) } : []
+        let wikipedia = PackCatalog.Language.allCases.compactMap { language in
+            wikipediaEditions[language].flatMap { PackCatalog.wikipediaPack(for: language, edition: $0) }
+        }
+        return references + wikipedia
     }
 
     private var selectedRegion: RegionalBundleCatalog.Entry? {
@@ -85,13 +99,25 @@ struct OfflineSetupView: View {
                 .accessibilityIdentifier("setup-books")
                 .disabled(packs.restoring || region.isRunning)
             if includeBooks {
-                Picker("Language", selection: $language) {
-                    Text("All languages").tag(nil as PackCatalog.Language?)
-                    ForEach(PackCatalog.Language.allCases, id: \.self) { language in
-                        Text(language.title).tag(Optional(language))
+                if useEssentialsWikipedia || includeReferences {
+                    Picker(useEssentialsWikipedia ? "Language" : "Reference language", selection: $language) {
+                        Text("All languages").tag(nil as PackCatalog.Language?)
+                        ForEach(PackCatalog.Language.allCases, id: \.self) { language in
+                            Text(language.title).tag(Optional(language))
+                        }
                     }
+                    .disabled(region.isRunning)
                 }
-                .disabled(region.isRunning)
+                if PackCatalog.Language.allCases.contains(where: { !PackCatalog.wikipediaVariants(for: $0).isEmpty }) {
+                    NavigationLink {
+                        wikipediaChoices
+                    } label: {
+                        LabeledContent("Wikipedia editions", value: useEssentialsWikipedia
+                                       ? "Essentials" : wikipediaEditions.count.formatted())
+                    }
+                    .accessibilityIdentifier("setup-wikipedia")
+                    .disabled(packs.restoring || region.isRunning)
+                }
                 if packs.restoring {
                     ProgressView("Checking library")
                 } else if let error = PackCatalog.loadError {
@@ -107,6 +133,50 @@ struct OfflineSetupView: View {
                 Text(libraryError).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var wikipediaChoices: some View {
+        Form {
+            Section {
+                Toggle("Use Essentials editions", isOn: $useEssentialsWikipedia)
+                    .accessibilityIdentifier("setup-default-wikipedia")
+            } footer: {
+                Text("Choose an edition for each language you want.")
+            }
+            if !useEssentialsWikipedia {
+                Section("Languages") {
+                    ForEach(PackCatalog.Language.allCases, id: \.self) { language in
+                        let editions = PackCatalog.wikipediaVariants(for: language)
+                        if !editions.isEmpty {
+                            Picker(language.title, selection: Binding(
+                                get: { wikipediaEditions[language] },
+                                set: { wikipediaEditions[language] = $0 }
+                            )) {
+                                Text("None").tag(nil as PackCatalog.WikipediaEdition?)
+                                ForEach(editions, id: \.self) { edition in
+                                    if let pack = PackCatalog.wikipediaPack(for: language, edition: edition) {
+                                        Text("\(edition.title) · \(formatted(pack.sizeEstimate))").tag(Optional(edition))
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("setup-wikipedia-\(language.rawValue)")
+                        }
+                    }
+                }
+                Section {
+                    Toggle("Include Essentials references", isOn: $includeReferences)
+                        .accessibilityIdentifier("setup-wikipedia-references")
+                } footer: {
+                    Text("Essentials references include Simple English Wikipedia.")
+                }
+            }
+            Section {
+                LabeledContent("Library download size", value: formatted(booksBytes))
+                    .accessibilityIdentifier("setup-wikipedia-size")
+            }
+        }
+        .navigationTitle("Wikipedia editions")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var regionChoices: some View {
@@ -218,7 +288,7 @@ struct OfflineSetupView: View {
         updateCapacity()
         guard totalBytes > 0, fits, !region.isRunning else { return }
         if includeBooks, booksBytes > 0 {
-            packs.start(.essentials, language: language)
+            packs.startCatalogSelection(librarySelection)
             libraryError = packs.downloadAllError
         }
         if includeModel, modelBytes > 0 { model.download() }

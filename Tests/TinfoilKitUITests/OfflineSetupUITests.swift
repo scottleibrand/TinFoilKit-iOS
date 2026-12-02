@@ -19,6 +19,44 @@ final class OfflineSetupUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testWikipediaSetupSelectsDifferentEditionsInTwoLanguages() {
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments
+        app.launch()
+        openSetup(in: app)
+        let choices = app.buttons["setup-wikipedia"]
+        XCTAssertTrue(choices.waitForExistence(timeout: 10))
+        choices.tap()
+        XCTAssertTrue(app.navigationBars["Wikipedia editions"].waitForExistence(timeout: 5))
+        set(false, on: app.switches["setup-default-wikipedia"])
+
+        let size = app.descendants(matching: .any)["setup-wikipedia-size"].firstMatch
+        for _ in 0..<3 where !size.isHittable { app.swipeUp(velocity: .slow) }
+        set(false, on: app.switches["setup-wikipedia-references"])
+        let noSelection = description(of: size)
+
+        func select(_ edition: String, language: String) {
+            let picker = app.descendants(matching: .any)["setup-wikipedia-\(language)"].firstMatch
+            for _ in 0..<3 where !picker.isHittable { app.swipeDown(velocity: .slow) }
+            XCTAssertTrue(picker.isHittable)
+            picker.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", edition)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+        }
+
+        select("Top articles, text only", language: "es")
+        for _ in 0..<3 where !size.isHittable { app.swipeUp(velocity: .slow) }
+        let oneLanguage = description(of: size)
+        XCTAssertNotEqual(oneLanguage, noSelection)
+        select("Top articles, introductions", language: "fr")
+        for _ in 0..<3 where !size.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertNotEqual(description(of: size), oneLanguage)
+        app.navigationBars["Wikipedia editions"].buttons["Offline setup"].tap()
+        XCTAssertTrue(app.buttons["setup-start"].isEnabled)
+        XCTAssertFalse(app.buttons["active-downloads-banner"].exists)
+    }
+
     func testBooksAndRegionCanBeReviewedIndependentlyBeforeStartingDownloads() throws {
         #if !DEBUG || !targetEnvironment(simulator)
         throw XCTSkip("Run the guided selection test on a dedicated Debug simulator.")
