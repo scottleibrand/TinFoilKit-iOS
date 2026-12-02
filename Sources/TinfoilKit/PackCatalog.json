@@ -21,6 +21,25 @@
   },
   {
     "pack": {
+      "id": "nws-weather-safety",
+      "title": "Weather Safety and Radio Directory",
+      "version": "2026-12",
+      "source": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/book-weather-safety-2026-12-02/nws-weather-safety_2026-12.zim",
+      "sha256": "e567d500a11a34729ee003790103e69ba4ea2fd8edde1340509a2b2a8e5569bc",
+      "sizeEstimate": 524313,
+      "attribution": "U.S. National Weather Service data · Independent Tinfoil Kit guide"
+    },
+    "section": "essentials",
+    "language": "en",
+    "isDefault": true,
+    "individualDownloadOnly": true,
+    "detail": "Find weather radio frequencies and alert codes for your area, and read offline weather safety guides.",
+    "termsURL": "https://www.weather.gov/disclaimer",
+    "usesPDFDirectory": false,
+    "allowsArchiveSharing": true
+  },
+  {
+    "pack": {
       "id": "zimgit-water-en",
       "title": "Water Treatment Library",
       "version": "2024-08",
