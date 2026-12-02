@@ -20,6 +20,7 @@ struct OfflineReadinessView: View {
             Section {
                 Button("Set up offline", systemImage: "arrow.down.circle") { showingSetup = true }
                 NavigationLink("Run offline checks", destination: OfflineFunctionalChecksView(indexing: indexing))
+                NavigationLink("Verify installed content", destination: InstalledContentVerificationView(packs: packs))
             } footer: {
                 Text("Open installed content, search locally, and calculate a route. To rehearse a disconnect, turn on Airplane Mode and turn Wi-Fi off first.")
             }

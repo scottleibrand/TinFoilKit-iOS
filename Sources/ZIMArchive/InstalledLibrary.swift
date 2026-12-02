@@ -63,6 +63,12 @@ public actor InstalledLibrary {
 
     public func inventory() throws -> Inventory {
         try prepareDirectory()
+        return try verificationInventory()
+    }
+
+    /// Lists installed archives without creating directories or clearing staging files.
+    public func verificationInventory() throws -> Inventory {
+        guard files.fileExists(atPath: directory.path) else { return Inventory(archives: [], damaged: []) }
         let entries = try files.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -407,8 +413,16 @@ public actor InstalledLibrary {
         try? files.removeItem(at: removed)
     }
 
-    public func verifyArchive(_ entry: InstalledArchive) async throws {
-        try await verifyArchive(entry, expectedByteCount: nil)
+    public func verifyArchive(_ entry: InstalledArchive, checksums: Bool = true) async throws {
+        guard busyArchives.insert(entry.id).inserted else { throw ImportError.busy }
+        defer { busyArchives.remove(entry.id) }
+        try Task.checkCancellation()
+        guard try Self.regularFileSize(fileURL(for: entry.id)) == entry.byteCount else {
+            throw ImportError.installedSizeMismatch
+        }
+        if checksums {
+            try await verifyArchive(entry, expectedByteCount: entry.byteCount)
+        }
     }
 
     private func verifyArchive(_ entry: InstalledArchive, expectedByteCount: Int64?) async throws {
@@ -416,10 +430,12 @@ public actor InstalledLibrary {
         let verification = Task.detached(priority: .utility) {
             if let pack = entry.pack {
                 try Self.verify(file, expectedHash: pack.sha256, expectedByteCount: expectedByteCount)
+            } else if let digest = entry.receivedSHA256 {
+                try Self.verifyNearbyDigest(file, sha256: digest, byteCount: expectedByteCount)
             }
             let archive = try ZIMArchive(fileURL: file)
             guard archive.entryCount > 0 else { throw ImportError.emptyArchive }
-            if entry.pack == nil { try archive.verifyEmbeddedChecksum() }
+            if entry.pack == nil, entry.receivedSHA256 == nil { try archive.verifyEmbeddedChecksum() }
         }
         try await withTaskCancellationHandler {
             try await verification.value
@@ -564,6 +580,7 @@ public actor InstalledLibrary {
         case emptyArchive
         case busy
         case sizeMismatch
+        case installedSizeMismatch
         case nearbyChecksumMismatch
         case invalidRepair
         case invalidUpdate
@@ -574,6 +591,7 @@ public actor InstalledLibrary {
             case .emptyArchive: "This archive has no entries."
             case .busy: "An archive operation is already in progress. Try again when it finishes."
             case .sizeMismatch: "The archive size does not match the publisher’s exact byte count."
+            case .installedSizeMismatch: "The archive size has changed since installation."
             case .nearbyChecksumMismatch: "The Nearby archive failed its checksum."
             case .invalidRepair: "This edition is no longer installed. Download it from Content packs."
             case .invalidUpdate: "This archive can no longer be updated to the selected edition."

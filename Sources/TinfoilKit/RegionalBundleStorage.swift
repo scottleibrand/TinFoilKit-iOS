@@ -29,6 +29,38 @@ actor RegionalBundleStorage {
         try Self.storedEditions(in: directory).map(\.installed)
     }
 
+    func damagedBundleFolders() throws -> [UUID] {
+        try Self.lock.withLock {
+            try Self.bundleFolders(in: directory).compactMap { folder in
+                try Task.checkCancellation()
+                guard (try? RegionalBundleManifest.read(from: folder.manifest)) == nil else { return nil }
+                return folder.id
+            }.sorted { $0.uuidString < $1.uuidString }
+        }
+    }
+
+    func verifyInstalledBundle(_ installed: Installed, checksums: Bool) throws {
+        try Self.lock.withLock {
+            try Task.checkCancellation()
+            guard let folder = try Self.bundleFolders(in: directory).first(where: { $0.id == installed.id }),
+                  try RegionalBundleManifest.read(from: folder.manifest) == installed.manifest else {
+                throw RegionalBundleManifest.Error.invalidManifest
+            }
+            let manifest = installed.manifest
+            if let basemap = manifest.assets.basemap {
+                _ = try Self.validatedBasemap(in: folder.url, id: folder.id, manifest: manifest)
+                try Self.verifyArtifact(basemap.asset, from: folder.url.appendingPathComponent(basemap.filename),
+                                        checksums: checksums)
+            }
+            let places = folder.url.appendingPathComponent(manifest.assets.places.filename)
+            try Self.verifyArtifact(manifest.assets.places, from: places, checksums: checksums)
+            try manifest.validate(places: RegionalPlaceStorage.validateIndex(at: places))
+            try Self.verifyRouting(in: folder.url.appendingPathComponent("routing", isDirectory: true),
+                                   manifest: manifest, checksums: checksums)
+            try Task.checkCancellation()
+        }
+    }
+
     func install(_ source: URL, matchingManifestSHA256: String? = nil) throws -> Installed {
         guard source.isFileURL else { throw RegionalBundleManifest.Error.invalidManifest }
         let accessed = source.startAccessingSecurityScopedResource()
@@ -68,15 +100,29 @@ actor RegionalBundleStorage {
         }
     }
 
-    private static func storedEditions(in directory: URL?) throws -> [Edition] {
+    private struct BundleFolder {
+        let id: UUID
+        let url: URL
+        var manifest: URL { url.appendingPathComponent("manifest.json") }
+    }
+
+    private static func bundleFolders(in directory: URL?) throws -> [BundleFolder] {
         let files = FileManager.default
         guard let directory, files.fileExists(atPath: directory.path) else { return [] }
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
         return try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
-            .compactMap { folder in
-                guard let id = UUID(uuidString: folder.lastPathComponent), Self.isDirectory(folder),
-                      let manifest = try? RegionalBundleManifest.read(from: folder.appendingPathComponent("manifest.json"))
-                else { return nil }
+            .compactMap { url in
+                guard let id = UUID(uuidString: url.lastPathComponent), Self.isDirectory(url) else { return nil }
+                return BundleFolder(id: id, url: url)
+            }
+    }
+
+    private static func storedEditions(in directory: URL?) throws -> [Edition] {
+        try bundleFolders(in: directory)
+            .compactMap { candidate in
+                guard let manifest = try? RegionalBundleManifest.read(from: candidate.manifest) else { return nil }
+                let id = candidate.id
+                let folder = candidate.url
                 let basemap = try? Self.validatedBasemap(in: folder, id: id, manifest: manifest)
                 let routing = folder.appendingPathComponent("routing", isDirectory: true)
                 let isUsable = (manifest.assets.basemap == nil || basemap != nil) && Self.isDirectory(routing)
@@ -90,6 +136,67 @@ actor RegionalBundleStorage {
                 return order == .orderedSame
                     ? lhs.installed.id.uuidString < rhs.installed.id.uuidString : order == .orderedAscending
             }
+    }
+
+    private static func verifyRouting(in folder: URL, manifest: RegionalBundleManifest, checksums: Bool) throws {
+        let asset = manifest.assets.routing
+        let invalid = RegionalBundleManifest.Error.invalidArtifact(asset.filename)
+        guard isDirectory(folder) else { throw invalid }
+        let metadata = folder.appendingPathComponent("manifest.json")
+        let size = try regularFileSize(metadata)
+        let limit = RegionalBundleManifest.maximumManifestBytes
+        guard (1...Int64(limit)).contains(size) else { throw invalid }
+        let input = try FileHandle(forReadingFrom: metadata)
+        defer { try? input.close() }
+        guard let bytes = try input.read(upToCount: limit + 1), bytes.count == size,
+              let routing = try? JSONDecoder().decode(RoutingPack.self, from: bytes) else { throw invalid }
+        try manifest.validate(routing: routing)
+
+        var length = UInt32(bytes.count).littleEndian
+        var prefix = Data("TFKROUTE".utf8)
+        withUnsafeBytes(of: &length) { prefix.append(contentsOf: $0) }
+        prefix.append(bytes)
+        let graph = folder.appendingPathComponent("tiles.tar")
+        guard asset.byteCount - Int64(prefix.count) == routing.graphByteCount,
+              try regularFileSize(graph) == routing.graphByteCount else { throw invalid }
+        try checkRoutingIndex(in: graph, byteCount: routing.graphByteCount, invalid: invalid)
+        try verifyArtifact(asset, from: graph, prefix: prefix, checksums: checksums)
+    }
+
+    private static func checkRoutingIndex(in file: URL, byteCount: Int64,
+                                          invalid: RegionalBundleManifest.Error) throws {
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        let blockSize = 512
+        guard let header = try input.read(upToCount: blockSize), header.count == blockSize else { throw invalid }
+        let firstEntry = header.prefix(100).prefix { $0 != 0 }
+        // Valhalla can open older local tile archives without a fast index.
+        guard firstEntry.elementsEqual("index.bin".utf8) else { return }
+        let sizeField = String(decoding: header[124..<136], as: UTF8.self)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " \0"))
+        guard let size = Int64(sizeField, radix: 8), size > 0, size.isMultiple(of: 16),
+              size <= byteCount - Int64(blockSize * 3) else { throw invalid }
+    }
+
+    private static func verifyArtifact(_ asset: RegionalBundleManifest.Asset, from file: URL, prefix: Data = Data(),
+                                       checksums: Bool) throws {
+        let invalid = RegionalBundleManifest.Error.invalidArtifact(asset.filename)
+        var remaining = asset.byteCount - Int64(prefix.count)
+        guard remaining > 0, RegionalDownloadState.regularSize(file) == remaining else { throw invalid }
+        guard checksums else { return }
+        var hash = SHA256()
+        hash.update(data: prefix)
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        while remaining > 0 {
+            try Task.checkCancellation()
+            guard let bytes = try input.read(upToCount: Int(min(remaining, 1024 * 1024))),
+                  !bytes.isEmpty else { throw invalid }
+            remaining -= Int64(bytes.count)
+            hash.update(data: bytes)
+        }
+        guard (try input.read(upToCount: 1))?.isEmpty != false,
+              RegionalDownloadState.hex(hash) == asset.sha256 else { throw invalid }
     }
 
     private func installFolder(_ source: URL, matchingManifestSHA256: String? = nil) throws -> Installed {

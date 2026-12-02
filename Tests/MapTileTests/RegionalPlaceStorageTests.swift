@@ -330,6 +330,71 @@ final class RegionalPlaceStorageTests: XCTestCase {
         XCTAssertEqual(installedMaps.map(\.regionalBundleID), [result.id])
     }
 
+    func testRegionalBundleChecksumsDetectSameSizeCorruption() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Source", isDirectory: true)
+        try makeRegionalBundle(at: source, basemap: basemapFixture())
+        let directory = root.appendingPathComponent("Bundles", isDirectory: true)
+        let storage = RegionalBundleStorage(directory: directory)
+        let bundle = try await storage.install(source)
+        try await storage.verifyInstalledBundle(bundle, checksums: false)
+        try await storage.verifyInstalledBundle(bundle, checksums: true)
+
+        let installed = directory.appendingPathComponent(bundle.id.uuidString, isDirectory: true)
+        let map = installed.appendingPathComponent("basemap.pmtiles")
+        let graph = installed.appendingPathComponent("routing/tiles.tar")
+        for (file, artifact) in [(map, "basemap.pmtiles"), (graph, "routing.tfkroute")] {
+            let original = try Data(contentsOf: file)
+            var corrupt = original
+            corrupt[corrupt.count - 1] ^= 1
+            try corrupt.write(to: file)
+
+            try await storage.verifyInstalledBundle(bundle, checksums: false)
+            do {
+                try await storage.verifyInstalledBundle(bundle, checksums: true)
+                XCTFail("Checksum verification should detect the changed byte in \(artifact)")
+            } catch {
+                XCTAssertEqual(error as? RegionalBundleManifest.Error, .invalidArtifact(artifact))
+            }
+            XCTAssertEqual(try Data(contentsOf: file), corrupt, "Verification must leave the original file in place")
+            try original.write(to: file)
+        }
+
+        let original = try Data(contentsOf: graph)
+        try Data(original.dropLast()).write(to: graph)
+        do {
+            try await storage.verifyInstalledBundle(bundle, checksums: false)
+            XCTFail("A shortened graph must fail the size check")
+        } catch {
+            XCTAssertEqual(error as? RegionalBundleManifest.Error, .invalidArtifact("routing.tfkroute"))
+        }
+    }
+
+    func testUnreadableRegionalBundleManifestIsReported() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Source", isDirectory: true)
+        try makeRegionalBundle(at: source)
+        let directory = root.appendingPathComponent("Bundles", isDirectory: true)
+        let storage = RegionalBundleStorage(directory: directory)
+        let bundle = try await storage.install(source)
+
+        let unreadable = UUID()
+        let folder = directory.appendingPathComponent(unreadable.uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("{".utf8).write(to: folder.appendingPathComponent("manifest.json"))
+        let scratch = directory.appendingPathComponent("\(UUID().uuidString).partial", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+
+        let damaged = try await storage.damagedBundleFolders()
+        let installed = try await storage.installedBundles()
+        XCTAssertEqual(damaged, [unreadable])
+        XCTAssertEqual(installed.map(\.id), [bundle.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: scratch.path))
+    }
+
     private func basemapFixture() -> Data {
         var bytes = Data(repeating: 0, count: 127)
         bytes.replaceSubrange(0..<7, with: "PMTiles".utf8)

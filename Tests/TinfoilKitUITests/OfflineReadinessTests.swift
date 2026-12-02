@@ -87,6 +87,30 @@ final class OfflineReadinessTests: XCTestCase {
         XCTAssertTrue(passage.waitForExistence(timeout: 10))
     }
 
+    func testInstalledVerificationFindsSameSizeArchiveDamage() throws {
+        guard ProcessInfo.processInfo.environment["TFK_TEST_INSTALLED_INTEGRITY_FIXTURE"] == "1" else {
+            throw XCTSkip("Stage a same-size damaged ZIM in the dedicated simulator Library.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off"]
+        app.launch()
+        let readiness = app.buttons["Offline readiness"]
+        XCTAssertTrue(readiness.waitForExistence(timeout: 10))
+        readiness.tap()
+        app.buttons["Verify installed content"].tap()
+        XCTAssertTrue(app.navigationBars["Verify installed content"].waitForExistence(timeout: 5))
+        app.buttons["Check file sizes"].tap()
+        XCTAssertTrue(app.staticTexts["File sizes checked"].firstMatch.waitForExistence(timeout: 20))
+        let verify = app.buttons["Verify checksums"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: verify)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 20), .completed)
+        verify.tap()
+        let issue = app.staticTexts["The ZIM archive does not match its embedded checksum."]
+        XCTAssertTrue(issue.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Integrity archive fixture"].exists)
+    }
+
     func testOfflineReadinessAnswerCheckRespectsAskSetting() {
         continueAfterFailure = false
         let app = XCUIApplication()
