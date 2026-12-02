@@ -141,6 +141,7 @@ final class PackDownloads: ObservableObject {
     private let library = InstalledLibrary.standard
     private let staging: URL
     private var tasks: [String: (task: URLSessionDownloadTask, network: PackDownloadNetwork)] = [:]
+    private var transferMeters: [String: DownloadTransferMeter] = [:]
     private var restoringStarted = false
     private var backgroundCompletions: [PackDownloadNetwork: () -> Void] = [:]
     private lazy var transfer = PackTransfer(directory: staging) { [weak self] event in
@@ -260,6 +261,12 @@ final class PackDownloads: ObservableObject {
             $0.pack?.sha256 == pack.sha256 && $0.byteCount == pack.sizeEstimate
         }) else { return status }
         return .installed
+    }
+
+    func transferEstimate(for pack: PublishedPack) -> DownloadTransferEstimate? {
+        let key = pack.editionKey
+        guard tasks[key] != nil, case .downloading = statuses[key] else { return nil }
+        return transferMeters[key]?.estimate
     }
 
     private func pack(for key: String) -> PublishedPack? {
@@ -537,6 +544,7 @@ final class PackDownloads: ObservableObject {
 
     private func discardUpdate(_ key: String) {
         tasks.removeValue(forKey: key)?.task.cancel()
+        transferMeters[key] = nil
         try? FileManager.default.removeItem(at: updateURL(key))
         transfer.clearResume(key)
         transfer.discardDownload(key)
@@ -719,6 +727,7 @@ final class PackDownloads: ObservableObject {
         }
         task.taskDescription = attempt.taskDescription
         if let delay { task.earliestBeginDate = Date().addingTimeInterval(delay) }
+        transferMeters[attempt.key] = nil
         tasks[attempt.key] = (task, network)
         statuses[attempt.key] = delay == nil ? .downloading(nil) : .retrying
         task.resume()
@@ -740,6 +749,7 @@ final class PackDownloads: ObservableObject {
     func pause(_ pack: PublishedPack) {
         let key = pack.editionKey
         guard let active = tasks.removeValue(forKey: key) else { return }
+        transferMeters[key] = nil
         let usesMirror = PackDownloadAttempt(description: active.task.taskDescription)?.usesMirror == true
         statuses[key] = .pausing
         active.task.cancel { [weak self] resumeData in
@@ -766,11 +776,13 @@ final class PackDownloads: ObservableObject {
             guard accepts(ticket), let pack = pack(for: ticket.key) else { return }
             let key = ticket.key
             tasks[key] = nil
+            transferMeters[key] = nil
             install(pack)
         case let .failed(ticket, message, delay, canTryMirror):
             let key = ticket.key
             guard accepts(ticket), let pack = pack(for: key), tasks[key] != nil || restoring else { return }
             tasks[key] = nil
+            transferMeters[key] = nil
             switch statuses[key] {
             case .pausing, .paused, .verifying, .installed: break
             default:
@@ -793,16 +805,25 @@ final class PackDownloads: ObservableObject {
 
     private func applyProgress(_ samples: [PackTransfer.ProgressSample]) {
         var updated = statuses
+        var estimatesChanged = false
         for sample in samples {
             let key = sample.id.key
             guard let active = tasks[key], active.network == sample.id.network,
                   active.task.taskIdentifier == sample.id.taskID else { continue }
             switch statuses[key] {
-            case .retrying, .downloading: updated[key] = .downloading(sample.fraction)
+            case .retrying, .downloading:
+                updated[key] = .downloading(sample.fraction)
+                if let received = sample.receivedBytes, let uptime = sample.uptime, let pack = pack(for: key) {
+                    var meter = transferMeters[key] ?? DownloadTransferMeter()
+                    let previous = meter.estimate
+                    meter.record(receivedBytes: received, totalBytes: pack.sizeEstimate, at: uptime)
+                    estimatesChanged = estimatesChanged || meter.estimate != previous
+                    transferMeters[key] = meter
+                }
             default: break
             }
         }
-        if updated != statuses { statuses = updated }
+        if updated != statuses || estimatesChanged { statuses = updated }
     }
 
     private func accepts(_ ticket: PackTransfer.Ticket) -> Bool {
@@ -907,6 +928,15 @@ final class PackTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Senda
 
         let id: ID
         let fraction: Double?
+        let receivedBytes: Int64?
+        let uptime: TimeInterval?
+
+        init(id: ID, fraction: Double?, receivedBytes: Int64? = nil, uptime: TimeInterval? = nil) {
+            self.id = id
+            self.fraction = fraction
+            self.receivedBytes = receivedBytes
+            self.uptime = uptime
+        }
     }
 
     struct ProgressBatch: Sendable {
@@ -1053,7 +1083,8 @@ final class PackTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         let fraction = totalBytesExpectedToWrite > 0
             ? min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) : nil
         let sample = ProgressSample(id: .init(key: ticket.key, network: ticket.network, taskID: ticket.taskID),
-                                    fraction: fraction)
+                                    fraction: fraction, receivedBytes: totalBytesWritten,
+                                    uptime: DownloadTransferMeter.now)
         guard progressBatch.record(sample) else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(1)) { [weak self] in
             guard let self else { return }

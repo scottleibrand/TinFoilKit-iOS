@@ -52,7 +52,7 @@ enum RegionalBundleDownloadError: LocalizedError, Equatable {
 
 actor RegionalBundleDownload {
     enum Progress: Sendable {
-        case receiving(String, Int64, Int64)
+        case receiving(asset: String, received: Int64, total: Int64, network: Bool)
         case installing
     }
 
@@ -174,12 +174,12 @@ actor RegionalBundleDownload {
             if let repairTarget, RegionalDownloadState.regularSize(asset.file) == nil,
                try await storage.seedRepairAsset(asset.expected, for: repairTarget, at: asset.file) {
                 previousBytes += asset.expected.byteCount
-                progress(.receiving(asset.expected.filename, previousBytes, total))
+                progress(.receiving(asset: asset.expected.filename, received: previousBytes, total: total, network: false))
                 continue
             }
             let base = previousBytes
-            try await fetch(asset, cellular: job.cellular) { offset in
-                progress(.receiving(asset.expected.filename, base + offset, total))
+            try await fetch(asset, cellular: job.cellular) { offset, network in
+                progress(.receiving(asset: asset.expected.filename, received: base + offset, total: total, network: network))
             }
             previousBytes += asset.expected.byteCount
         }
@@ -207,21 +207,23 @@ actor RegionalBundleDownload {
     }
 
     private func fetch(_ asset: RegionalDownloadState.Asset, cellular: Bool,
-                       progress: @escaping @Sendable (Int64) -> Void) async throws {
+                       progress: @escaping @Sendable (Int64, Bool) -> Void) async throws {
         try Task.checkCancellation()
         let expected = asset.expected
         if try asset.verified() {
-            progress(expected.byteCount)
+            progress(expected.byteCount, false)
             return
         }
         let resume = try asset.resume()
         if resume == nil { try asset.reset() }
         let offset = resume?.offset ?? 0
-        progress(offset)
+        progress(offset, false)
         let outcome = await RegionalBundleTransfer.receive(
             expected.url, to: asset.file, limit: expected.byteCount, size: expected.byteCount,
-            cellular: cellular, resume: resume, checkpoint: asset, progress: progress
-        )
+            cellular: cellular, resume: resume, checkpoint: asset
+        ) { received in
+            progress(received, true)
+        }
         try Task.checkCancellation()
         if let error = outcome.error { throw error }
         guard try asset.verified() else {

@@ -44,11 +44,15 @@ final class OfflineModelStore: ObservableObject {
 
     @Published private(set) var installedURL: URL?
     @Published private(set) var status: Status
+    @Published private(set) var transferEstimate: DownloadTransferEstimate?
     let artifact: OfflineModelArtifact
 
     private let files: OfflineModelFiles
     private var operation: Task<Void, Never>?
     private var transferID: UUID?
+    private var transferMeter = DownloadTransferMeter()
+    private var lastProgressAt: TimeInterval = 0
+    private var estimatePublishedAt: TimeInterval = 0
 
     init(directory: URL, artifact: OfflineModelArtifact = .gemma) {
         self.artifact = artifact
@@ -86,10 +90,15 @@ final class OfflineModelStore: ObservableObject {
         let id = UUID()
         transferID = id
         status = .downloading(0)
+        transferEstimate = nil
+        transferMeter = DownloadTransferMeter()
+        lastProgressAt = 0
+        estimatePublishedAt = 0
         operation = Task { [weak self, files] in
             do {
                 let url = try await files.install(cellular: cellular) { [weak self] progress in
-                    Task { @MainActor in self?.report(progress, for: id) }
+                    let now = DownloadTransferMeter.now
+                    Task { @MainActor in self?.report(progress, for: id, at: now) }
                 }
                 self?.installedURL = url
                 self?.status = .installed
@@ -99,6 +108,7 @@ final class OfflineModelStore: ObservableObject {
                 self?.status = .failed(error.localizedDescription)
             }
             self?.transferID = nil
+            self?.transferEstimate = nil
             self?.operation = nil
         }
     }
@@ -106,6 +116,7 @@ final class OfflineModelStore: ObservableObject {
     func pause() {
         guard case .downloading = status else { return }
         status = .pausing
+        transferEstimate = nil
         operation?.cancel()
     }
 
@@ -131,18 +142,34 @@ final class OfflineModelStore: ObservableObject {
         }
     }
 
-    private func report(_ progress: OfflineModelFiles.Progress, for id: UUID) {
+    private func report(_ progress: OfflineModelFiles.Progress, for id: UUID, at now: TimeInterval) {
         guard transferID == id, case .downloading = status else { return }
         switch progress {
-        case .downloading(let bytes): status = .downloading(bytes)
-        case .verifying: status = .verifying
+        case .downloading(let bytes, let network):
+            guard now >= lastProgressAt else { return }
+            lastProgressAt = now
+            let total = artifact.download.byteCount
+            if network { transferMeter.record(receivedBytes: bytes, totalBytes: total, at: now) }
+            let measured = network ? transferMeter.estimate : nil
+            let estimate = measured ?? DownloadTransferEstimate(
+                receivedBytes: bytes, totalBytes: total, bytesPerSecond: nil, measuredAt: now
+            )
+            if transferEstimate == nil || now - estimatePublishedAt >= 1
+                || estimate.receivedBytes < (transferEstimate?.receivedBytes ?? 0) {
+                transferEstimate = estimate
+                estimatePublishedAt = now
+            }
+            if status != .downloading(bytes) { status = .downloading(bytes) }
+        case .verifying:
+            status = .verifying
+            transferEstimate = nil
         }
     }
 }
 
 struct OfflineModelFiles: Sendable {
     enum Progress: Sendable {
-        case downloading(Int64)
+        case downloading(Int64, network: Bool)
         case verifying
     }
 
@@ -227,12 +254,12 @@ struct OfflineModelFiles: Sendable {
                 .volumeAvailableCapacityForImportantUsage
             if let available, available < remaining { throw InstallError.storage }
 
-            progress(.downloading(resume?.offset ?? 0))
+            progress(.downloading(resume?.offset ?? 0, network: false))
             let outcome = await RegionalBundleTransfer.receive(
                 artifact.download.url, to: download.file, limit: artifact.download.byteCount,
                 size: artifact.download.byteCount, cellular: cellular, resume: resume, checkpoint: download
             ) { bytes in
-                progress(.downloading(bytes))
+                progress(.downloading(bytes, network: true))
             }
             try Task.checkCancellation()
             if let error = outcome.error { throw error }

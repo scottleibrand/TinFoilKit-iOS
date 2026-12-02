@@ -109,6 +109,7 @@ private struct DownloadsList: View {
                             if let progress = model.status.downloadProgress(byteCount: model.artifact.download.byteCount) {
                                 Text(progress.accessibilityValue).font(.caption).foregroundStyle(.secondary)
                             }
+                            if let estimate = model.transferEstimate { DownloadTransferDetails(estimate: estimate) }
                         }
                     }
                 }
@@ -134,6 +135,7 @@ private struct DownloadsList: View {
                         Text(progress.label).foregroundStyle(.secondary)
                     }
                 }
+                if let estimate = region.transferEstimate { DownloadTransferDetails(estimate: estimate) }
                 if let pending = region.pending {
                     LabeledContent("Download size", value: pending.manifest.assets.downloadByteCount.formatted(.byteCount(style: .file)))
                     LabeledContent("Network", value: pending.cellular ? "Wi-Fi and cellular" : "Wi-Fi only")
@@ -152,6 +154,37 @@ private struct DownloadsList: View {
                 }
             }
         }
+    }
+}
+
+struct DownloadTransferDetails: View {
+    let estimate: DownloadTransferEstimate
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(estimate.receivedBytes.formatted(.byteCount(style: .file))) of \(estimate.totalBytes.formatted(.byteCount(style: .file)))")
+                .accessibilityIdentifier("download-byte-progress")
+            if let rate = estimate.bytesPerSecond, rate >= 1, rate < Double(Int64.max) {
+                TimelineView(.periodic(from: .now, by: 3)) { _ in
+                    if estimate.isFresh() {
+                        let speed = Int64(rate).formatted(.byteCount(style: .file))
+                        if let remaining = estimate.remainingSeconds, remaining <= 365 * 86_400 {
+                            let time = Duration.seconds(max(1, remaining.rounded(.up))).formatted(
+                                .units(allowed: [.days, .hours, .minutes, .seconds],
+                                       width: .abbreviated, maximumUnitCount: 2)
+                            )
+                            Text("\(speed)/s · About \(time) remaining")
+                                .accessibilityIdentifier("download-time-estimate")
+                        } else {
+                            Text("\(speed)/s")
+                        }
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
     }
 }
 

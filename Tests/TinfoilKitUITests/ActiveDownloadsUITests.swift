@@ -30,8 +30,13 @@ final class ActiveDownloadsUITests: XCTestCase {
         waitForExpectations(timeout: 15)
         banner.tap()
         XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["download-byte-progress"].firstMatch.waitForExistence(timeout: 10))
+        let estimate = app.staticTexts["download-time-estimate"].firstMatch
+        XCTAssertTrue(estimate.waitForExistence(timeout: 15))
+        XCTAssertTrue(estimate.label.contains("remaining"))
         app.buttons["Pause"].tap()
         XCTAssertTrue(download.waitForExistence(timeout: 10))
+        XCTAssertTrue(estimate.waitForNonExistence(timeout: 5))
         app.buttons["Done"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
     }

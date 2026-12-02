@@ -187,6 +187,8 @@ Implement the most useful mobile workflows independently before resuming desktop
 
 The [nearby disaster-sharing plan](DISASTER-SHARING.md) covers a lightweight install, automatic nearby exchange of verified public content, and explicit approval for private material.
 
+Downloads shows bytes received, measured speed, and estimated time remaining for library, regional, and model transfers. Resumed offsets and verified local assets do not contribute to the speed estimate. A stalled transfer keeps its byte count and drops its stale estimate.
+
 Compare the iOS app to desktop revision `6417927`. Revisit the inventory as each milestone lands, including the desktop portal, command-line setup and maintenance, and the household sharing service. Use native iOS workflows for equivalent outcomes and track any outcome the platform cannot provide. [Desktop design](https://github.com/tudor-city-ventures/tinfoil-kit/blob/64179271bcebffc5d76f1e3d13d2592e0089b6b1/docs/DESIGN.md)
 
 | Milestone | Beta | Verify on iOS |

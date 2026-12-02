@@ -61,9 +61,8 @@ struct OfflineModelDownloadView: View {
         case .downloading(let bytes):
             ProgressView(value: Double(bytes), total: Double(store.artifact.download.byteCount)) {
                 Text("Downloading")
-            } currentValueLabel: {
-                Text(bytes.formatted(.byteCount(style: .file)))
             }
+            if let estimate = store.transferEstimate { DownloadTransferDetails(estimate: estimate) }
             Button("Pause download") { store.pause() }
         case .pausing:
             ProgressView("Pausing")
