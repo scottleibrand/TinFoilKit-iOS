@@ -4,15 +4,17 @@ enum OfflineAskIntent: Equatable, Sendable {
     case reference
     case service(NearbyServiceQuestion, routeMode: HomeRouteQuestion.Mode?)
     case destination(HomeRouteQuestion)
+    case place(HomeRouteQuestion)
 
     static func parse(_ question: String) -> Self {
         let route = HomeRouteQuestion.parse(question)
-        if let service = NearbyServiceQuestion.parseDirections(question)
+        if route?.origin == nil, let service = NearbyServiceQuestion.parseDirections(question)
             ?? route.flatMap({ NearbyServiceQuestion.parse($0.rawDestination) }) {
             return .service(service, routeMode: route?.mode ?? .choose)
         }
         if let route { return .destination(route) }
         if let service = NearbyServiceQuestion.parse(question) { return .service(service, routeMode: nil) }
+        if let place = HomeRouteQuestion.parseLookup(question) { return .place(place) }
         return .reference
     }
 
@@ -20,7 +22,7 @@ enum OfflineAskIntent: Equatable, Sendable {
         switch self {
         case .reference: true
         case let .destination(route): route.allowsLibraryFallback
-        case .service: false
+        case .service, .place: false
         }
     }
 }
@@ -34,6 +36,7 @@ struct HomeRouteQuestion: Equatable, Sendable {
     let destination: String
     let rawDestination: String
     let allowsLibraryFallback: Bool
+    let origin: String?
 
     static func parse(_ question: String) -> Self? {
         guard question.utf8.count <= 512 else { return nil }
@@ -48,12 +51,48 @@ struct HomeRouteQuestion: Equatable, Sendable {
             // Leave compound questions with ordinary Ask.
             guard !raw.contains(where: { "?!;".contains($0) }),
                   raw.range(of: compoundClause, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
-            let normalized = normalize(raw)
-            guard !normalized.isEmpty else { return nil }
-            return Self(mode: prefix.mode, destination: normalized, rawDestination: raw,
-                        allowsLibraryFallback: prefix.allowsLibraryFallback)
+            if prefix.hasOrigin {
+                guard let separator = raw.range(of: " to ", options: .caseInsensitive),
+                      raw[separator.upperBound...].range(of: " to ", options: .caseInsensitive) == nil else { return nil }
+                let origin = String(raw[..<separator.lowerBound])
+                guard !normalize(origin).isEmpty else { return nil }
+                return endpoint(String(raw[separator.upperBound...]), mode: prefix.mode,
+                                origin: homeNames.contains(normalize(origin)) ? nil : origin,
+                                allowsLibraryFallback: prefix.allowsLibraryFallback)
+            }
+            return endpoint(raw, mode: prefix.mode, allowsLibraryFallback: prefix.allowsLibraryFallback)
         }
         return nil
+    }
+
+    static func parseLookup(_ question: String) -> Self? {
+        guard question.utf8.count <= 512 else { return nil }
+        let text = question.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ?!."))
+        for prefix in ["show me ", "show ", "find ", "locate "] {
+            guard let start = text.range(of: prefix, options: [.anchored, .caseInsensitive]) else { continue }
+            for suffix in [" on the map", " on map"] {
+                guard let end = text.range(of: suffix, options: [.backwards, .anchored, .caseInsensitive]),
+                      start.upperBound < end.lowerBound else { continue }
+                let name = String(text[start.upperBound..<end.lowerBound])
+                guard !name.contains(where: { "?!;".contains($0) }),
+                      name.range(of: compoundClause, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+                return endpoint(name)
+            }
+        }
+        return nil
+    }
+
+    static func endpoint(_ raw: String, mode: Mode = .choose, origin: String? = nil,
+                         allowsLibraryFallback: Bool = false) -> Self? {
+        let normalized = normalize(raw)
+        guard !normalized.isEmpty else { return nil }
+        return Self(mode: mode, destination: normalized, rawDestination: raw,
+                    allowsLibraryFallback: allowsLibraryFallback, origin: origin)
+    }
+
+    var refersToHome: Bool {
+        Self.homeNames.contains(destination)
     }
 
     func matchingPins(in names: [String]) -> [Int] {
@@ -84,14 +123,16 @@ struct HomeRouteQuestion: Equatable, Sendable {
     }
 
     private static let locale = Locale(identifier: "en_US_POSIX")
-    private static let prefixes: [(text: String, mode: Mode, allowsLibraryFallback: Bool)] = [
-        ("walk from home to ", .walking, false),
-        ("drive from home to ", .driving, false),
-        ("how do i walk from home to ", .walking, false),
-        ("how do i drive from home to ", .driving, false),
-        ("directions from home to ", .choose, false),
-        ("directions to ", .choose, false),
-        ("how do i get to ", .choose, true)
+    private static let homeNames: Set<String> = ["home", "my home", "our home", "saved home"]
+    private static let prefixes: [(text: String, mode: Mode, hasOrigin: Bool, allowsLibraryFallback: Bool)] = [
+        ("walk from ", .walking, true, false),
+        ("drive from ", .driving, true, false),
+        ("how do i walk from ", .walking, true, false),
+        ("how do i drive from ", .driving, true, false),
+        ("directions from ", .choose, true, false),
+        ("how do i get from ", .choose, true, true),
+        ("directions to ", .choose, false, false),
+        ("how do i get to ", .choose, false, true)
     ]
     private static let compoundClause = #"(?:\.\s+|,\s+and\s+)(?:(?:is|are|can|could|do|does|will|would)\s+(?:i|we|it|you|they|there)|(?:tell|show)\s+me|(?:what|where|when|why|how)\s+(?:is|are|do|can|should))\b"#
 
