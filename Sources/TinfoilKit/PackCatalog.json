@@ -32,7 +32,6 @@
     "section": "essentials",
     "language": "en",
     "isDefault": true,
-    "individualDownloadOnly": true,
     "detail": "Find weather radio frequencies and alert codes for your area, and read offline weather safety guides.",
     "termsURL": "https://www.weather.gov/disclaimer",
     "usesPDFDirectory": false,
