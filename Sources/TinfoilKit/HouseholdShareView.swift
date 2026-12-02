@@ -308,7 +308,9 @@ struct HouseholdShareView: View {
                   !paragraphs.isEmpty else { return nil }
             let sourceLinks = (try? main.select("a[href]").array().compactMap { link -> String? in
                 let source = try link.attr("href")
-                return source.hasPrefix("https://") ? "\(try link.text())\n\(source)" : nil
+                guard source.hasPrefix("https://") else { return nil }
+                let label = try link.text()
+                return label == source ? source : "\(label)\n\(source)"
             }) ?? []
             let text = ([resource.title] + paragraphs + sourceLinks + [license])
                 .joined(separator: "\n\n")

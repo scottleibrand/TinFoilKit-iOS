@@ -92,7 +92,7 @@ final class PackCatalogTests: XCTestCase {
         let page = HouseholdSharePage(snapshot: HouseholdSnapshot(), publicReferences: [selected])
         let html = String(decoding: page.body, as: UTF8.self)
         XCTAssertTrue(html.contains("data-reference-passage>Near the coast"))
-        XCTAssertTrue(html.contains("https://www.weather.gov/safety/tsunami-during"))
+        XCTAssertEqual(html.components(separatedBy: "https://www.weather.gov/safety/tsunami-during").count, 2)
         XCTAssertTrue(html.contains("MIT"))
         XCTAssertFalse(html.contains("data-reference-passage>https://"))
         XCTAssertFalse(html.contains("Flood and flash flood safety"))
