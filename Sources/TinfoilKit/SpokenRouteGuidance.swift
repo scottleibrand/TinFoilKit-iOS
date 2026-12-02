@@ -90,7 +90,7 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
             if !isOffRoute {
                 isOffRoute = true
                 speech.stopSpeaking(at: .immediate)
-                speak("You are off the route.")
+                speak("You are off the route.", languageCode: RouteNarrationLanguage.englishCode)
             }
             return
         }
@@ -101,7 +101,7 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
         if nextStep == route.steps.count {
             guard let destination = route.points.last, Self.distance(from: fix, to: destination) <= 20 else { return }
             endTracking()
-            speak("You have arrived.")
+            speak("You have arrived.", languageCode: RouteNarrationLanguage.englishCode)
             return
         }
         guard let reached = Self.reachedStep(
@@ -111,7 +111,7 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
             return
         }
         nextStep = reached + 1
-        speak(route.steps[reached].instruction)
+        speak(route.steps[reached].instruction, languageCode: route.languageCode)
         if nextStep == route.steps.count, let destination = route.points.last,
            Self.distance(from: fix, to: destination) <= 20 {
             endTracking()
@@ -140,8 +140,13 @@ final class SpokenRouteGuidance: NSObject, ObservableObject, @preconcurrency CLL
         fix.distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
     }
 
-    private func speak(_ instruction: String) {
+    private func speak(_ instruction: String, languageCode: String?) {
         status = instruction
-        speech.speak(AVSpeechUtterance(string: instruction))
+        let utterance = AVSpeechUtterance(string: instruction)
+        if let languageCode {
+            guard let voice = AVSpeechSynthesisVoice(language: languageCode) else { return }
+            utterance.voice = voice
+        }
+        speech.speak(utterance)
     }
 }

@@ -28,7 +28,8 @@ enum ValhallaRouteResponse {
             }
             points += line
         }
-        return MapRoute(points: points, steps: steps, meters: totalMeters, seconds: trip.summary.time)
+        return MapRoute(points: points, steps: steps, meters: totalMeters, seconds: trip.summary.time,
+                        languageCode: trip.language)
     }
 
     static func decodePolyline(_ shape: String) throws -> [MapRoute.Point] {
@@ -80,6 +81,7 @@ enum ValhallaRouteResponse {
 
             let status: Int
             let units: String?
+            let language: String?
             let summary: Summary
             let legs: [Leg]
         }
