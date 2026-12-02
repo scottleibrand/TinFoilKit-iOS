@@ -662,6 +662,43 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Georgetown Waterfront Park"].exists)
     }
 
+    func testAskUsesValidatedModelRouteWithInstalledPlaces() throws {
+        try requireWashingtonMapFixture()
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "YES", "-mapDownloadPolicy", "off"]
+        app.launchEnvironment["TFK_TEST_MAP_INTERPRETATION_RESPONSE"] =
+            #"{"action":"route","origin":"Georgetown Waterfront Park","destination":"1735 North Lynn Street","mode":"walking"}"#
+        app.launch()
+        submitMapQuestion("Can you plot a walking route from Georgetown Waterfront Park to 1735 North Lynn Street?", in: app)
+        XCTAssertTrue(app.staticTexts["Directions from Georgetown Waterfront Park"].waitForExistence(timeout: 10))
+        let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Walking to 1735 North Lynn Street")).firstMatch
+        XCTAssertTrue(choice.exists)
+        choice.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        XCTAssertTrue(app.buttons["Route steps"].waitForExistence(timeout: 15))
+    }
+
+    func testAskUsesValidatedModelServiceAtAnExplicitOrigin() throws {
+        try requireWashingtonMapFixture()
+        let app = XCUIApplication()
+        app.launchArguments = ["-askUsesOnDeviceModel", "YES", "-mapDownloadPolicy", "off"]
+        app.launchEnvironment["TFK_TEST_MAP_INTERPRETATION_RESPONSE"] =
+            #"{"action":"nearby","service":"hospital","origin":"7117 Arlington Road"}"#
+        app.launch()
+        submitMapQuestion("Which hospital is closest to 7117 Arlington Road?", in: app)
+        let showMap = app.buttons["Show on map"]
+        XCTAssertTrue(showMap.waitForExistence(timeout: 10))
+        let distance = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "straight-line distance from 7117 Arlington Road"
+        )).firstMatch
+        XCTAssertTrue(distance.exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Drive from")).firstMatch.exists)
+    }
+
     private func requireWashingtonMapFixture() throws {
         guard ProcessInfo.processInfo.environment["TFK_TEST_ASK_WASHINGTON_REGION"] == "1" else {
             throw XCTSkip("Install the Washington, DC regional bundle in the dedicated simulator first.")

@@ -68,6 +68,8 @@ With Home set and regional place data installed, ask “Where’s the nearest ph
 
 Ask can also use an explicit starting point. Try “Walk from Georgetown Waterfront Park to 1735 North Lynn Street” or “Drive from Meeting Place to the nearest hospital.” For a location without a route, try “Show Georgetown Waterfront Park on the map.” These lookups use saved places, coordinates, or installed place data and work with the on-device model turned off.
 
+With an on-device model enabled, you can also ask “Can you plot a walking route from Georgetown Waterfront Park to 1735 North Lynn Street?” or “Which hospital is closest to 7117 Arlington Road?” Ask uses the model to interpret the request, then looks up places and routes in the installed data. Unrecognized requests continue through library search.
+
 The Map tab saves tiles as you pan, zoom, or follow your location. Saved tiles stay in the app’s durable storage and remain available across launches. Basemap tiles use the Protomaps archive hosted by Source Cooperative. Library indexing continues while you use the Map tab. [Protomaps OpenStreetMap data](https://source.coop/protomaps/openstreetmap)
 
 Open **Map → + → Map downloads** to limit automatic downloads to Wi-Fi or turn them off. The tile provider receives requests for the areas you view. You can check how much space saved tiles use or clear them. Clearing turns automatic downloads off and leaves bundled and imported maps available.

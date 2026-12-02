@@ -46,7 +46,7 @@ struct AskLibraryView: View {
     @State private var needsMapSetup = false
     @State private var routeDestinations: [RouteDestination] = []
     @State private var mapMatches: [MapPlace] = []
-    @State private var routeOrigins: [MapPlace] = []
+    @State private var originSelection: OriginSelection?
 
     private var currentQuestion: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var modelAvailable: Bool {
@@ -150,7 +150,7 @@ struct AskLibraryView: View {
             .onChange(of: question) {
                 routeDestinations = []
                 mapMatches = []
-                routeOrigins = []
+                originSelection = nil
                 nearbyResult = nil
                 includeHouseholdNotes = false
                 quotedQuestion = nil
@@ -261,11 +261,11 @@ struct AskLibraryView: View {
         if let nearbyResult {
             nearbyAnswer(nearbyResult)
         }
-        if !routeOrigins.isEmpty {
+        if let originSelection {
             Section("Choose a starting point") {
-                ForEach(routeOrigins) { place in
+                ForEach(originSelection.places) { place in
                     Button {
-                        start(.ask, chosenOrigin: place)
+                        start(.ask, chosenOrigin: place, resolvedIntent: originSelection.intent)
                     } label: {
                         VStack(alignment: .leading) {
                             Label(place.name, systemImage: "location")
@@ -418,7 +418,7 @@ struct AskLibraryView: View {
         nearbyResult = nil
         routeDestinations = []
         mapMatches = []
-        routeOrigins = []
+        originSelection = nil
         needsMapSetup = false
         unreadableArchives = 0
     }
@@ -463,7 +463,7 @@ struct AskLibraryView: View {
         }
     }
 
-    private func start(_ mode: Mode, chosenOrigin: MapPlace? = nil) {
+    private func start(_ mode: Mode, chosenOrigin: MapPlace? = nil, resolvedIntent: OfflineAskIntent? = nil) {
         let question = currentQuestion
         guard !question.isEmpty, request == nil else { return }
         questionFocused = false
@@ -486,11 +486,11 @@ struct AskLibraryView: View {
         needsMapSetup = false
         routeDestinations = []
         mapMatches = []
-        routeOrigins = []
+        originSelection = nil
         let onDevice = modelEnabled
         let wantsNotes = includeHouseholdNotes
         if mode != .search { includeHouseholdNotes = false }
-        let intent = mode == .ask ? OfflineAskIntent.parse(question) : .reference
+        let intent = mode == .ask ? resolvedIntent ?? OfflineAskIntent.parse(question) : .reference
 
         switch (mode, intent) {
         case (.answerFromPassages, _): progress = "Reading the matching passages"
@@ -504,7 +504,8 @@ struct AskLibraryView: View {
         } else {
             nil
         }
-        request = Request(question: question, mode: mode, useModel: onDevice, waterContext: context,
+        request = Request(question: question, mode: mode, useModel: onDevice,
+                          interpretsMaps: useModel && LibraryAnswer.mapInterpretationAvailable, waterContext: context,
                           intent: intent, chosenOrigin: chosenOrigin, householdNotes: notes, conversationID: conversationID,
                           previousQuestion: mode == .ask && context == nil && intent.canUseHouseholdNotes
                             ? previousQuestion : nil)
@@ -560,20 +561,19 @@ struct AskLibraryView: View {
     }
 
     private func resolve(_ request: Request) async {
-        if case let .destination(destinationRoute) = request.intent {
-            if await answerDestinationRoute(destinationRoute, request: request) { return }
-            guard self.request?.id == request.id, !Task.isCancelled else { return }
-            progress = "Searching the library"
+        if await resolveMapIntent(request.intent, request: request) { return }
+        guard isActive(request) else { return }
+        if request.mode == .ask, request.interpretsMaps, request.waterContext == nil,
+           OfflineMapInterpretation.shouldInterpret(request.question) {
+            progress = "Interpreting the map question on this device"
+            let interpretation = try? await LibraryAnswer.mapInterpretation(for: request.question)
+            guard isActive(request) else { return }
+            if let interpretation, let intent = mapIntent(for: interpretation),
+               intent != request.intent,
+               await resolveMapIntent(intent, request: request, interpreted: true) { return }
         }
-        if case let .place(query) = request.intent {
-            await answerMapLookup(query, request: request)
-            return
-        }
-        if case let .service(service, mode) = request.intent,
-           let category = RegionalPlaceIndex.Category(rawValue: service.rawValue) {
-            await answerNearby(category, routeModes: mode?.travelModes ?? [], request: request)
-            return
-        }
+        guard isActive(request) else { return }
+        progress = request.mode == .answerFromPassages ? "Reading the matching passages" : "Searching the library"
         do {
             if request.mode != .answerFromPassages {
                 await refreshSavedContent(for: request.question, waterContext: request.waterContext,
@@ -670,32 +670,87 @@ struct AskLibraryView: View {
         }
     }
 
+    private func mapIntent(for interpretation: OfflineMapInterpretation) -> OfflineAskIntent? {
+        switch interpretation {
+        case .place(let destination):
+            HomeRouteQuestion.endpoint(destination).map(OfflineAskIntent.place)
+        case .nearby(let service, let origin, let mode):
+            .serviceAt(service, origin: origin, routeMode: mode)
+        case .route(let origin, let destination, let mode):
+            HomeRouteQuestion.endpoint(destination, mode: mode, origin: origin, allowsLibraryFallback: true)
+                .map(OfflineAskIntent.destination)
+        }
+    }
+
+    private func resolveMapIntent(_ intent: OfflineAskIntent, request: Request, interpreted: Bool = false) async -> Bool {
+        guard isActive(request) else { return true }
+        switch intent {
+        case .reference:
+            return false
+        case .destination(let question):
+            return await answerDestinationRoute(question, request: request)
+        case .place(let query):
+            return await answerMapLookup(query, request: request, allowFallback: interpreted)
+        case .service(let service, let mode):
+            if let category = RegionalPlaceIndex.Category(rawValue: service.rawValue) {
+                await answerNearby(category, routeModes: mode?.travelModes ?? [], request: request)
+            }
+        case .serviceAt(let service, let rawOrigin, let mode):
+            if let category = RegionalPlaceIndex.Category(rawValue: service.rawValue) {
+                do {
+                    if case let .found(origin) = try await resolveMapOrigin(rawOrigin, intent: intent, request: request) {
+                        await answerNearby(category, routeModes: mode?.travelModes ?? [], request: request, origin: origin)
+                    }
+                } catch {
+                    if isActive(request) { showPlaceSearchError() }
+                }
+            }
+        }
+        return true
+    }
+
+    private enum MapOrigin {
+        case found(MapPlace)
+        case handled
+        case unknown
+    }
+
+    private func resolveMapOrigin(_ raw: String?, intent: OfflineAskIntent, request: Request,
+                                  allowFallback: Bool = false) async throws -> MapOrigin {
+        if let selected = request.chosenOrigin { return .found(selected) }
+        let snapshot = household.snapshot
+        guard let raw, let query = HomeRouteQuestion.endpoint(raw), !query.refersToHome else {
+            if let home = snapshot.home { return .found(homePlace(home)) }
+            if allowFallback { return .unknown }
+            showMissingHome()
+            return .handled
+        }
+        let matches = try await lookup(query, in: snapshot, near: nil)
+        guard isActive(request) else { return .handled }
+        guard let matches, let start = matches.first else {
+            if allowFallback { return .unknown }
+            showLookupIssue(matches, isOrigin: true)
+            return .handled
+        }
+        if matches.count > 1 {
+            originSelection = OriginSelection(places: matches, intent: intent)
+            return .handled
+        }
+        return .found(start)
+    }
+
     /// Returns false for ambiguous wording that did not resolve to a local destination.
     private func answerDestinationRoute(_ question: HomeRouteQuestion, request: Request) async -> Bool {
         let snapshot = household.snapshot
         do {
+            let fallback = question.allowsLibraryFallback &&
+                (question.origin != nil || knownPlaces(question, in: snapshot) == nil)
             let origin: MapPlace
-            if let chosenOrigin = request.chosenOrigin {
-                origin = chosenOrigin
-            } else if let rawOrigin = question.origin, let query = HomeRouteQuestion.endpoint(rawOrigin) {
-                let matches = try await lookup(query, in: snapshot, near: nil)
-                guard isActive(request) else { return true }
-                guard let matches, let start = matches.first else {
-                    if question.allowsLibraryFallback { return false }
-                    showLookupIssue(matches, isOrigin: true)
-                    return true
-                }
-                if matches.count > 1 {
-                    routeOrigins = matches
-                    return true
-                }
-                origin = start
-            } else if let home = snapshot.home {
-                origin = homePlace(home)
-            } else {
-                if question.allowsLibraryFallback, knownPlaces(question, in: snapshot) == nil { return false }
-                showMissingHome()
-                return true
+            switch try await resolveMapOrigin(question.origin, intent: .destination(question),
+                                              request: request, allowFallback: fallback) {
+            case .found(let start): origin = start
+            case .handled: return true
+            case .unknown: return false
             }
             if let service = NearbyServiceQuestion.parse(question.rawDestination),
                let category = RegionalPlaceIndex.Category(rawValue: service.rawValue) {
@@ -723,21 +778,26 @@ struct AskLibraryView: View {
         return true
     }
 
-    private func answerMapLookup(_ query: HomeRouteQuestion, request: Request) async {
+    private func answerMapLookup(_ query: HomeRouteQuestion, request: Request, allowFallback: Bool) async -> Bool {
         let snapshot = household.snapshot
         do {
             let matches = try await lookup(query, in: snapshot, near: snapshot.home?.coordinate)
-            guard isActive(request) else { return }
+            guard isActive(request) else { return true }
             if let matches, !matches.isEmpty {
                 mapMatches = matches
             } else if query.refersToHome {
                 showMissingHome()
+            } else if allowFallback {
+                return false
             } else {
                 showLookupIssue(matches, isOrigin: false)
             }
         } catch {
-            if isActive(request) { showPlaceSearchError() }
+            guard isActive(request) else { return true }
+            if allowFallback { return false }
+            showPlaceSearchError()
         }
+        return true
     }
 
     private func knownPlaces(_ query: HomeRouteQuestion, in snapshot: HouseholdSnapshot) -> [MapPlace]? {
@@ -894,6 +954,7 @@ struct AskLibraryView: View {
         let question: String
         let mode: Mode
         let useModel: Bool
+        let interpretsMaps: Bool
         let waterContext: WaterOutageContext?
         let intent: OfflineAskIntent
         let chosenOrigin: MapPlace?
@@ -905,6 +966,11 @@ struct AskLibraryView: View {
             guard let previousQuestion else { return question }
             return "\(question.prefix(320)) \(previousQuestion.prefix(180))"
         }
+    }
+
+    private struct OriginSelection {
+        let places: [MapPlace]
+        let intent: OfflineAskIntent
     }
 
     private struct NearbyAnswer {

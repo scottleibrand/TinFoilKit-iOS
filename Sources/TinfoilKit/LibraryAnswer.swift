@@ -16,6 +16,8 @@ enum LibraryAnswer {
 
     static var isAvailable: Bool { appleModelAvailable || downloadedModelURL != nil }
 
+    static var mapInterpretationAvailable: Bool { mapFixtureResponse != nil || isAvailable }
+
     private static var usesAppleModel: Bool {
         appleModelAvailable && !(downloadedModelURL != nil && UserDefaults.standard.bool(forKey: preferDownloadedModelKey))
     }
@@ -28,23 +30,47 @@ enum LibraryAnswer {
             Return one search per line. Each search should have one to four words.
             Do not number the searches, explain them, or answer the question.
             """
-        let prompt = String(question.prefix(500))
-        let response: String
-        if #available(iOS 26, *), usesAppleModel {
-            let session = LanguageModelSession(model: .default, instructions: instructions)
-            response = try await session.respond(to: prompt, options: GenerationOptions(
-                temperature: 0, maximumResponseTokens: 80
-            )).content
-        } else if let model = downloadedModelURL {
-            response = try await DownloadedLanguageModel.shared.generate(model: model, instructions: instructions,
-                prompt: prompt, maximumResponseTokens: 80, temperature: 0)
-        } else {
-            return []
-        }
+        guard let response = try await generateText(instructions: instructions, prompt: String(question.prefix(500)),
+                                                    maximumResponseTokens: 80) else { return [] }
         return response.split(whereSeparator: \.isNewline).prefix(6).map { line in
             line.replacingOccurrences(of: #"^\s*(?:[0-9]+[.)]|[-*•])\s*"#,
                                       with: "", options: .regularExpression)
         }
+    }
+
+    static func mapInterpretation(for question: String) async throws -> OfflineMapInterpretation? {
+        guard OfflineMapInterpretation.shouldInterpret(question) else { return nil }
+        let response: String?
+        if let fixture = mapFixtureResponse {
+            response = fixture
+        } else {
+            response = try await generateText(instructions: OfflineMapInterpretation.instructions,
+                                              prompt: OfflineMapInterpretation.prompt(for: question),
+                                              maximumResponseTokens: 192)
+        }
+        try Task.checkCancellation()
+        return response.flatMap { OfflineMapInterpretation.parse($0, for: question) }
+    }
+
+    private static var mapFixtureResponse: String? {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["TFK_TEST_MAP_INTERPRETATION_RESPONSE"]
+        #else
+        nil
+        #endif
+    }
+
+    private static func generateText(instructions: String, prompt: String,
+                                     maximumResponseTokens: Int) async throws -> String? {
+        if #available(iOS 26, *), usesAppleModel {
+            let session = LanguageModelSession(model: .default, instructions: instructions)
+            return try await session.respond(to: prompt, options: GenerationOptions(
+                temperature: 0, maximumResponseTokens: maximumResponseTokens
+            )).content
+        }
+        guard let model = downloadedModelURL else { return nil }
+        return try await DownloadedLanguageModel.shared.generate(model: model, instructions: instructions,
+            prompt: prompt, maximumResponseTokens: maximumResponseTokens, temperature: 0)
     }
 
     static func stream(
