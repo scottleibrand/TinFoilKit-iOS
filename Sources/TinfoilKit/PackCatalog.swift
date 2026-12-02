@@ -21,6 +21,11 @@ enum PackCatalog {
         case german = "de"
         case italian = "it"
         case portuguese = "pt"
+        case arabic = "ar"
+        case chinese = "zh"
+        case japanese = "ja"
+        case korean = "ko"
+        case ukrainian = "uk"
 
         var title: String {
             switch self {
@@ -30,6 +35,11 @@ enum PackCatalog {
             case .german: "Deutsch"
             case .italian: "Italiano"
             case .portuguese: "Português"
+            case .arabic: "العربية"
+            case .chinese: "中文"
+            case .japanese: "日本語"
+            case .korean: "한국어"
+            case .ukrainian: "Українська"
             }
         }
     }
@@ -37,6 +47,7 @@ enum PackCatalog {
     enum WikipediaEdition: String, CaseIterable, Decodable {
         case topIntros = "top_mini"
         case topText = "top_nopic"
+        case topIllustrated = "top_maxi"
         case completeText = "all_nopic"
         case completeIllustrated = "all_maxi"
 
@@ -44,6 +55,7 @@ enum PackCatalog {
             switch self {
             case .topIntros: "Top articles, introductions"
             case .topText: "Top articles, text only"
+            case .topIllustrated: "Top articles, with pictures"
             case .completeText: "Complete Wikipedia, text only"
             case .completeIllustrated: "Complete Wikipedia, with pictures"
             }
@@ -77,7 +89,7 @@ enum PackCatalog {
     static func packs(for preset: Preset, language: Language?) -> [PublishedPack] {
         let selected = entries.filter { entry in
             entry.isDefault && (language == nil || entry.language == language)
-                && (preset == .all || entry.isBulkEligible)
+                && (preset == .all || (entry.isBulkEligible && (language != nil || entry.requiresLanguageSelection != true)))
         }
         let replaced = Set(selected.compactMap(\.recommendedInsteadOf))
         return selected.filter { entry in
@@ -108,6 +120,7 @@ enum PackCatalog {
         let bundledStandardCopy: Bool?
         let recommendedInsteadOf: String?
         let wikipediaEdition: WikipediaEdition?
+        let requiresLanguageSelection: Bool?
 
         var id: String { pack.editionKey }
         var isBulkEligible: Bool { isDefault && individualDownloadOnly != true }
@@ -128,7 +141,7 @@ enum PackCatalog {
             return [Entry(pack: pack, section: .essentials, language: .english, isDefault: true,
                           individualDownloadOnly: nil, detail: nil, termsURL: nil, fallbackMirror: nil,
                           usesPDFDirectory: false, allowsArchiveSharing: false, bundledStandardCopy: nil,
-                          recommendedInsteadOf: nil, wikipediaEdition: nil)]
+                          recommendedInsteadOf: nil, wikipediaEdition: nil, requiresLanguageSelection: nil)]
         }
         #endif
         return (try? bundled.get()) ?? []

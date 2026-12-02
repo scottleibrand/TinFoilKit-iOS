@@ -49,7 +49,7 @@ final class OfflineSetupUITests: XCTestCase {
         for _ in 0..<3 where !size.isHittable { app.swipeUp(velocity: .slow) }
         let oneLanguage = description(of: size)
         XCTAssertNotEqual(oneLanguage, noSelection)
-        select("Top articles, introductions", language: "fr")
+        select("Top articles, introductions", language: "ja")
         for _ in 0..<3 where !size.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertNotEqual(description(of: size), oneLanguage)
         app.navigationBars["Wikipedia editions"].buttons["Offline setup"].tap()
