@@ -27,6 +27,7 @@ struct DesktopKitView: View {
     @State private var transferID: UUID?
     @State private var householdCopy: DesktopHouseholdFiles.SharedCopy?
     @State private var showingDesktopNotes = false
+    @State private var showingDesktopPlaces = false
 
     var body: some View {
         Form {
@@ -69,6 +70,8 @@ struct DesktopKitView: View {
                     Button("Review household data", systemImage: "house") { reviewHousehold() }
                         .disabled(operation != nil)
                     Button("Edit desktop notes", systemImage: "square.and.pencil") { showingDesktopNotes = true }
+                        .disabled(operation != nil)
+                    Button("Edit desktop places", systemImage: "mappin.and.ellipse") { showingDesktopPlaces = true }
                         .disabled(operation != nil)
                     ForEach(catalog.books, id: \.id) { part in
                         ForEach(part.files, id: \.path) { asset in
@@ -159,6 +162,9 @@ struct DesktopKitView: View {
         }
         .sheet(isPresented: $showingDesktopNotes) {
             if let kit { DesktopNotesEditor(kit: kit) }
+        }
+        .sheet(isPresented: $showingDesktopPlaces) {
+            if let kit { DesktopPlacesEditor(kit: kit, phoneHome: household.snapshot.home) }
         }
     }
 

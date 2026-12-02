@@ -63,51 +63,95 @@ enum DesktopHouseholdFiles {
                   decoded.unicodeScalars.count <= maxNotes else { throw FileError.invalidNotes }
             result.notes = decoded
         }
-        if let places {
-            guard places.count <= maxPlacesBytes else { throw FileError.invalidPlaces }
-            let decoded: Places
-            do {
-                decoded = try JSONDecoder().decode(Places.self, from: removingBOM(places))
-            } catch {
-                throw FileError.invalidPlaces
-            }
+        if let places { result = try applying(decodePlaces(places), to: result) }
+        return result
+    }
 
-            if decoded.hasHome {
-                result.home = try decoded.home.map { home in
-                    let label = home.label ?? ""
-                    guard label.unicodeScalars.count <= 200,
-                          home.zoom.map({ (0...22).contains($0) }) != false else {
-                        throw FileError.invalidPlaces
-                    }
-                    let name = label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Home" : label
-                    let sameLocation = snapshot.home?.latitude == home.lat && snapshot.home?.longitude == home.lon
-                    let zoom = home.zoom ?? (sameLocation ? snapshot.home?.desktopHomeZoom : nil)
-                    let place = HouseholdPlace(
-                        id: snapshot.home?.id ?? stableID("home"), name: name,
-                        note: sameLocation ? snapshot.home?.note ?? "" : "",
-                        latitude: home.lat, longitude: home.lon,
-                        desktopHomeZoom: zoom == defaultHomeZoom ? nil : zoom
-                    )
-                    guard place.isValid else { throw FileError.invalidPlaces }
-                    return place
+    static func sharedPlaces(_ bytes: Data) throws -> HouseholdSnapshot {
+        let decoded = try decodePlaces(bytes)
+        guard decoded.hasHome, decoded.pins != nil else { throw FileError.invalidPlaces }
+        return try applying(decoded, to: HouseholdSnapshot())
+    }
+
+    private static func decodePlaces(_ bytes: Data) throws -> Places {
+        guard bytes.count <= maxPlacesBytes else { throw FileError.invalidPlaces }
+        do {
+            return try JSONDecoder().decode(Places.self, from: removingBOM(bytes))
+        } catch {
+            throw FileError.invalidPlaces
+        }
+    }
+
+    private static func applying(_ decoded: Places, to snapshot: HouseholdSnapshot) throws -> HouseholdSnapshot {
+        var result = snapshot
+        if decoded.hasHome {
+            result.home = try decoded.home.map { home in
+                let label = home.label ?? ""
+                guard label.unicodeScalars.count <= 200,
+                      home.zoom.map({ (0...22).contains($0) }) != false else {
+                    throw FileError.invalidPlaces
                 }
+                let name = label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Home" : label
+                let sameLocation = snapshot.home?.latitude == home.lat && snapshot.home?.longitude == home.lon
+                let zoom = home.zoom ?? (sameLocation ? snapshot.home?.desktopHomeZoom : nil)
+                let place = HouseholdPlace(
+                    id: snapshot.home?.id ?? stableID("home"), name: name,
+                    note: sameLocation ? snapshot.home?.note ?? "" : "",
+                    latitude: home.lat, longitude: home.lon,
+                    desktopHomeZoom: zoom == defaultHomeZoom ? nil : zoom
+                )
+                guard place.isValid else { throw FileError.invalidPlaces }
+                return place
             }
-            if let pins = decoded.pins {
-                guard pins.count <= maxPins else { throw FileError.invalidPlaces }
-                var encountered: Set<UUID> = []
-                result.pins = try pins.map { pin in
-                    guard validDesktopID(pin.id) else { throw FileError.invalidPlaces }
-                    let id = pinUUID(pin.id)
-                    let place = HouseholdPlace(
-                        id: id, name: pin.name, note: pin.note ?? "", latitude: pin.lat, longitude: pin.lon,
-                        desktopPinID: pin.id == id.uuidString.lowercased() ? nil : pin.id
-                    )
-                    guard validPin(place), encountered.insert(id).inserted else { throw FileError.invalidPlaces }
-                    return place
-                }
+        }
+        if let pins = decoded.pins {
+            guard pins.count <= maxPins else { throw FileError.invalidPlaces }
+            var encountered: Set<UUID> = []
+            result.pins = try pins.map { pin in
+                guard validDesktopID(pin.id) else { throw FileError.invalidPlaces }
+                let id = pinUUID(pin.id)
+                let place = HouseholdPlace(
+                    id: id, name: pin.name, note: pin.note ?? "", latitude: pin.lat, longitude: pin.lon,
+                    desktopPinID: pin.id == id.uuidString.lowercased() ? nil : pin.id
+                )
+                guard validPin(place), encountered.insert(id).inserted else { throw FileError.invalidPlaces }
+                return place
             }
         }
         return result
+    }
+
+    static func pinEditBody(_ pin: HouseholdPlace) throws -> Data {
+        guard validPin(pin) else { throw FileError.invalidPlaces }
+        return try JSONEncoder().encode(PinEdit(name: pin.name, note: pin.note, lat: pin.latitude, lon: pin.longitude))
+    }
+
+    static func homeEditBody(_ home: HouseholdPlace) throws -> Data {
+        guard home.isValid, home.name.unicodeScalars.count <= 200,
+              home.desktopHomeZoom.map({ (0...22).contains($0) }) != false else { throw FileError.invalidPlaces }
+        return try JSONEncoder().encode(Home(lat: home.latitude, lon: home.longitude, label: home.name,
+                                             zoom: home.desktopHomeZoom ?? defaultHomeZoom))
+    }
+
+    static func representsSameHome(_ left: HouseholdPlace?, _ right: HouseholdPlace?) -> Bool {
+        guard let left, let right else { return left == nil && right == nil }
+        return left.name.utf8.elementsEqual(right.name.utf8) && left.latitude == right.latitude &&
+            left.longitude == right.longitude &&
+            (left.desktopHomeZoom ?? defaultHomeZoom) == (right.desktopHomeZoom ?? defaultHomeZoom)
+    }
+
+    static func representsSamePin(_ left: HouseholdPlace?, _ right: HouseholdPlace?) -> Bool {
+        guard let left, let right else { return left == nil && right == nil }
+        return desktopID(for: left) == desktopID(for: right) && left.latitude == right.latitude &&
+            left.longitude == right.longitude && left.name.utf8.elementsEqual(right.name.utf8) &&
+            left.note.utf8.elementsEqual(right.note.utf8)
+    }
+
+    private struct PinEdit: Encodable {
+        let name: String
+        let note: String
+        let lat: Double
+        let lon: Double
     }
 
     static func encodeNotes(_ snapshot: HouseholdSnapshot) throws -> Data {
@@ -152,7 +196,7 @@ enum DesktopHouseholdFiles {
         UUID(uuidString: id) ?? stableID("pin:" + id)
     }
 
-    private static func desktopID(for pin: HouseholdPlace) -> String {
+    static func desktopID(for pin: HouseholdPlace) -> String {
         guard let id = pin.desktopPinID, validDesktopID(id), pinUUID(id) == pin.id else {
             return pin.id.uuidString.lowercased()
         }
