@@ -88,6 +88,82 @@ final class OfflineModelStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: installed.path))
     }
 
+    @MainActor
+    func testRepairInvalidatesReceiptBeforeInstallingVerifiedReplacement() async throws {
+        let (files, payload) = fixture()
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        let installed = try await installCorruptModelWithMatchingReceipt(files, payload: payload)
+        try files.prepare()
+        try payload.write(to: files.partial.file)
+
+        let store = OfflineModelStore(directory: files.directory, artifact: files.artifact)
+        XCTAssertEqual(store.installedURL, installed)
+        XCTAssertTrue(store.canRepairInstalledModel)
+        try store.repairInstalledModel()
+        XCTAssertNil(store.installedURL)
+        XCTAssertFalse(store.canRepairInstalledModel)
+        XCTAssertThrowsError(try store.repairInstalledModel())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: installed.path))
+
+        let reopened = OfflineModelStore(directory: files.directory, artifact: files.artifact)
+        XCTAssertNil(reopened.installedURL, "A relaunch must not expose the damaged model.")
+        XCTAssertEqual(reopened.status, .paused)
+
+        try await waitForRepair(store)
+        XCTAssertEqual(store.status, .installed)
+        XCTAssertEqual(store.installedURL, installed)
+        XCTAssertEqual(try Data(contentsOf: installed), payload)
+        try files.verifyInstalled(checksums: true)
+    }
+
+    @MainActor
+    func testRepairRejectsBadReplacementAndMissingInstallation() async throws {
+        let (files, payload) = fixture()
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        let empty = OfflineModelStore(directory: files.directory, artifact: files.artifact)
+        XCTAssertFalse(empty.canRepairInstalledModel)
+        XCTAssertThrowsError(try empty.repairInstalledModel())
+        XCTAssertEqual(empty.status, .available)
+
+        _ = try await installCorruptModelWithMatchingReceipt(files, payload: payload)
+        try files.prepare()
+        try Data(repeating: 0, count: payload.count).write(to: files.partial.file)
+        let store = OfflineModelStore(directory: files.directory, artifact: files.artifact)
+        try store.repairInstalledModel()
+        try await waitForRepair(store)
+
+        guard case .failed = store.status else { return XCTFail("The replacement must pass checksum verification.") }
+        XCTAssertNil(store.installedURL)
+        XCTAssertFalse(store.hasPartialDownload)
+        let reopened = OfflineModelStore(directory: files.directory, artifact: files.artifact)
+        XCTAssertNil(reopened.installedURL)
+        XCTAssertEqual(reopened.status, .available)
+    }
+
+    private func installCorruptModelWithMatchingReceipt(_ files: OfflineModelFiles, payload: Data) async throws -> URL {
+        try files.prepare()
+        try payload.write(to: files.partial.file)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: files.partial.file.path)
+        let installed = try await files.install(cellular: false) { _ in }
+        try Data(repeating: 0, count: payload.count).write(to: installed)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: installed.path)
+        return installed
+    }
+
+    @MainActor
+    private func waitForRepair(_ store: OfflineModelStore) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        while clock.now < deadline {
+            switch store.status {
+            case .installed, .failed: return
+            default: try await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        XCTFail("The model repair did not finish.")
+    }
+
     private func fixture() -> (OfflineModelFiles, Data) {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let payload = Data("Synthetic fixture model".utf8)
