@@ -27,6 +27,9 @@ final class HomeRouteQuestionTests: XCTestCase {
 
         let drive = try XCTUnwrap(HomeRouteQuestion.parse("  DRIVE from home to Café  Azul. "))
         XCTAssertEqual(drive.mode, .driving)
+        let reverse = try XCTUnwrap(HomeRouteQuestion.parse("Directions to the library from school"))
+        XCTAssertEqual(reverse.origin, "school")
+        XCTAssertEqual(reverse.rawDestination, "the library")
         XCTAssertEqual(drive.matchingPins(in: ["Cafe Azul", "CAFÉ AZUL"]), [0, 1])
         XCTAssertTrue(drive.matchingPins(in: ["Azul"]).isEmpty)
     }

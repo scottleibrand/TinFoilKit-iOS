@@ -33,6 +33,8 @@ Stage the release files in `Washington DC Regional Fixture` in the dedicated sim
 
 For the Ask UI checks, import that bundle in Map on a dedicated simulator. Run `TinfoilKitUITests/LibraryAndMapsTests/testAskRoutesBetweenTwoInstalledPlaces` and `testAskShowsAnInstalledPlaceOnMap` with `TEST_RUNNER_TFK_TEST_ASK_WASHINGTON_REGION=1`.
 
+The same fixture supports `testAskUsesValidatedModelRouteWithInstalledPlaces` and `testAskUsesValidatedModelServiceAtAnExplicitOrigin`. These UI tests supply a model response and exercise validation, place resolution, and routing inside the app. Test actual model interpretation on a supported iPhone using the same wording.
+
 ## Edition files
 
 The app downloads 322,291,347 bytes before temporary installation space. The manifest SHA-256 is `5ed76a8e1b7710f7b3d9638022901d44aaa8ecb2b44bf2af155b1e85e2031d07`. The place index has 630,249 entries. The routing graph has 14 Valhalla tiles. [Data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-washington-dc-2026-11-30)

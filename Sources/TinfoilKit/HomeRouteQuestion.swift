@@ -3,6 +3,7 @@ import Foundation
 enum OfflineAskIntent: Equatable, Sendable {
     case reference
     case service(NearbyServiceQuestion, routeMode: HomeRouteQuestion.Mode?)
+    case serviceAt(NearbyServiceQuestion, origin: String?, routeMode: HomeRouteQuestion.Mode?)
     case destination(HomeRouteQuestion)
     case place(HomeRouteQuestion)
 
@@ -22,7 +23,7 @@ enum OfflineAskIntent: Equatable, Sendable {
         switch self {
         case .reference: true
         case let .destination(route): route.allowsLibraryFallback
-        case .service, .place: false
+        case .service, .serviceAt, .place: false
         }
     }
 }
@@ -57,6 +58,13 @@ struct HomeRouteQuestion: Equatable, Sendable {
                 let origin = String(raw[..<separator.lowerBound])
                 guard !normalize(origin).isEmpty else { return nil }
                 return endpoint(String(raw[separator.upperBound...]), mode: prefix.mode,
+                                origin: homeNames.contains(normalize(origin)) ? nil : origin,
+                                allowsLibraryFallback: prefix.allowsLibraryFallback)
+            }
+            if let separator = raw.range(of: " from ", options: [.backwards, .caseInsensitive]) {
+                let origin = String(raw[separator.upperBound...])
+                guard !normalize(origin).isEmpty else { return nil }
+                return endpoint(String(raw[..<separator.lowerBound]), mode: prefix.mode,
                                 origin: homeNames.contains(normalize(origin)) ? nil : origin,
                                 allowsLibraryFallback: prefix.allowsLibraryFallback)
             }
