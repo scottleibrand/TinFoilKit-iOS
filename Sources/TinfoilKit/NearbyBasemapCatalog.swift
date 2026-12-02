@@ -20,7 +20,10 @@ struct NearbyBasemapCatalog {
                 bounds: .init(west: -122.965, south: 45.334, east: -122.362, north: 45.675)),
         edition("seattle-portland-2026-11-29", title: "Seattle–Portland corridor", bytes: 264_473_142,
                 digest: "bb7efbef9ee14cef7c9838e787b6e6f2787221d51a04a6927de30d201e36bf22",
-                bounds: .init(west: -123.22, south: 45.30, east: -121.90, north: 47.90))
+                bounds: .init(west: -123.22, south: 45.30, east: -121.90, north: 47.90)),
+        edition("washington-dc-2026-11-30", title: "Washington, DC area", bytes: 60_965_799,
+                digest: "1fd925b06ea4f2ae11481d241bb867c00d3beba2c830e13d49eef09b6751f33b",
+                bounds: .init(west: -77.28, south: 38.72, east: -76.83, north: 39.07))
     ].compactMap { $0 }
 
     private let maps: MapStorage

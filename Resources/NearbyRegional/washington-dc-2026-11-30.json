@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-washington-dc-2026-11-30/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -76.83,
+        "north": 39.07,
+        "south": 38.72,
+        "west": -77.28
+      },
+      "byteCount": 60965799,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "1fd925b06ea4f2ae11481d241bb867c00d3beba2c830e13d49eef09b6751f33b",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-washington-dc-2026-11-30/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 132382720,
+      "filename": "places.sqlite",
+      "sha256": "c8fa4098e3119ee2de725be8ad7320fc072ea15d01a1807d6a34f8487bb46cfb",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-washington-dc-2026-11-30/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 128942828,
+      "filename": "routing.tfkroute",
+      "sha256": "dc8e906c9d7ba4967e56fb352fd20cb6ab7a61775ed52364c28e5bbb65cfbc90",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-washington-dc-2026-11-30/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -76.83,
+    "north": 39.07,
+    "south": 38.72,
+    "west": -77.28
+  },
+  "dataVersion": "2026-11-30T21:26:17Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "Washington, DC area",
+  "schemaVersion": 2,
+  "source": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-washington-dc-2026-11-30/source.osm.pbf",
+  "sourceSHA256": "bede5e5a8602dc5adde589671dcd0cb46a888c1183ae28800c0ca9b4662f9809"
+}

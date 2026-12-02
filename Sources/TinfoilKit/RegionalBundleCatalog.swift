@@ -63,6 +63,11 @@ enum RegionalBundleCatalog {
             id: "seattle-portland-2026-11-29", region: "Seattle–Portland corridor", edition: "2026-11-29T21:21:19Z",
             byteCount: 1_156_269_356, sha256: "e96a25e1f4d38c8dab6d1e6496dda902cdbd4419f2dca624fadafaa570e326aa",
             bounds: .init(west: -123.22, south: 45.30, east: -121.90, north: 47.90)
+        ),
+        published(
+            id: "washington-dc-2026-11-30", region: "Washington, DC area", edition: "2026-11-30T21:26:17Z",
+            byteCount: 322_291_347, sha256: "5ed76a8e1b7710f7b3d9638022901d44aaa8ecb2b44bf2af155b1e85e2031d07",
+            bounds: .init(west: -77.28, south: 38.72, east: -76.83, north: 39.07)
         )
     ].compactMap { $0 }
 
