@@ -26,7 +26,10 @@ struct NearbyBasemapCatalog {
                 bounds: .init(west: -77.28, south: 38.72, east: -76.83, north: 39.07)),
         edition("new-york-city-2026-12-02", title: "New York City area", bytes: 113_019_784,
                 digest: "493b49225c26039f4038ba52ac629d54aac6ee8e1a88a5c820f3493acac95edc",
-                bounds: .init(west: -74.36, south: 40.4799999, east: -73.67, north: 40.96))
+                bounds: .init(west: -74.36, south: 40.4799999, east: -73.67, north: 40.96)),
+        edition("san-francisco-bay-area-2026-12-02", title: "San Francisco Bay Area", bytes: 171_190_471,
+                digest: "73e46c18c197634e2ef8dc3557784ba07ba3bcc70fbb34cf1a5e1d56046e25fa",
+                bounds: .init(west: -123.050001, south: 37.149999, east: -121.649999, north: 38.350001))
     ].compactMap { $0 }
 
     private let maps: MapStorage

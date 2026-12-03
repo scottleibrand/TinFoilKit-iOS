@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-san-francisco-bay-area-2026-12-02/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -121.649999,
+        "north": 38.350001,
+        "south": 37.149999,
+        "west": -123.050001
+      },
+      "byteCount": 171190471,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "73e46c18c197634e2ef8dc3557784ba07ba3bcc70fbb34cf1a5e1d56046e25fa",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-san-francisco-bay-area-2026-12-02/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 209207296,
+      "filename": "places.sqlite",
+      "sha256": "c17824728ee157ff527ebd019e8c47837ae3ff033ddd4dc18a5d2b957a360e9d",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-san-francisco-bay-area-2026-12-02/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 303207162,
+      "filename": "routing.tfkroute",
+      "sha256": "4b05b1d3f4bc654b0e924ac40160380affd865c85a1e5d5e40813bb18ae82c27",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-san-francisco-bay-area-2026-12-02/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -121.65,
+    "north": 38.35,
+    "south": 37.15,
+    "west": -123.05
+  },
+  "dataVersion": "2026-12-01T20:58:13Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "San Francisco Bay Area",
+  "schemaVersion": 2,
+  "source": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-san-francisco-bay-area-2026-12-02/source.osm.pbf",
+  "sourceSHA256": "7953049fca967d0fe4a4a52e5377a1e70b31070bbfc557564fa43544132b990c"
+}
