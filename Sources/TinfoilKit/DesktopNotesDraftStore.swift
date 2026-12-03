@@ -9,24 +9,53 @@ struct DesktopNotesDraftStore: Sendable {
         let text: String
     }
 
-    private static let lock = NSLock()
-    private static let maximumDrafts = 16
-    private static let maximumScannedEntries = 256
-    private static let maximumDraftBytes = 2_004_096
-    private let directory: URL
+    private let files: DesktopDraftFiles<Draft>
 
     init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("DesktopNotesDrafts",
                                                                                  isDirectory: true)) {
-        self.directory = directory
+        files = DesktopDraftFiles(directory: directory)
     }
 
+    func drafts() throws -> [Draft] { try files.drafts() }
+    func load(id: String) throws -> Draft? { try files.load(id: id) }
+    func save(_ draft: Draft) throws { try files.save(draft) }
+    func remove(id: String) throws { try files.remove(id: id) }
+}
+
+extension DesktopNotesDraftStore.Draft: DesktopDraftRecord {
+    static let description = "desktop notes"
+    static let maximumBytes = 2_004_096
+
+    func validate() throws {
+        try DesktopDraftFiles<Self>.validateKitName(kitName)
+        _ = try DesktopKitConnection.SharedNotes(response: JSONEncoder().encode(base))
+        _ = try base.saveBody(text: text)
+    }
+}
+
+protocol DesktopDraftRecord: Codable, Identifiable, Sendable where ID == String {
+    static var description: String { get }
+    static var maximumBytes: Int { get }
+    var kitName: String { get }
+    func validate() throws
+}
+
+private enum DesktopDraftStorage {
+    static let lock = NSLock()
+    static let maximumDrafts = 16
+    static let maximumScannedEntries = 256
+}
+
+struct DesktopDraftFiles<Draft: DesktopDraftRecord>: Sendable {
+    let directory: URL
+
     func drafts() throws -> [Draft] {
-        try Self.lock.withLock {
+        try DesktopDraftStorage.lock.withLock {
             var drafts: [Draft] = []
             for file in try storedFiles() {
                 if let draft = try? read(file, id: file.deletingPathExtension().lastPathComponent) {
                     drafts.append(draft)
-                    if drafts.count == Self.maximumDrafts { break }
+                    if drafts.count == DesktopDraftStorage.maximumDrafts { break }
                 }
             }
             return drafts.sorted { first, second in
@@ -40,7 +69,7 @@ struct DesktopNotesDraftStore: Sendable {
     }
 
     func load(id: String) throws -> Draft? {
-        try Self.lock.withLock {
+        try DesktopDraftStorage.lock.withLock {
             let file = try fileURL(for: id)
             guard try directoryExists() else { return nil }
             return try read(file, id: id)
@@ -48,14 +77,14 @@ struct DesktopNotesDraftStore: Sendable {
     }
 
     func save(_ draft: Draft) throws {
-        try Self.lock.withLock {
+        try DesktopDraftStorage.lock.withLock {
             let destination = try fileURL(for: draft.id)
-            try Self.validate(draft)
+            try draft.validate()
             let bytes = try JSONEncoder().encode(draft)
-            guard bytes.count <= Self.maximumDraftBytes else { throw StoreError.invalidDraft }
+            guard bytes.count <= Draft.maximumBytes else { throw StoreError.invalidDraft }
             if try directoryExists() {
                 if try read(destination, id: draft.id) == nil {
-                    guard try storedFiles().count < Self.maximumDrafts else { throw StoreError.full }
+                    guard try storedFiles().count < DesktopDraftStorage.maximumDrafts else { throw StoreError.full }
                 }
             } else {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -73,7 +102,7 @@ struct DesktopNotesDraftStore: Sendable {
     }
 
     func remove(id: String) throws {
-        try Self.lock.withLock {
+        try DesktopDraftStorage.lock.withLock {
             let file = try fileURL(for: id)
             guard try directoryExists(),
                   let attributes = try attributes(of: file) else { return }
@@ -96,12 +125,12 @@ struct DesktopNotesDraftStore: Sendable {
         var attributes = stat()
         guard fstat(descriptor, &attributes) == 0,
               attributes.st_mode & S_IFMT == S_IFREG,
-              (1...Int64(Self.maximumDraftBytes)).contains(attributes.st_size),
-              let data = try handle.read(upToCount: Self.maximumDraftBytes + 1),
+              (1...Int64(Draft.maximumBytes)).contains(attributes.st_size),
+              let data = try handle.read(upToCount: Draft.maximumBytes + 1),
               data.count == attributes.st_size,
               let draft = try? JSONDecoder().decode(Draft.self, from: data),
               draft.id == id else { throw StoreError.invalidDraft }
-        try Self.validate(draft)
+        try draft.validate()
         return draft
     }
 
@@ -112,7 +141,7 @@ struct DesktopNotesDraftStore: Sendable {
         else { throw StoreError.invalidStorage }
         var files: [URL] = []
         for (index, entry) in entries.enumerated() {
-            guard index < Self.maximumScannedEntries else { throw StoreError.invalidStorage }
+            guard index < DesktopDraftStorage.maximumScannedEntries else { throw StoreError.invalidStorage }
             guard let file = entry as? URL, file.pathExtension == "json",
                   Self.validID(file.deletingPathExtension().lastPathComponent) else { continue }
             files.append(file)
@@ -140,25 +169,24 @@ struct DesktopNotesDraftStore: Sendable {
         return directory.appendingPathComponent(id).appendingPathExtension("json")
     }
 
-    private static func validID(_ id: String) -> Bool {
+    static func validID(_ id: String) -> Bool {
         id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    private static func validate(_ draft: Draft) throws {
-        let name = draft.kitName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, draft.kitName.utf8.count <= 240 else { throw StoreError.invalidDraft }
-        _ = try DesktopKitConnection.SharedNotes(response: JSONEncoder().encode(draft.base))
-        _ = try draft.base.saveBody(text: draft.text)
+    static func validateKitName(_ name: String) throws {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.utf8.count <= 240 else {
+            throw StoreError.invalidDraft
+        }
     }
 
-    private enum StoreError: LocalizedError {
+    enum StoreError: LocalizedError {
         case invalidDraft, invalidStorage, full
 
         var errorDescription: String? {
             switch self {
-            case .invalidDraft: "The desktop notes draft could not be verified."
-            case .invalidStorage: "The saved desktop notes drafts could not be read."
-            case .full: "Remove an existing desktop notes draft before saving one for another kit."
+            case .invalidDraft: "The \(Draft.description) draft could not be verified."
+            case .invalidStorage: "The saved \(Draft.description) drafts could not be read."
+            case .full: "Remove an existing \(Draft.description) draft before saving another."
             }
         }
     }

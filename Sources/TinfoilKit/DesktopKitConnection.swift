@@ -89,13 +89,13 @@ final class DesktopKitConnection: Sendable {
     private let endpoint: URL
     private let key: String
     private let session: URLSession
-    let notesDraftID: String
+    let draftIdentity: String
 
     private init(endpoint: URL, key: String, session: URLSession, pin: Data) {
         self.endpoint = endpoint
         self.key = key
         self.session = session
-        notesDraftID = pin.map { String(format: "%02x", $0) }.joined()
+        draftIdentity = pin.map { String(format: "%02x", $0) }.joined()
     }
 
     deinit {

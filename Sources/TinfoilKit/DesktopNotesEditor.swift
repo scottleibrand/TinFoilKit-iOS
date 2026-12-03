@@ -149,7 +149,7 @@ struct DesktopNotesEditor: View {
     }
 
     private func save() async {
-        guard let kit, kit.notesDraftID == draftID, let base, hasDraft, conflict == nil,
+        guard let kit, kit.draftIdentity == draftID, let base, hasDraft, conflict == nil,
               !loading, !saving, flushDraft() else { return }
         editing = false
         issue = nil
