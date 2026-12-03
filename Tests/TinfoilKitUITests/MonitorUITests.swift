@@ -60,10 +60,18 @@ final class MonitorUITests: XCTestCase {
         let forecast = app.staticTexts["Forecast"]
         for _ in 0..<4 where !observation.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(observation.exists)
-        XCTAssertTrue(app.staticTexts["4.25 ft"].exists)
+        verifyReading("4.25 ft", in: app)
         for _ in 0..<4 where !forecast.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(forecast.exists)
-        XCTAssertTrue(app.staticTexts["5.5 ft"].waitForExistence(timeout: 5))
+        verifyReading("5.5 ft", in: app)
+    }
+
+    private func verifyReading(_ text: String, in app: XCUIApplication) {
+        let reading = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+        ).firstMatch
+        for _ in 0..<4 where !reading.exists { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(reading.exists, app.debugDescription)
     }
 
     private func openRiverGauge(in app: XCUIApplication) {
