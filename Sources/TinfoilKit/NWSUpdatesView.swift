@@ -3,6 +3,7 @@ import SwiftUI
 struct NWSUpdatesView: View {
     @ObservedObject var store: NWSAlertStore
     @ObservedObject var roads: WSDOTClosureStore
+    @ObservedObject var household: HouseholdStore
     @State private var showingRoadClosures = false
     @State private var checking = false
 
@@ -38,6 +39,7 @@ struct NWSUpdatesView: View {
                         RegionalMonitorTimeline(entries: status.entries, now: context.date)
                     }
                     NWSForecastSection(store: store, date: context.date)
+                    NWPSRiverSection(store: store.rivers, home: household.snapshot.home)
                     Section {
                         Link("National Weather Service · weather.gov", destination: Self.sourceURL)
                     } footer: {
@@ -117,6 +119,9 @@ struct NWSUpdatesView: View {
         if area == "WA" { await roads.refresh() }
         if !Task.isCancelled, store.area == area {
             await store.refreshForecasts()
+        }
+        if !Task.isCancelled, store.area == area {
+            await store.rivers.refresh(force: true)
         }
     }
 }
