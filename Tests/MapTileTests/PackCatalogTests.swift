@@ -100,6 +100,29 @@ final class PackCatalogTests: XCTestCase {
     }
 
     @MainActor
+    func testHouseholdWeatherBookOpensAndFindsThePublishedCountyRecord() async throws {
+        let installed = try await InstalledLibrary.standard.archives()
+        guard installed.contains(where: { $0.pack?.id == "nws-weather-safety" }) else {
+            throw XCTSkip("Install the published Weather Safety book in the dedicated simulator.")
+        }
+        let prepared = await HouseholdWeatherGuestBook.prepare()
+        let book = try XCTUnwrap(prepared)
+        let home = try XCTUnwrap(book.response(for: "book=index.html"))
+        XCTAssertTrue(String(decoding: home, as: UTF8.self).contains("?book=radio-index.html"))
+        let search = try XCTUnwrap(book.response(for: "book-search=KHB60+053033"))
+        let results = String(decoding: search, as: UTF8.self)
+        XCTAssertTrue(results.contains("?book=radio-wa-53033.html"))
+        let county = try XCTUnwrap(book.response(for: "book=radio-wa-53033.html"))
+        let html = String(decoding: county, as: UTF8.self)
+        XCTAssertTrue(html.contains("KHB60"))
+        XCTAssertTrue(html.contains("162.550"))
+        XCTAssertTrue(html.contains("053033"))
+        XCTAssertTrue(html.contains("https://www.weather.gov/dsb/county_coverage?State=WA"))
+        XCTAssertFalse(html.contains("<script"))
+        XCTAssertNil(book.response(for: "book=../index.html"))
+    }
+
+    @MainActor
     func testWebReaderReadsExactRangesFromTheUncompressedStarter() async throws {
         let entry = try XCTUnwrap(PackCatalog.entries.first { $0.pack.id == "tinfoil-kit-offline-starter" })
         guard let file = PackCatalog.bundledCopy(for: entry.pack) else {

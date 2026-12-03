@@ -112,6 +112,36 @@ struct HouseholdShareDirections: Sendable {
     let steps: [String]
 }
 
+struct HouseholdShareBook: Sendable {
+    let title: String
+    let render: @Sendable (String) -> Data?
+    let search: @Sendable (String) -> Data
+
+    func response(for query: Substring) -> Data? {
+        let fields = query.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard fields.count == 2, !fields[1].contains("&") else { return nil }
+        switch fields[0] {
+        case "book":
+            let path = fields[1]
+            guard path.utf8.count <= 96, path.hasSuffix(".html"), !path.dropLast(5).isEmpty,
+                  path.dropLast(5).utf8.allSatisfy({
+                      (97...122).contains($0) || (48...57).contains($0) || $0 == 45
+                  })
+            else { return nil }
+            return render(String(path))
+        case "book-search":
+            guard fields[1].utf8.count <= 1_440,
+                  let decoded = fields[1].replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
+                  decoded.utf8.count <= 480,
+                  decoded.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control })
+            else { return nil }
+            return search(decoded.trimmingCharacters(in: .whitespacesAndNewlines))
+        default:
+            return nil
+        }
+    }
+}
+
 struct HouseholdSharePage: Sendable {
     static let basePolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
     // Keep the browser's same-origin POST origin so the server can validate it.
@@ -126,7 +156,7 @@ struct HouseholdSharePage: Sendable {
     init(snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference] = [],
          directions: [HouseholdShareDirections] = [],
          acceptsNotes: Bool = false, acceptsPins: Bool = false, familyForm: HouseholdFamilyEditForm? = nil,
-         offersHostAnswers: Bool = false) {
+         offersHostAnswers: Bool = false, bookTitle: String? = nil) {
         self.acceptsNotes = acceptsNotes
         self.acceptsPins = acceptsPins
         let sharedPlaces = [snapshot.home].compactMap { $0 } + snapshot.pins
@@ -146,6 +176,9 @@ struct HouseholdSharePage: Sendable {
         }
         for reference in publicReferences {
             content += Self.publicReference(reference)
+        }
+        if let bookTitle {
+            content += "<p><a href=\"?book=index.html\">Read \(Self.escape(bookTitle))</a></p>"
         }
         let nonce = UUID().uuidString
         let submissions = acceptsNotes || acceptsPins
@@ -457,6 +490,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     private let page: HouseholdSharePage
     private let familyEditing: FamilyEditing?
     private let hostAnswer: HouseholdHostAnswer?
+    private let book: HouseholdShareBook?
     private let lifetime: TimeInterval
     private let deadline: ContinuousClock.Instant
     private var connections: [UUID: NWConnection] = [:]
@@ -467,12 +501,13 @@ final class HouseholdShareServer: @unchecked Sendable {
     private var nextAnswerTime: ContinuousClock.Instant?
 
     init(address: HouseholdShareAddress, page: HouseholdSharePage, lifetime: TimeInterval = defaultLifetime,
-         familyEditing: FamilyEditing? = nil, hostAnswer: HouseholdHostAnswer? = nil,
+         familyEditing: FamilyEditing? = nil, hostAnswer: HouseholdHostAnswer? = nil, book: HouseholdShareBook? = nil,
          event: @escaping @Sendable (Event) -> Void) throws {
         self.address = address
         self.page = page
         self.familyEditing = familyEditing
         self.hostAnswer = hostAnswer
+        self.book = book
         self.event = event
         self.lifetime = lifetime
         self.deadline = ContinuousClock.now + .seconds(lifetime)
@@ -644,6 +679,11 @@ final class HouseholdShareServer: @unchecked Sendable {
                 send(connection, id: id, data: response(
                     status: "200 OK", type: "application/gpx+xml", body: waypoints,
                     headOnly: request[0] == "HEAD", attachment: "household-waypoints.gpx"
+                ))
+            } else if (method == "GET" || method == "HEAD"), let bookPage = book?.response(for: target[1]) {
+                send(connection, id: id, data: response(
+                    status: "200 OK", type: "text/html; charset=utf-8", body: bookPage, headOnly: method == "HEAD",
+                    contentSecurityPolicy: HouseholdSharePage.basePolicy + "; form-action 'self'"
                 ))
             } else {
                 send(connection, id: id, text: "Not found", status: "404 Not Found")
