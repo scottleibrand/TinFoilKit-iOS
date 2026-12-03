@@ -9,9 +9,11 @@ struct RegionalBundleDownloadView: View {
     @State private var cellular = false
     @State private var inputError: String?
     @State private var confirmingDiscard = false
+    private let mapCenter: MapRoute.Point?
 
-    init(initialSelection: RegionalBundleCatalog.Entry? = nil) {
+    init(initialSelection: RegionalBundleCatalog.Entry? = nil, mapCenter: MapRoute.Point? = nil) {
         _selection = State(initialValue: initialSelection)
+        self.mapCenter = mapCenter
     }
 
     var body: some View {
@@ -111,24 +113,24 @@ struct RegionalBundleDownloadView: View {
         } else {
             let entries = RegionalBundleCatalog.entries
             if !entries.isEmpty {
-                Section {
-                    ForEach(entries) { entry in
-                        Button {
-                            selection = entry
-                            inputError = nil
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(entry.region)
-                                Text(entry.byteCount.formatted(.byteCount(style: .file)))
-                                    .foregroundStyle(.secondary)
-                                    .font(.subheadline)
-                            }
-                        }
-                        .accessibilityIdentifier("regional-catalog-\(entry.id)")
+                let coveringCenter = RegionalBundleCatalog.covering(mapCenter, in: entries)
+                let coveredIDs = Set(coveringCenter.map(\.id))
+                if !coveringCenter.isEmpty {
+                    Section("Covers map center") {
+                        regionButtons(coveringCenter)
                     }
+                    .disabled(region.isRunning)
+                }
+                Section {
+                    regionButtons(entries.filter { !coveredIDs.contains($0.id) })
                 } header: {
-                    Text("Named regions")
+                    if coveredIDs.count < entries.count {
+                        Text(coveringCenter.isEmpty ? "Named regions" : "Other regions")
+                    }
                 } footer: {
+                    if mapCenter != nil && coveringCenter.isEmpty {
+                        Text("No named bundle covers the center of this map.")
+                    }
                     Text("These bundles include a basemap, address and service search, and walking and driving data.")
                 }
                 .disabled(region.isRunning)
@@ -147,6 +149,23 @@ struct RegionalBundleDownloadView: View {
                 Text("Use an HTTPS link and a SHA-256 you received from a trusted source.")
             }
             .disabled(region.isRunning)
+        }
+    }
+
+    private func regionButtons(_ entries: [RegionalBundleCatalog.Entry]) -> some View {
+        ForEach(entries) { entry in
+            Button {
+                selection = entry
+                inputError = nil
+            } label: {
+                VStack(alignment: .leading) {
+                    Text(entry.region)
+                    Text(entry.byteCount.formatted(.byteCount(style: .file)))
+                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                }
+            }
+            .accessibilityIdentifier("regional-catalog-\(entry.id)")
         }
     }
 

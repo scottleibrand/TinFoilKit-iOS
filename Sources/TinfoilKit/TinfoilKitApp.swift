@@ -224,7 +224,7 @@ private struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showingSetup) {
-            OfflineSetupView(packs: packs)
+            OfflineSetupView(packs: packs, home: household.snapshot.home)
         }
         .safeAreaInset(edge: .bottom) {
             if let importTask {

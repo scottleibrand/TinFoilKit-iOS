@@ -54,6 +54,20 @@ final class RegionalBundleCatalogTests: XCTestCase {
         XCTAssertFalse(wrong.matches(manifest))
     }
 
+    func testMapCenterAndHomeMatchOnlyRegionsThatCoverThePoint() throws {
+        let releases = RegionalBundleCatalog.publishedEntries
+        let dc = try XCTUnwrap(releases.first { $0.id == "washington-dc-2026-11-30" })
+        let center = MapRoute.Point(latitude: 38.8977, longitude: -77.0366)
+        let larger = RegionalBundleCatalog.Entry(
+            id: "larger", region: "Larger", edition: "1", byteCount: dc.byteCount + 1,
+            source: dc.source, bounds: dc.bounds
+        )
+        XCTAssertEqual(RegionalBundleCatalog.covering(center, in: [larger] + releases).map(\.id),
+                       [dc.id, larger.id])
+        XCTAssertTrue(RegionalBundleCatalog.covering(nil, in: releases).isEmpty)
+        XCTAssertTrue(RegionalBundleCatalog.covering(.init(latitude: 0, longitude: 0), in: releases).isEmpty)
+    }
+
     #if DEBUG
     func testOnlyLiteralHTTPSLoopbackCanSupplyDebugFixture() throws {
         func fixture(_ url: String, sha256: String? = nil, bytes: String = "700") -> RegionalBundleCatalog.Entry? {

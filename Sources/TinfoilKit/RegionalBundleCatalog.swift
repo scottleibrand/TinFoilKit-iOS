@@ -41,6 +41,11 @@ enum RegionalBundleCatalog {
         }.sorted { ($0.byteCount, $0.id) < ($1.byteCount, $1.id) }
     }
 
+    static func covering(_ point: MapRoute.Point?, in candidates: [Entry] = entries) -> [Entry] {
+        guard let point else { return [] }
+        return covering(point, point, in: candidates)
+    }
+
     static var entries: [Entry] {
         #if DEBUG
         if let fixture = fixtureEntry(arguments: ProcessInfo.processInfo.arguments) { return [fixture] }

@@ -42,7 +42,7 @@ struct OfflineReadinessView: View {
         .navigationTitle("Offline readiness")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingSetup, onDismiss: { Task { await refresh() } }) {
-            OfflineSetupView(packs: packs)
+            OfflineSetupView(packs: packs, home: household.snapshot.home)
         }
         .task { await refresh() }
         .task(id: basemapHomeCheck) { await checkBasemapAtHome(basemapHomeCheck) }
