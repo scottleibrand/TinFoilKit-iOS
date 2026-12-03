@@ -78,6 +78,11 @@ enum RegionalBundleCatalog {
             id: "new-york-city-2026-12-02", region: "New York City area", edition: "2026-12-01T20:58:13Z",
             byteCount: 626_886_261, sha256: "90844cae2d24d3981a5e47e86236128f03310c936ed21e88a911df69486ce5c1",
             bounds: .init(west: -74.359, south: 40.48, east: -73.671, north: 40.96)
+        ),
+        published(
+            id: "san-francisco-bay-area-2026-12-02", region: "San Francisco Bay Area", edition: "2026-12-01T20:58:13Z",
+            byteCount: 683_604_929, sha256: "04abbb7cd9f19b91a337387e376f623e3ba890a26e1375a104641d88c82c6396",
+            bounds: .init(west: -123.05, south: 37.15, east: -121.65, north: 38.35)
         )
     ].compactMap { $0 }
 

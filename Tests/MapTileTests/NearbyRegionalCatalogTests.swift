@@ -11,14 +11,15 @@ final class NearbyRegionalCatalogTests: XCTestCase {
             "places-portland-2026-11-21", "routing-portland-2026-11-21",
             "places-seattle-portland-2026-11-29", "routing-seattle-portland-2026-11-29",
             "places-washington-dc-2026-11-30", "routing-washington-dc-2026-11-30",
-            "places-new-york-city-2026-12-02", "routing-new-york-city-2026-12-02"
+            "places-new-york-city-2026-12-02", "routing-new-york-city-2026-12-02",
+            "places-san-francisco-bay-area-2026-12-02", "routing-san-francisco-bay-area-2026-12-02"
         ])
         XCTAssertEqual(NearbyBasemapCatalog.editions.map(\.pin.id), [
             "basemap-seattle-2026-11-21", "basemap-portland-2026-11-21",
             "basemap-seattle-portland-2026-11-29", "basemap-washington-dc-2026-11-30",
-            "basemap-new-york-city-2026-12-02"
+            "basemap-new-york-city-2026-12-02", "basemap-san-francisco-bay-area-2026-12-02"
         ])
-        for region in ["seattle", "portland", "seattle-portland", "washington-dc", "new-york-city"] {
+        for region in ["seattle", "portland", "seattle-portland", "washington-dc", "new-york-city", "san-francisco-bay-area"] {
             let notice = try XCTUnwrap(Bundle.main.url(forResource: region + "-NOTICE", withExtension: "md",
                                                        subdirectory: "NearbyRegional"))
             let text = try String(contentsOf: notice, encoding: .utf8)
