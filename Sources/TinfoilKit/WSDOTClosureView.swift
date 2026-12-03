@@ -4,7 +4,7 @@ struct WSDOTClosureView: View {
     enum RouteStatus: Sendable {
         case checking
         case unavailable
-        case matched([WSDOTClosure])
+        case matched(WSDOTClosureSnapshot.RouteAdvisories)
     }
 
     @ObservedObject var store: WSDOTClosureStore
@@ -89,23 +89,39 @@ struct WSDOTClosureView: View {
     @ViewBuilder
     private func closureList(_ snapshot: WSDOTClosureSnapshot) -> some View {
         if let route {
-            Section {
-                switch route {
-                case .checking:
+            switch route {
+            case .checking:
+                Section("Route check") {
                     ProgressView("Checking saved closures near the route")
-                case .unavailable:
+                }
+            case .unavailable:
+                Section("Route check") {
                     Text("This route could not be checked within the Puget Sound pilot.").foregroundStyle(.secondary)
-                case let .matched(closures):
-                    if closures.isEmpty {
+                }
+            case let .matched(advisories):
+                if advisories.count == 0 {
+                    Section("Route check") {
                         Text("No saved WSDOT closures matched this route.").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(closures) { WSDOTClosureSummary(closure: $0) }
                     }
                 }
-            } header: {
-                Text("Saved closures near this route")
-            } footer: {
-                Text("Nearby matches are approximate and can include other roads or travel directions.")
+                if !advisories.onRoadAndDirection.isEmpty {
+                    Section {
+                        ForEach(advisories.onRoadAndDirection) { WSDOTClosureSummary(closure: $0) }
+                    } header: {
+                        Text("Possible matches on your road")
+                    } footer: {
+                        Text("The saved report matches the highway, route geometry, and local travel direction. Check WSDOT for the exact closure before driving.")
+                    }
+                }
+                if !advisories.nearby.isEmpty {
+                    Section {
+                        ForEach(advisories.nearby) { WSDOTClosureSummary(closure: $0) }
+                    } header: {
+                        Text("Nearby reports")
+                    } footer: {
+                        Text("These reports can affect other roads or travel directions.")
+                    }
+                }
             }
         } else {
             Section("Saved closures") {

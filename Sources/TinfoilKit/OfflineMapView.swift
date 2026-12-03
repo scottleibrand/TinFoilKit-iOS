@@ -97,12 +97,12 @@ struct OfflineMapView: View {
     }
 
     private var wsdotRouteButtonTitle: String {
-        guard case let .matched(closures)? = wsdotRouteStatus, !closures.isEmpty else {
+        guard case let .matched(advisories)? = wsdotRouteStatus, advisories.count > 0 else {
             return "Route closure advisories"
         }
-        return closures.count == 1
-            ? "1 saved WSDOT closure near this route"
-            : "\(closures.count) saved WSDOT closures near this route"
+        return advisories.count == 1
+            ? "1 saved WSDOT route advisory"
+            : "\(advisories.count) saved WSDOT route advisories"
     }
 
     private var savedPlaces: [HouseholdPlace] {
@@ -844,11 +844,11 @@ struct OfflineMapView: View {
             wsdotRouteResult = nil
             return
         }
-        let points = route.route.points
+        let mapRoute = route.route
+        let mode = route.mode
         let task = Task.detached(priority: .utility) { () -> WSDOTClosureView.RouteStatus in
-            let coordinates = points.map { WSDOTCoordinate(latitude: $0.latitude, longitude: $0.longitude) }
-            guard WSDOTClosureSnapshot.canMatch(route: coordinates) else { return .unavailable }
-            return .matched(snapshot.advisories(near: coordinates))
+            guard let advisories = snapshot.advisories(for: mapRoute, mode: mode) else { return .unavailable }
+            return .matched(advisories)
         }
         let status = await withTaskCancellationHandler {
             await task.value

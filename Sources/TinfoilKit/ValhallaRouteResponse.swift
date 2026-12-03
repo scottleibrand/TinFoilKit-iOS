@@ -16,20 +16,28 @@ enum ValhallaRouteResponse {
               trip.summary.time.isFinite, trip.summary.time >= 0 else { throw RouteError.invalidResponse }
         var points: [MapRoute.Point] = []
         var steps: [MapRoute.Step] = []
+        var roadSections: [MapRoute.RoadSection] = []
         for leg in trip.legs {
             let line = try decodePolyline(leg.shape)
             guard line.count >= 2 else { throw RouteError.invalidResponse }
-            for maneuver in leg.maneuvers {
+            for (index, maneuver) in leg.maneuvers.enumerated() {
                 let meters = maneuver.length * metersPerUnit
-                guard line.indices.contains(maneuver.begin_shape_index),
+                let start = maneuver.beginShapeIndex
+                guard line.indices.contains(start),
                       meters.isFinite, meters >= 0 else { throw RouteError.invalidResponse }
                 steps.append(MapRoute.Step(id: steps.count, instruction: maneuver.instruction,
-                                           start: line[maneuver.begin_shape_index], meters: meters))
+                                           start: line[start], meters: meters))
+                let endLimit = leg.maneuvers.dropFirst(index + 1).first?.beginShapeIndex ?? line.count - 1
+                if let end = maneuver.endShapeIndex, line.indices.contains(end), end > start, end <= endLimit,
+                   !maneuver.roadNames.isEmpty {
+                    roadSections.append(.init(pointIndices: (points.count + start)...(points.count + end),
+                                              names: maneuver.roadNames))
+                }
             }
             points += line
         }
         return MapRoute(points: points, steps: steps, meters: totalMeters, seconds: trip.summary.time,
-                        languageCode: trip.language)
+                        languageCode: trip.language, roadSections: roadSections)
     }
 
     static func decodePolyline(_ shape: String) throws -> [MapRoute.Point] {
@@ -71,8 +79,35 @@ enum ValhallaRouteResponse {
             struct Leg: Decodable {
                 struct Maneuver: Decodable {
                     let instruction: String
-                    let begin_shape_index: Int
+                    let beginShapeIndex: Int
+                    let endShapeIndex: Int?
                     let length: Double
+                    let roadNames: [String]
+
+                    private enum CodingKeys: String, CodingKey {
+                        case instruction, length, type
+                        case beginShapeIndex = "begin_shape_index"
+                        case endShapeIndex = "end_shape_index"
+                        case streetNames = "street_names"
+                    }
+
+                    init(from decoder: Decoder) throws {
+                        let values = try decoder.container(keyedBy: CodingKeys.self)
+                        instruction = try values.decode(String.self, forKey: .instruction)
+                        beginShapeIndex = try values.decode(Int.self, forKey: .beginShapeIndex)
+                        length = try values.decode(Double.self, forKey: .length)
+                        endShapeIndex = try? values.decode(Int.self, forKey: .endShapeIndex)
+                        // Valhalla's street_names apply to the maneuver. Begin names and exit signs
+                        // can describe an intersecting road. Use only ordinary road maneuvers.
+                        switch (try? values.decode(Int.self, forKey: .type)) ?? 0 {
+                        case 1...3, 7...11, 14...16:
+                            let names = (try? values.decode([String].self, forKey: .streetNames)) ?? []
+                            roadNames = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                .filter { !$0.isEmpty }
+                        default:
+                            roadNames = []
+                        }
+                    }
                 }
 
                 let shape: String

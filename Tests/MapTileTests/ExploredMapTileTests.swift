@@ -18,7 +18,58 @@ final class ExploredMapTileTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(route.seconds), 108.693, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(route.points.first).longitude, -122.0004, accuracy: 0.000001)
         XCTAssertEqual(route.steps[1].start.latitude, route.points[2].latitude)
+        XCTAssertTrue(route.roadSections.isEmpty)
         XCTAssertThrowsError(try ValhallaRouteResponse.decodePolyline("?"))
+    }
+
+    func testKeepsNamedRoadSectionsAcrossLegsWithoutTransitions() throws {
+        let response = #"""
+        {"trip":{"status":0,"summary":{"length":2,"time":100},"legs":[
+          {"shape":"_mdryA~_iugF?_XozD??~xFnzD??g^","maneuvers":[
+            {"type":1,"begin_shape_index":0,"end_shape_index":2,"instruction":"Start north.","length":0.5,
+             "street_names":[" I 5 ","Pacific Highway"],"begin_street_names":["Local street"]},
+            {"type":18,"begin_shape_index":2,"end_shape_index":3,"instruction":"Take the ramp.","length":0.2,
+             "street_names":["US 2"]},
+            {"type":37,"begin_shape_index":3,"end_shape_index":5,"instruction":"Merge.","length":0.3,
+             "street_names":["US 2"]}
+          ]},
+          {"shape":"_mdryA~_iugF?_XozD??~xFnzD??g^","maneuvers":[
+            {"type":2,"begin_shape_index":0,"end_shape_index":0,"instruction":"Start.","length":0},
+            {"type":8,"begin_shape_index":1,"end_shape_index":3,"instruction":"Continue.","length":0.5,
+             "street_names":["US 2"]},
+            {"type":4,"begin_shape_index":3,"end_shape_index":3,"instruction":"Arrive.","length":0}
+          ]}
+        ]}}
+        """#
+        let route = try ValhallaRouteResponse.decode(Data(response.utf8))
+        let secondLeg = route.points.count / 2
+        XCTAssertEqual(route.steps.count, 6)
+        XCTAssertEqual(route.roadSections, [
+            .init(pointIndices: 0...2, names: ["I 5", "Pacific Highway"]),
+            .init(pointIndices: (secondLeg + 1)...(secondLeg + 3), names: ["US 2"])
+        ])
+    }
+
+    func testInvalidOptionalRoadMetadataKeepsRouteSteps() throws {
+        let response = #"""
+        {"trip":{"status":0,"summary":{"length":1,"time":90},"legs":[
+          {"shape":"_mdryA~_iugF?_XozD??~xFnzD??g^","maneuvers":[
+            {"type":1,"begin_shape_index":0,"end_shape_index":2,"instruction":"Start.","length":0.25,
+             "street_names":["Overlaps the next maneuver"]},
+            {"type":8,"begin_shape_index":1,"end_shape_index":-1,"instruction":"Continue.","length":0.25,
+             "street_names":["Wrong range"]},
+            {"type":8,"begin_shape_index":2,"end_shape_index":"3","instruction":"Continue.","length":0.25,
+             "street_names":["Wrong type"]},
+            {"type":8,"begin_shape_index":3,"end_shape_index":4,"instruction":"Continue.","length":0.25,
+             "street_names":[1]},
+            {"type":99,"begin_shape_index":4,"end_shape_index":5,"instruction":"Continue.","length":0.25,
+             "street_names":["Unknown maneuver"]}
+          ]}
+        ]}}
+        """#
+        let route = try ValhallaRouteResponse.decode(Data(response.utf8))
+        XCTAssertEqual(route.steps.count, 5)
+        XCTAssertTrue(route.roadSections.isEmpty)
     }
 
     func testKeepsTheLanguageReturnedWithRouteSteps() throws {

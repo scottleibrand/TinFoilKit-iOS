@@ -92,26 +92,116 @@ final class WSDOTClosureSnapshotTests: XCTestCase {
             [point(47.6001, -122.29965), point(47.6001, -122.29)],
             [point(47.2, -122.32), point(48, -122.32)]
         ]
-        for route in routes { XCTAssertEqual(snapshot.advisories(near: route).map(\.id), [1]) }
-        XCTAssertTrue(snapshot.advisories(near: [point(47.6005, -122.33), point(47.6005, -122.31)]).isEmpty)
-        XCTAssertTrue(snapshot.advisories(near: [point(47.59, -122.29), point(47.61, -122.29)]).isEmpty)
-        XCTAssertTrue(snapshot.advisories(near: [point(47.6, -122.33)]).isEmpty)
-        XCTAssertTrue(WSDOTClosureSnapshot.canMatch(route: routes[0]))
-        XCTAssertFalse(WSDOTClosureSnapshot.canMatch(route: [point(35, -110), point(36, -111)]))
+        for points in routes {
+            let advisories = try XCTUnwrap(snapshot.advisories(for: route(points), mode: .driving))
+            XCTAssertEqual(advisories.nearby.map(\.id), [1])
+            XCTAssertTrue(advisories.onRoadAndDirection.isEmpty)
+        }
+        for points in [[point(47.6005, -122.33), point(47.6005, -122.31)],
+                       [point(47.59, -122.29), point(47.61, -122.29)]] {
+            XCTAssertEqual(snapshot.advisories(for: route(points), mode: .driving)?.count, 0)
+        }
+        XCTAssertNil(snapshot.advisories(for: route([point(47.6, -122.33)]), mode: .driving))
+        XCTAssertNil(snapshot.advisories(for: route([point(35, -110), point(36, -111)]), mode: .driving))
         let coarseRoute = (0..<258).map { point($0.isMultiple(of: 2) ? 47.2 : 48, -122.32) }
-        XCTAssertFalse(WSDOTClosureSnapshot.canMatch(route: coarseRoute))
+        XCTAssertNil(snapshot.advisories(for: route(coarseRoute), mode: .driving))
+    }
+
+    func testRoadAndDirectionMatchesRequireAlignedOverlapOnTheSameHighway() throws {
+        let snapshot = try decode([
+            feature(id: 1, direction: "Eastbound", coordinates: [[-122.30, 47.6], [-122.34, 47.6]]),
+            feature(id: 2, direction: "Westbound"),
+            feature(id: 3),
+            feature(id: 4, direction: "Unknown"),
+            feature(id: 5, road: "US 116"),
+            feature(id: 6, coordinates: [[-122.32, 47.59], [-122.32, 47.61]]),
+            feature(id: 7, coordinates: [[-122.34, 47.60025], [-122.30, 47.60025]]),
+            feature(id: 8, coordinates: [[-122.30, 47.6], [-122.29, 47.6]])
+        ])
+        let eastbound = route([point(47.6, -122.33), point(47.6, -122.30)], names: ["WA-116", "Road name"])
+        let east = try XCTUnwrap(snapshot.advisories(for: eastbound, mode: .driving))
+        XCTAssertEqual(east.onRoadAndDirection.map(\.id), [1, 3])
+        XCTAssertEqual(east.nearby.map(\.id), [2, 4, 5, 6, 7, 8])
+        let westbound = route([point(47.6, -122.30), point(47.6, -122.33)], names: ["State Route 116"])
+        let west = try XCTUnwrap(snapshot.advisories(for: westbound, mode: .driving))
+        XCTAssertEqual(west.onRoadAndDirection.map(\.id), [2, 3])
+        let walking = try XCTUnwrap(snapshot.advisories(for: eastbound, mode: .walking))
+        XCTAssertTrue(walking.onRoadAndDirection.isEmpty)
+        XCTAssertEqual(walking.nearby.count, 8)
+    }
+
+    func testRoadNameAppliesOnlyToItsOwnRouteSection() throws {
+        let snapshot = try decode([
+            feature(id: 1, coordinates: [[-122.339, 47.6], [-122.335, 47.6]]),
+            feature(id: 2, coordinates: [[-122.325, 47.6], [-122.32, 47.6]])
+        ])
+        let points = [point(47.6, -122.34), point(47.6, -122.33), point(47.6, -122.30)]
+        let drive = MapRoute(
+            points: points.map { .init(latitude: $0.latitude, longitude: $0.longitude) },
+            steps: [], meters: 3_000, seconds: nil, roadSections: [.init(pointIndices: 0...1, names: ["SR 116"])]
+        )
+        let advisories = try XCTUnwrap(snapshot.advisories(for: drive, mode: .driving))
+        XCTAssertEqual(advisories.onRoadAndDirection.map(\.id), [1])
+        XCTAssertEqual(advisories.nearby.map(\.id), [2])
+    }
+
+    func testSignedHighwayDirectionTakesPrecedenceOnACurve() throws {
+        let snapshot = try decode([
+            feature(id: 1, road: "I-5", direction: "Northbound"),
+            feature(id: 2, road: "Interstate 5", direction: "Eastbound")
+        ])
+        let points = [point(47.6, -122.34), point(47.6, -122.31)]
+        let northbound = try XCTUnwrap(snapshot.advisories(for: route(points, names: ["I 5 North"]), mode: .driving))
+        XCTAssertEqual(northbound.onRoadAndDirection.map(\.id), [1])
+        XCTAssertEqual(northbound.nearby.map(\.id), [2])
+        let ambiguous = route(points, names: ["I 5 North", "I 5 South"])
+        XCTAssertTrue(try XCTUnwrap(snapshot.advisories(for: ambiguous, mode: .driving)).onRoadAndDirection.isEmpty)
+    }
+
+    func testSeattleGraphReturnsSignedHighwayDirectionForAdvisories() throws {
+        guard let pack = Bundle.main.url(forResource: "Seattle", withExtension: "tfkroute",
+                                         subdirectory: "routing-packs") else {
+            throw XCTSkip("Bundle the Seattle routing pack to verify the publisher graph.")
+        }
+        let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try RegionalRouteStore.stagePack(pack, at: directory) { _ in }
+        let engine = try RouteEngine(folder: directory)
+        let drive = try engine.route(from: .init(latitude: 47.5735, longitude: -122.319),
+                                     to: .init(latitude: 47.6167, longitude: -122.329),
+                                     mode: .driving, units: .metric)
+        let section = try XCTUnwrap(drive.roadSections.first { $0.names.contains("I 5 North") })
+        let points = drive.points[section.pointIndices].prefix { $0.latitude < 47.595 }
+        let segment = try XCTUnwrap(zip(points, points.dropFirst()).max {
+            abs($0.1.latitude - $0.0.latitude) < abs($1.1.latitude - $1.0.latitude)
+        })
+        let coordinates = [[segment.0.longitude, segment.0.latitude], [segment.1.longitude, segment.1.latitude]]
+        let snapshot = try decode([
+            feature(id: 1, road: "I-5", direction: "Northbound", coordinates: coordinates),
+            feature(id: 2, road: "I-5", direction: "Southbound", coordinates: coordinates)
+        ])
+        let advisories = try XCTUnwrap(snapshot.advisories(for: drive, mode: .driving))
+        XCTAssertEqual(advisories.onRoadAndDirection.map(\.id), [1])
+        XCTAssertEqual(advisories.nearby.map(\.id), [2])
+    }
+
+    private func route(_ points: [WSDOTCoordinate], names: [String] = []) -> MapRoute {
+        MapRoute(points: points.map { .init(latitude: $0.latitude, longitude: $0.longitude) },
+                 steps: [], meters: 0, seconds: nil,
+                 roadSections: names.isEmpty ? [] : [.init(pointIndices: 0...(points.count - 1), names: names)])
     }
 
     private func point(_ latitude: Double, _ longitude: Double) -> WSDOTCoordinate {
         .init(latitude: latitude, longitude: longitude)
     }
 
-    private func feature(id: Int, closed: Int = 1, kind: String = "LineString",
+    private func feature(id: Int, closed: Int = 1, kind: String = "LineString", road: String = "SR 116",
+                         direction: String = "Both Directions",
                          coordinates: Any = [[-122.34, 47.6], [-122.30, 47.6]]) -> [String: Any] {
         [
             "type": "Feature",
             "properties": [
-                "OBJECTID": id, "Road": "SR 116", "RoadDirection": "Both Directions",
+                "OBJECTID": id, "Road": road, "RoadDirection": direction,
                 "HeadlineMessage": "Reported road closure", "LastModifiedDate": 1_794_267_630_627,
                 "RoadClosedFlag": closed
             ],
