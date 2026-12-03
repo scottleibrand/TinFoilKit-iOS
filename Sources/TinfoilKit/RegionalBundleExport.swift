@@ -6,6 +6,30 @@ extension RegionalBundleStorage {
         ShareableRegionalBundle(installed: installed) != nil
     }
 
+    static func portableExportID(_ installed: Installed) -> String? {
+        ShareableRegionalBundle(installed: installed)?.id
+    }
+
+    static func portableExportFiles(_ installed: Installed) throws -> [(filename: String, byteCount: Int64, sha256: String)] {
+        guard let bundle = ShareableRegionalBundle(installed: installed) else {
+            throw RegionalBundleExportError.unlistedEdition
+        }
+        return bundle.files(for: installed.manifest.assets)
+    }
+
+    func writePortableExport(_ installed: Installed, into folder: URL, replacingFiles: Set<String>,
+                             progress: @escaping @Sendable (Double) -> Void) throws {
+        try Task.checkCancellation()
+        guard let bundle = ShareableRegionalBundle(installed: installed) else {
+            throw RegionalBundleExportError.unlistedEdition
+        }
+        try withInstalledEdition(installed) { edition in
+            try bundle.validateDestination(folder, for: edition)
+            try bundle.writeFiles(edition, to: folder, replacingFiles: replacingFiles, progress: progress)
+        }
+        progress(1)
+    }
+
     static func verifyExport(_ installed: Installed, at folder: URL, advance: (Int) -> Void) throws {
         try Task.checkCancellation()
         guard let bundle = ShareableRegionalBundle(installed: installed) else {
@@ -74,6 +98,10 @@ private struct ShareableRegionalBundle {
     let manifest: Data
     let notice: Data
 
+    private var metadataFiles: [(filename: String, data: Data)] {
+        [("manifest.json", manifest), ("NOTICE.md", notice)]
+    }
+
     init?(installed: RegionalBundleStorage.Installed) {
         guard installed.isUsable,
               let entry = RegionalBundleCatalog.publishedEntries.first(where: { $0.matches(installed.manifest) }),
@@ -92,20 +120,28 @@ private struct ShareableRegionalBundle {
         self.notice = notice
     }
 
-    func stage(_ edition: RegionalBundleStorage.Edition, in destination: URL, progress: (Double) -> Void) throws -> URL {
-        try Task.checkCancellation()
+    func files(for assets: RegionalBundleManifest.Assets) -> [(filename: String, byteCount: Int64, sha256: String)] {
+        assets.downloadFiles.map { ($0.filename, $0.byteCount, $0.sha256) }
+            + metadataFiles.map { ($0.filename, Int64($0.data.count), Self.hex(SHA256.hash(data: $0.data))) }
+    }
+
+    func validateDestination(_ destination: URL, for edition: RegionalBundleStorage.Edition) throws {
         let destinationPath = destination.standardizedFileURL.resolvingSymlinksInPath().path
         let sourcePath = edition.folder.standardizedFileURL.resolvingSymlinksInPath().path
-        let properties = try destination.resourceValues(forKeys: [
-            .isDirectoryKey, .isSymbolicLinkKey, .volumeAvailableCapacityForImportantUsageKey
-        ])
-        guard properties.isDirectory == true, properties.isSymbolicLink == false,
+        let properties = try destination.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard destination.isFileURL, properties.isDirectory == true, properties.isSymbolicLink == false,
               destinationPath != sourcePath, !destinationPath.hasPrefix(sourcePath + "/") else {
             throw RegionalBundleExportError.invalidDestination
         }
+    }
+
+    func stage(_ edition: RegionalBundleStorage.Edition, in destination: URL, progress: (Double) -> Void) throws -> URL {
+        try Task.checkCancellation()
+        try validateDestination(destination, for: edition)
         let assets = edition.installed.manifest.assets
         let total = assets.downloadByteCount
-        if let available = properties.volumeAvailableCapacityForImportantUsage {
+        if let available = try destination.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage {
             let (needed, overflow) = total.addingReportingOverflow(Int64(manifest.count + notice.count))
             guard !overflow, available >= needed else { throw RegionalBundleExportError.insufficientStorage }
         }
@@ -114,33 +150,49 @@ private struct ShareableRegionalBundle {
         try files.createDirectory(at: staging, withIntermediateDirectories: false)
         var complete = false
         defer { if !complete { try? files.removeItem(at: staging) } }
-        let routingManifest = try Self.readSmallFile(edition.routing.appendingPathComponent("manifest.json"))
-        var routingLength = UInt32(routingManifest.count).littleEndian
-        var routingPrefix = Data("TFKROUTE".utf8)
-        withUnsafeBytes(of: &routingLength) { routingPrefix.append(contentsOf: $0) }
-        routingPrefix.append(routingManifest)
+        try writeFiles(edition, to: staging, replacingFiles: Set(self.files(for: assets).map(\.filename)),
+                       progress: progress)
+        complete = true
+        return staging
+    }
 
-        var written: Int64 = 0
+    func writeFiles(_ edition: RegionalBundleStorage.Edition, to folder: URL, replacingFiles: Set<String>,
+                    progress: (Double) -> Void) throws {
+        let assets = edition.installed.manifest.assets
+        guard replacingFiles.isSubset(of: Set(files(for: assets).map(\.filename))) else {
+            throw RegionalBundleExportError.invalidDestination
+        }
+        let total = assets.downloadByteCount
+        var written = assets.downloadFiles.filter { !replacingFiles.contains($0.filename) }
+            .reduce(Int64(0)) { $0 + $1.byteCount }
         func advance(_ count: Int) {
             written += Int64(count)
             if written < total { progress(Double(written) / Double(total)) }
         }
-        progress(0)
-        if let basemap = assets.basemap {
+        progress(Double(written) / Double(total))
+        if let basemap = assets.basemap, replacingFiles.contains(basemap.filename) {
             guard let map = edition.basemap else {
                 throw RegionalBundleManifest.Error.invalidArtifact(basemap.asset.filename)
             }
-            try Self.write(basemap.asset, from: map.archive, to: staging, advance: advance)
+            try Self.write(basemap.asset, from: map.archive, to: folder, advance: advance)
         }
-        try Self.write(assets.places, from: edition.places, to: staging, advance: advance)
-        try Self.write(assets.routing, from: edition.routing.appendingPathComponent("tiles.tar"),
-                       prefix: routingPrefix, to: staging, advance: advance)
+        if replacingFiles.contains(assets.places.filename) {
+            try Self.write(assets.places, from: edition.places, to: folder, advance: advance)
+        }
+        if replacingFiles.contains(assets.routing.filename) {
+            let routingManifest = try Self.readSmallFile(edition.routing.appendingPathComponent("manifest.json"))
+            var routingLength = UInt32(routingManifest.count).littleEndian
+            var routingPrefix = Data("TFKROUTE".utf8)
+            withUnsafeBytes(of: &routingLength) { routingPrefix.append(contentsOf: $0) }
+            routingPrefix.append(routingManifest)
+            try Self.write(assets.routing, from: edition.routing.appendingPathComponent("tiles.tar"),
+                           prefix: routingPrefix, to: folder, advance: advance)
+        }
         guard written == total else { throw RegionalBundleManifest.Error.invalidManifest }
         try Task.checkCancellation()
-        try manifest.write(to: staging.appendingPathComponent("manifest.json"))
-        try notice.write(to: staging.appendingPathComponent("NOTICE.md"))
-        complete = true
-        return staging
+        for (filename, data) in metadataFiles where replacingFiles.contains(filename) {
+            try data.write(to: folder.appendingPathComponent(filename), options: .withoutOverwriting)
+        }
     }
 
     func publish(_ staging: URL, in destination: URL) throws -> URL {
@@ -167,7 +219,7 @@ private struct ShareableRegionalBundle {
         guard folder.isFileURL, properties.isDirectory == true, properties.isSymbolicLink == false else {
             throw RegionalBundleExportError.invalidDestination
         }
-        for (filename, expected) in [("manifest.json", manifest), ("NOTICE.md", notice)] {
+        for (filename, expected) in metadataFiles {
             try ExportReadback.verify(folder.appendingPathComponent(filename), byteCount: Int64(expected.count),
                                       sha256: Self.hex(SHA256.hash(data: expected))) { _ in }
         }
@@ -197,11 +249,11 @@ private struct ShareableRegionalBundle {
         var remaining = asset.byteCount - Int64(prefix.count)
         guard remaining > 0, RegionalDownloadState.regularSize(file) == remaining else { throw mismatch }
         let target = folder.appendingPathComponent(asset.filename)
-        guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
-            throw RegionalBundleExportError.invalidDestination
-        }
         let input = try FileHandle(forReadingFrom: file)
         defer { try? input.close() }
+        try Data().write(to: target, options: .withoutOverwriting)
+        var complete = false
+        defer { if !complete { try? FileManager.default.removeItem(at: target) } }
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }
         var digest = SHA256()
@@ -221,6 +273,7 @@ private struct ShareableRegionalBundle {
         guard remaining == 0, hex(digest.finalize()) == asset.sha256 else { throw mismatch }
         try output.synchronize()
         try output.close()
+        complete = true
     }
 
     private static func hex(_ digest: SHA256.Digest) -> String {

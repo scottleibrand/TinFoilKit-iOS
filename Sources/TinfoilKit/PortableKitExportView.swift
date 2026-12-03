@@ -8,6 +8,7 @@ struct PortableKitExportView: View {
     @State private var exportTask: Task<Void, Never>?
     @State private var exportID: UUID?
     @State private var progress = 0.0
+    @State private var paused = false
     @State private var savedFolder: String?
     @State private var issue: String?
     private let exporter = PortableKitExport()
@@ -49,16 +50,20 @@ struct PortableKitExportView: View {
                         ProgressView(value: progress) {
                             Text(progress < 0.5 ? "Saving offline kit" : "Checking saved files")
                         }
-                        Button("Cancel export", role: .cancel) { exportTask?.cancel() }
+                        Button("Pause export") { exportTask?.cancel() }
                     } else if options.packs.isEmpty && options.regions.isEmpty {
                         Text("Install Offline Starter or a published regional bundle to export a kit.")
                             .foregroundStyle(.secondary)
                     } else {
                         Button("Choose destination", systemImage: "folder") { choosingFolder = true }
                             .disabled(selected == nil)
+                        if paused {
+                            Text("Export paused. Choose the same folder and editions to continue.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } footer: {
-                    Text("The kit includes selected public editions and their source notices. Choose a location with room for a full copy.")
+                    Text("The kit includes the selected public editions and their source notices. If interrupted, choose the same folder and editions to reuse files already copied.")
                 }
             } else if let issue {
                 Button("Check again") { Task { await load() } }
@@ -130,6 +135,7 @@ struct PortableKitExportView: View {
         exportID = id
         progress = 0
         issue = nil
+        paused = false
         exportTask = Task {
             defer {
                 exportTask = nil
@@ -143,6 +149,7 @@ struct PortableKitExportView: View {
                 }
                 savedFolder = output.lastPathComponent
             } catch is CancellationError {
+                if exportID == id { paused = true }
             } catch {
                 issue = error.localizedDescription
             }

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ZIMArchive
+import os
 
 struct PortableKitExport: Sendable {
     struct Options: Sendable {
@@ -18,6 +19,7 @@ struct PortableKitExport: Sendable {
 
     private let library: InstalledLibrary
     private let regions: RegionalBundleStorage
+    private static let activeDestinations = OSAllocatedUnfairLock(initialState: Set<String>())
 
     init(library: InstalledLibrary = .standard, regions: RegionalBundleStorage = RegionalBundleStorage()) {
         self.library = library
@@ -35,6 +37,11 @@ struct PortableKitExport: Sendable {
         guard destination.isFileURL else { throw ExportError.invalidDestination }
         let accessed = destination.startAccessingSecurityScopedResource()
         defer { if accessed { destination.stopAccessingSecurityScopedResource() } }
+        let directoryKey = destination.standardizedFileURL.resolvingSymlinksInPath().path
+        guard Self.activeDestinations.withLock({ $0.insert(directoryKey).inserted }) else {
+            throw ExportError.destinationBusy
+        }
+        defer { Self.activeDestinations.withLock { _ = $0.remove(directoryKey) } }
 
         let sources = try await packSources()
         let packs = try options.packs.map { archive in
@@ -45,9 +52,21 @@ struct PortableKitExport: Sendable {
         }
         guard Set(packs.map { $0.filename.lowercased() }).count == packs.count,
               Set(options.regions.map(\.id)).count == options.regions.count else { throw ExportError.duplicateSelection }
-        for region in options.regions where !RegionalBundleStorage.canExport(region) {
-            throw ExportError.unavailable(region.manifest.region)
+        var items = packs.map { source in
+            PortableKitCheckpoint.Item(folder: nil, filename: source.filename,
+                                       byteCount: source.pack.sizeEstimate, sha256: source.pack.sha256)
         }
+        let bundles = try options.regions.map { region in
+            guard let id = RegionalBundleStorage.portableExportID(region) else {
+                throw ExportError.unavailable(region.manifest.region)
+            }
+            let files = try RegionalBundleStorage.portableExportFiles(region)
+            items += files.map {
+                PortableKitCheckpoint.Item(folder: id, filename: $0.filename, byteCount: $0.byteCount, sha256: $0.sha256)
+            }
+            return (region: region, id: id, filenames: files.map(\.filename))
+        }
+        guard Set(bundles.map(\.id)).count == bundles.count else { throw ExportError.duplicateSelection }
         var total: Int64 = 0
         for bytes in packs.map(\.pack.sizeEstimate) + options.regions.map(\.manifest.assets.downloadByteCount) {
             let (sum, overflow) = total.addingReportingOverflow(bytes)
@@ -56,27 +75,14 @@ struct PortableKitExport: Sendable {
         }
 
         try Task.checkCancellation()
-        let stage = try Self.withDirectory(destination, coordinate: accessed) { folder in
-            let properties = try folder.resourceValues(forKeys: [
-                .isDirectoryKey, .isSymbolicLinkKey, .volumeAvailableCapacityForImportantUsageKey
-            ])
-            guard properties.isDirectory == true, properties.isSymbolicLink == false else {
-                throw ExportError.invalidDestination
-            }
-            if let available = properties.volumeAvailableCapacityForImportantUsage, available < total {
-                throw ExportError.insufficientStorage
-            }
-            let stage = folder.appendingPathComponent(".tinfoilkit-portable-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
-            return stage
+        let checkpoint = try Self.withDirectory(destination, coordinate: accessed) { folder in
+            try PortableKitCheckpoint(destination: folder, items: items)
         }
-        defer { try? FileManager.default.removeItem(at: stage) }
 
-        // The unique staging directory is app-owned. Hold the security scope while writing to it,
-        // then coordinate the final move separately from the regional actor's own writes.
+        // Keep the Files scope open across writes and verification. Coordinate the final move
+        // separately from the regional actor's writes.
         let totalWork = 2 * Double(total)
         var completed = 0.0
-        var savedRegions: [(RegionalBundleStorage.Installed, URL)] = []
         func advance(_ count: Int) {
             completed += Double(count)
             progress(min(completed / totalWork, 0.9999))
@@ -85,46 +91,43 @@ struct PortableKitExport: Sendable {
         for pack in packs {
             let start = completed
             let length = Double(pack.pack.sizeEstimate)
-            try Self.copy(pack, into: stage) { fraction in
-                progress((start + fraction * length) / totalWork)
+            if checkpoint.missing.contains(pack.filename) {
+                try Self.copy(pack, into: checkpoint.content) { fraction in
+                    progress((start + fraction * length) / totalWork)
+                }
+            } else {
+                progress((start + length) / totalWork)
             }
             completed += length
         }
-        for region in options.regions {
+        for bundle in bundles {
             let start = completed
-            let length = Double(region.manifest.assets.downloadByteCount)
-            let folder = try await regions.export(region, to: stage, verifyDestination: false) { fraction in
+            let length = Double(bundle.region.manifest.assets.downloadByteCount)
+            let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
+            let missing = Set(bundle.filenames.filter { checkpoint.missing.contains("\(bundle.id)/\($0)") })
+            try await regions.writePortableExport(bundle.region, into: folder, replacingFiles: missing) { fraction in
                 progress((start + fraction * length) / totalWork)
             }
             completed += length
-            savedRegions.append((region, folder))
         }
 
-        for pack in packs {
-            try ExportReadback.verify(stage.appendingPathComponent(pack.filename), byteCount: pack.pack.sizeEstimate,
-                                      sha256: pack.pack.sha256, advance: advance)
-        }
-        for (region, folder) in savedRegions {
-            try RegionalBundleStorage.verifyExport(region, at: folder, advance: advance)
+        do {
+            for pack in packs {
+                try ExportReadback.verify(checkpoint.content.appendingPathComponent(pack.filename),
+                                          byteCount: pack.pack.sizeEstimate,
+                                          sha256: pack.pack.sha256, advance: advance)
+            }
+            for bundle in bundles {
+                let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
+                try RegionalBundleStorage.verifyExport(bundle.region, at: folder, advance: advance)
+            }
+        } catch let error as ExportReadback.ChecksumMismatch {
+            try checkpoint.removeDamagedFile(error.file)
+            throw error
         }
         try Task.checkCancellation()
         let result = try Self.withDirectory(destination, coordinate: accessed) { folder in
-            guard stage.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path else {
-                throw ExportError.invalidDestination
-            }
-            let files = FileManager.default
-            let name = "Tinfoil Kit Offline Kit"
-            let occupied = Set(try files.contentsOfDirectory(atPath: folder.path).map { $0.lowercased() })
-            var candidate = name
-            var suffix = 2
-            while occupied.contains(candidate.lowercased()) {
-                candidate = "\(name) \(suffix)"
-                suffix += 1
-            }
-            let ready = folder.appendingPathComponent(candidate, isDirectory: true)
-            try Task.checkCancellation()
-            try files.moveItem(at: stage, to: ready)
-            return ready
+            try checkpoint.publish(in: folder)
         }
         progress(1)
         return result
@@ -172,7 +175,7 @@ struct PortableKitExport: Sendable {
         let target = folder.appendingPathComponent(source.filename)
         let input = try FileHandle(forReadingFrom: source.file)
         defer { try? input.close() }
-        guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw ExportError.invalidDestination }
+        try Data().write(to: target, options: .withoutOverwriting)
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }
         var hash = SHA256()
@@ -186,6 +189,7 @@ struct PortableKitExport: Sendable {
             progress(Double(total - remaining) / Double(total))
         }
         guard try input.read(upToCount: 1)?.isEmpty != false, RegionalDownloadState.hex(hash) == source.pack.sha256 else {
+            try? FileManager.default.removeItem(at: target)
             throw incorrect
         }
         try output.synchronize()
@@ -205,7 +209,7 @@ struct PortableKitExport: Sendable {
     }
 
     private enum ExportError: LocalizedError {
-        case noSelection, duplicateSelection, invalidDestination, insufficientStorage
+        case noSelection, duplicateSelection, invalidDestination, insufficientStorage, destinationBusy
         case unavailable(String), invalidPack(String)
 
         var errorDescription: String? {
@@ -214,6 +218,7 @@ struct PortableKitExport: Sendable {
             case .duplicateSelection: "Select each pack and regional bundle once."
             case .invalidDestination: "Choose a folder in Files where you can save the offline kit."
             case .insufficientStorage: "Free up space in the selected location and try again."
+            case .destinationBusy: "An export is already running in this folder."
             case .unavailable(let title): "\(title) is no longer available for export."
             case .invalidPack(let title): "\(title) did not match its published checksum."
             }
