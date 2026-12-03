@@ -3,6 +3,7 @@ import ZIMArchive
 
 struct ActiveDownloadsBanner: View {
     @ObservedObject var packs: PackDownloads
+    @ObservedObject var areaDownload: MapAreaDownload
     @ObservedObject private var model = OfflineModelStore.shared
     @ObservedObject private var region = RegionalDownloadController.shared
     @State private var showingDownloads = false
@@ -14,10 +15,18 @@ struct ActiveDownloadsBanner: View {
         if let progress = model.status.downloadProgress(byteCount: model.artifact.download.byteCount) {
             result.append((model.artifact.name, progress))
         }
-        if let title = region.activityTitle {
-            if let progress = region.downloadProgress { result.append((title, progress)) }
-        } else if result.isEmpty, let pending = region.pending {
-            result.append((pending.manifest.region, pending.started ? .paused : .prepared))
+        if let title = region.activityTitle, let progress = region.downloadProgress {
+            result.append((title, progress))
+        }
+        let areaProgress = areaDownload.downloadProgress
+        if let areaProgress, case .receiving = areaProgress {
+            result.append(("Offline map area", areaProgress))
+        } else if result.isEmpty {
+            if region.activityTitle == nil, let pending = region.pending {
+                result.append((pending.manifest.region, pending.started ? .paused : .prepared))
+            } else if let areaProgress {
+                result.append(("Offline map area", areaProgress))
+            }
         }
         return result
     }
@@ -28,7 +37,9 @@ struct ActiveDownloadsBanner: View {
         }
         .sheet(isPresented: $showingDownloads) {
             NavigationStack {
-                DownloadsList(packs: packs, model: model, region: region) { showingDownloads = false }
+                DownloadsList(packs: packs, model: model, region: region, areaDownload: areaDownload) {
+                    showingDownloads = false
+                }
             }
         }
     }
@@ -82,6 +93,7 @@ private struct DownloadsList: View {
     @ObservedObject var packs: PackDownloads
     @ObservedObject var model: OfflineModelStore
     @ObservedObject var region: RegionalDownloadController
+    @ObservedObject var areaDownload: MapAreaDownload
     let done: () -> Void
 
     var body: some View {
@@ -99,6 +111,11 @@ private struct DownloadsList: View {
                 }
             }
             regionalDownload
+            if let selection = areaDownload.selection {
+                Section("Offline map area") {
+                    MapAreaDownloadControls(download: areaDownload, selection: selection, inGlobalDownloads: true)
+                }
+            }
             if DownloadedLanguageModel.isSupported {
                 Section("Ask") {
                     NavigationLink {
@@ -114,7 +131,8 @@ private struct DownloadsList: View {
                     }
                 }
             }
-            if tracked.isEmpty, !DownloadedLanguageModel.isSupported, region.pending == nil, !region.isRunning {
+            if tracked.isEmpty, !DownloadedLanguageModel.isSupported, region.pending == nil, !region.isRunning,
+               areaDownload.selection == nil {
                 Text("No downloads in progress.").foregroundStyle(.secondary)
             }
         }
@@ -189,7 +207,7 @@ struct DownloadTransferDetails: View {
 }
 
 private enum DownloadProgress {
-    case receiving(Double?), retrying, pausing, verifying, checking, paused, prepared
+    case receiving(Double?), retrying, pausing, verifying, checking, paused, interrupted, prepared
 
     var label: String {
         switch self {
@@ -199,6 +217,7 @@ private enum DownloadProgress {
         case .verifying: "Verifying"
         case .checking: "Checking manifest"
         case .paused: "Paused"
+        case .interrupted: "Interrupted"
         case .prepared: "Ready to download"
         }
     }
@@ -206,6 +225,18 @@ private enum DownloadProgress {
     var accessibilityValue: String {
         if case let .receiving(fraction?) = self { return fraction.formatted(.percent.precision(.fractionLength(0))) }
         return label
+    }
+}
+
+private extension MapAreaDownload {
+    var downloadProgress: DownloadProgress? {
+        guard let selection else { return nil }
+        switch status {
+        case let .saving(completed): return .receiving(Double(completed) / Double(selection.tileCount))
+        case .paused: return .paused
+        case .incomplete: return .interrupted
+        case .saved, nil: return nil
+        }
     }
 }
 

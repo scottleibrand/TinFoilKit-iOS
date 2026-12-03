@@ -34,6 +34,23 @@ final class MapAreaDownload: ObservableObject {
         }
     }
 
+    static func forApp() -> MapAreaDownload {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["TFK_TEST_MAP_AREA_DOWNLOAD"] == "1",
+           let defaults = UserDefaults(suiteName: "org.tinfoilkit.MapAreaDownloadFixture") {
+            return MapAreaDownload(defaults: defaults) { _, _ in
+                do {
+                    try await Task.sleep(for: .seconds(4))
+                    return .saved
+                } catch {
+                    return .missing
+                }
+            }
+        }
+        #endif
+        return MapAreaDownload()
+    }
+
     deinit {
         task?.cancel()
     }

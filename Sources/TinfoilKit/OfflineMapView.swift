@@ -21,6 +21,7 @@ struct MapOpenRequest: Identifiable {
 
 struct OfflineMapView: View {
     @ObservedObject var household: HouseholdStore
+    @ObservedObject var areaDownload: MapAreaDownload
     @Binding var pendingMapRequest: MapOpenRequest?
     @Environment(\.openURL) private var openURL
     @EnvironmentObject private var wsdotClosures: WSDOTClosureStore
@@ -33,7 +34,6 @@ struct OfflineMapView: View {
     @StateObject private var location = MapLocation()
     @StateObject private var spokenGuidance = SpokenRouteGuidance()
     @StateObject private var exploration = MapExploration()
-    @StateObject private var areaDownload = MapAreaDownload()
     @AppStorage("lastOfflineMapPosition") private var savedPosition = ""
     @AppStorage(MapDistanceUnits.preferenceKey) private var distanceUnits = MapDistanceUnits.automatic
     @AppStorage(RouteNarrationLanguage.preferenceKey) private var routeLanguage = RouteNarrationLanguage.automatic

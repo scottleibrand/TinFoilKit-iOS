@@ -9,6 +9,7 @@ struct TinfoilKitApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var wsdotClosures = WSDOTClosureStore()
     @StateObject private var packs = PackDownloads.shared
+    @StateObject private var mapAreaDownload = MapAreaDownload.forApp()
     @StateObject private var indexing = LibraryIndexingLifecycle.shared.indexing
     @StateObject private var household = HouseholdStore()
     @StateObject private var nearby = NearbyLifecycle.shared
@@ -27,12 +28,12 @@ struct TinfoilKitApp: App {
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 0) {
-                ActiveDownloadsBanner(packs: packs)
+                ActiveDownloadsBanner(packs: packs, areaDownload: mapAreaDownload)
                 TabView(selection: $selectedTab) {
                     LibraryView(library: .standard, packs: packs, indexing: indexing, household: household)
                         .tabItem { Label("Library", systemImage: "books.vertical") }
                         .tag(Tab.library)
-                    OfflineMapView(household: household, pendingMapRequest: $pendingMapRequest)
+                    OfflineMapView(household: household, areaDownload: mapAreaDownload, pendingMapRequest: $pendingMapRequest)
                         .tabItem { Label("Map", systemImage: "map") }
                         .tag(Tab.map)
                     AskLibraryView(library: .standard, indexing: indexing, household: household) { request in
