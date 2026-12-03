@@ -457,7 +457,7 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertFalse(app.buttons["Search Kiwix"].isEnabled)
     }
 
-    func testLocalCatalogSearchFindsTheNewPackAndKeepsPresetsAvailableAfterCancel() {
+    func testLocalCatalogSearchFindsTheNewPackAndRestoresPresetsWhenCleared() {
         let app = XCUIApplication()
         app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
         app.launch()
@@ -468,11 +468,11 @@ final class LibraryAndMapsTests: XCTestCase {
         let search = app.searchFields["Search catalog packs"]
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap()
-        search.typeText("vehicle maintenance")
+        let query = "vehicle maintenance"
+        search.typeText(query)
         XCTAssertTrue(app.staticTexts["Vehicle Repair Q&A"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Download all"].exists)
-        XCTAssertTrue(app.buttons["Cancel"].exists)
-        app.buttons["Cancel"].tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: query.count))
         XCTAssertTrue(app.buttons["Download all"].waitForExistence(timeout: 8))
     }
 
