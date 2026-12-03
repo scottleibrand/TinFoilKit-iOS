@@ -86,6 +86,22 @@ enum PackCatalog {
         }
     }
 
+    static func matchingEntries(_ query: String, language: Language?) -> [Entry] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+        let terms = query.folding(options: options, locale: nil).split { !$0.isLetter && !$0.isNumber }
+        guard query.isEmpty || !terms.isEmpty else { return [] }
+
+        return entries.filter { entry in
+            guard language == nil || entry.language == language else { return false }
+            guard !terms.isEmpty else { return true }
+            let fields = [entry.pack.title, entry.detail, entry.wikipediaEdition?.title,
+                          entry.language.title, entry.pack.version, entry.section.title]
+            let searchable = fields.compactMap { $0 }.joined(separator: "\n").folding(options: options, locale: nil)
+            return terms.allSatisfy { searchable.contains($0) }
+        }
+    }
+
     static func packs(for preset: Preset, language: Language?) -> [PublishedPack] {
         let selected = entries.filter { entry in
             entry.isDefault && (language == nil || entry.language == language)

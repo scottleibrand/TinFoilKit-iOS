@@ -457,6 +457,48 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertFalse(app.buttons["Search Kiwix"].isEnabled)
     }
 
+    func testLocalCatalogSearchFindsTheNewPackAndRestoresPresetsWhenCleared() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        let contentPacks = app.buttons["Content packs"]
+        XCTAssertTrue(contentPacks.waitForExistence(timeout: 10))
+        contentPacks.tap()
+
+        let search = app.searchFields["Search catalog packs"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let query = "vehicle maintenance"
+        search.typeText(query)
+        XCTAssertTrue(app.staticTexts["Vehicle Repair Q&A"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Download all"].exists)
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: query.count))
+        XCTAssertTrue(app.buttons["Download all"].waitForExistence(timeout: 8))
+    }
+
+    func testUnmatchedCatalogSearchPrefillsKiwixWithoutStartingARequest() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launch()
+        let contentPacks = app.buttons["Content packs"]
+        XCTAssertTrue(contentPacks.waitForExistence(timeout: 10))
+        contentPacks.tap()
+
+        let search = app.searchFields["Search catalog packs"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let query = "qzxvbnm"
+        search.typeText(query)
+        XCTAssertTrue(app.staticTexts["No catalog packs match."].waitForExistence(timeout: 8))
+        app.buttons["Continue in Kiwix"].tap()
+
+        XCTAssertTrue(app.navigationBars["Find publisher books"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["Book title or topic"].value as? String, query)
+        XCTAssertTrue(app.buttons["Search Kiwix"].isEnabled)
+        XCTAssertFalse(app.buttons["Cancel search"].exists)
+        XCTAssertFalse(app.staticTexts["Publisher results"].exists)
+    }
+
     func testCheckInstalledBooksOpensFromContentPacks() {
         let app = XCUIApplication()
         app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]

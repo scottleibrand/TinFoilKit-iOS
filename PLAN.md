@@ -58,6 +58,8 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 
 ### Content packs
 
+- Content Packs offers offline title and topic search across published editions within the selected language. An explicit Kiwix handoff prefills the same terms for review before an online request. Bulk presets use the selected language.
+
 - Complete English Wikipedia is available in text-only and illustrated editions. Both are individual downloads. Measure download recovery, index size, and cold offline search on a device with space for the actual archives.
 - Offline setup lets users select a pinned Wikipedia edition independently for each of the 11 supported languages. It previews each edition's size and the combined Wi-Fi queue. Essentials references, maps, and the local model remain independent choices. More Wikipedia languages and editions need publisher pins and device verification.
 - **Beta.** Catalog pack rows can check Kiwix for newer editions with the same filename series and content variant. After review, a matching update targets the installed archive and preserves it through download, verification, and replacement indexing. Refreshing bundled defaults and expanding language, size, and preset choices remain open.

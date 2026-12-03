@@ -5,6 +5,27 @@ import XCTest
 @testable import TinfoilKit
 
 final class PackCatalogTests: XCTestCase {
+    func testLocalCatalogSearchMatchesAcrossFieldsAndRespectsLanguage() {
+        XCTAssertEqual(PackCatalog.matchingEntries("Ｒｅｐａｉｒ, bícYcle\n2026-10", language: nil).map(\.pack.id),
+                       ["bicycles-stackexchange-en"])
+        XCTAssertTrue(PackCatalog.matchingEntries("bicycle", language: .spanish).isEmpty)
+        XCTAssertTrue(PackCatalog.matchingEntries("component compatibility", language: nil)
+            .contains { $0.pack.id == "bicycles-stackexchange-en" })
+        XCTAssertTrue(PackCatalog.matchingEntries("espanol wikipedia", language: nil).allSatisfy { $0.language == .spanish })
+        XCTAssertFalse(PackCatalog.matchingEntries("espanol wikipedia", language: nil).isEmpty)
+    }
+
+    func testLocalCatalogSearchPreservesEditionOrderAndHandlesEmptyQueries() {
+        let editions = PackCatalog.entries.filter { $0.pack.id == "wikipedia-en-simple-mini" }
+        XCTAssertTrue(editions.contains { !$0.isDefault })
+        XCTAssertEqual(PackCatalog.matchingEntries("simple english wikipedia", language: .english).map(\.id),
+                       editions.map(\.id))
+        XCTAssertEqual(PackCatalog.matchingEntries("simple wikipedia 2026-06", language: .english).map(\.id),
+                       editions.filter { $0.pack.version == "2026-06" }.map(\.id))
+        XCTAssertEqual(PackCatalog.matchingEntries(" \t\n", language: nil).map(\.id), PackCatalog.entries.map(\.id))
+        XCTAssertTrue(PackCatalog.matchingEntries(" !?\u{0000}", language: nil).isEmpty)
+    }
+
     func testLibraryPresetsRespectLanguageAndBulkEligibility() {
         let essentials = PackCatalog.packs(for: .essentials, language: .english).map(\.id)
         let recommended = PackCatalog.packs(for: .recommended, language: .english).map(\.id)
