@@ -105,3 +105,5 @@ On December 2, 2026, official Kiwix Metalinks and separate SHA-256 sidecars matc
 | LibreTexts Physics | 2026-01 | 559,554,453 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_phys_2026-01.zim.meta4) |
 | LibreTexts Earth Sciences | 2026-01 | 1,188,116,861 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_geo_2026-01.zim.meta4) |
 | LibreTexts Mathematics | 2026-01 | 830,646,230 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_math_2026-01.zim.meta4) |
+
+The complete 27,687,333-byte Sustainable Living Q&A archive matched the published SHA-256. The dedicated simulator imported it with checksum verification, built a full-text index, found a passage about compost, and opened its original article from the installed archive without fetching content. To repeat the check, stage the exact ZIM filename in the simulator app’s Documents folder and run `MapTileTests/OfflineAskRetrievalTests/testPublishedSustainableLivingPackInstallsAndOpensAnOfflineCitation`.
