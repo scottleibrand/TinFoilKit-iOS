@@ -462,7 +462,8 @@ final class LibraryAndMapsTests: XCTestCase {
         let name = "UI draft pin " + String(UUID().uuidString.prefix(8))
         let coordinateText = "47.61, -122.33"
         let noteText = "Use the north entrance."
-        let pinRows = app.staticTexts.matching(identifier: name)
+        let pinRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                        "desktop-saved-pin-", name))
         let pin = pinRows.firstMatch
 
         func openDesktop() {

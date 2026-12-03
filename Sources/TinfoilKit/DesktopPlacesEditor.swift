@@ -31,6 +31,7 @@ struct DesktopPlacesEditor: View {
                             Button {
                                 open(.pin, previous: pin)
                             } label: { placeRow(pin) }
+                                .accessibilityIdentifier("desktop-saved-pin-\(pin.id.uuidString)")
                         }
                     }
                 } else if let loadError {
