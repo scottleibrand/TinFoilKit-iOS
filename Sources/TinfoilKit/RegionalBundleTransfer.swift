@@ -61,6 +61,8 @@ struct RegionalBundleResponse {
 }
 
 final class RegionalBundleTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private static let progressInterval: Duration = .milliseconds(500)
+
     struct Outcome: Sendable {
         let validator: String?
         let error: Error?
@@ -80,7 +82,7 @@ final class RegionalBundleTransfer: NSObject, URLSessionDataDelegate, @unchecked
     private var writer: FileHandle?
     private var received: Int64
     private var validator: String?
-    private var lastReport: Int64
+    private var nextProgressReport = ContinuousClock.now
     private var lastCheckpoint: Int64
     private var prefixHash: SHA256
     private var failure: Error?
@@ -96,7 +98,6 @@ final class RegionalBundleTransfer: NSObject, URLSessionDataDelegate, @unchecked
         validator = resume?.validator
         self.progress = progress
         received = offset
-        lastReport = offset
         lastCheckpoint = offset
         prefixHash = resume?.prefixHash ?? SHA256()
     }
@@ -178,10 +179,10 @@ final class RegionalBundleTransfer: NSObject, URLSessionDataDelegate, @unchecked
             }
             try output.seek(toOffset: UInt64(headers.offset))
             received = headers.offset
-            lastReport = received
             lastCheckpoint = received
             validator = headers.validator
             progress(received)
+            nextProgressReport = .now + Self.progressInterval
             completionHandler(.allow)
         } catch RegionalBundleDownloadError.http(let status) {
             failure = RegionalBundleDownloadError.http(status)
@@ -212,8 +213,9 @@ final class RegionalBundleTransfer: NSObject, URLSessionDataDelegate, @unchecked
                     lastCheckpoint = received
                 }
             }
-            if received - lastReport >= 256 * 1024 {
-                lastReport = received
+            let now = ContinuousClock.now
+            if now >= nextProgressReport {
+                nextProgressReport = now + Self.progressInterval
                 progress(received)
             }
         } catch {

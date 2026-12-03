@@ -102,6 +102,7 @@ struct InstalledRegionalBundlesView: View {
                 }
             }
             Button("Remove regional bundle", role: .destructive) { pendingRemoval = installed }
+                .accessibilityIdentifier("remove-regional-bundle-\(manifest.region)")
         }
     }
 

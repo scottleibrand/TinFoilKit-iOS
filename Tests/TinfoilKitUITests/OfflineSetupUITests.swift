@@ -159,7 +159,7 @@ final class OfflineSetupUITests: XCTestCase {
         }
         let fixture = try JSONDecoder().decode(RegionFixture.self, from: Data(configuration.utf8))
         let app = XCUIApplication()
-        app.launchArguments = launchArguments + fixture.arguments
+        app.launchArguments = launchArguments + fixture.arguments + ["-askUsesOnDeviceModel", "NO"]
         app.launch()
         openSetup(in: app)
         set(false, on: app.switches["setup-books"])
@@ -182,6 +182,25 @@ final class OfflineSetupUITests: XCTestCase {
             predicate: NSPredicate(format: "value ENDSWITH %@", "%"), object: banner
         )
         wait(for: [receiving], timeout: 12)
+
+        let question = app.descendants(matching: .any)["ask-question"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        question.tap()
+        question.typeText("rolling boil")
+        let passage = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "How to Make Water Safe in an Emergency")
+        ).firstMatch
+        let search = app.buttons["Search"]
+        XCTAssertTrue(search.isEnabled)
+        search.tap()
+        XCTAssertTrue(passage.waitForExistence(timeout: 12))
+        let ask = app.buttons["ask-submit"]
+        XCTAssertTrue(ask.isEnabled)
+        ask.tap()
+        XCTAssertTrue(ask.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        XCTAssertTrue(passage.exists)
+        XCTAssertTrue((banner.value as? String)?.hasSuffix("%") == true,
+                      "Ask must work while the region is still downloading.")
         banner.tap()
 
         let pause = app.buttons["global-pause-region"]
@@ -216,7 +235,10 @@ final class OfflineSetupUITests: XCTestCase {
         app.buttons["Import map data"].tap()
         app.buttons["Installed regional bundles"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic region"].firstMatch.waitForExistence(timeout: 5))
-        app.buttons["Remove regional bundle"].tap()
+        let remove = app.buttons["remove-regional-bundle-Synthetic region"]
+        for _ in 0..<4 where !remove.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(remove.isHittable)
+        remove.tap()
         app.buttons["Remove Synthetic region"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic region"].firstMatch.waitForNonExistence(timeout: 5))
     }
