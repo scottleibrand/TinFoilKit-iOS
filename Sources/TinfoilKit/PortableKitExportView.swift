@@ -85,7 +85,7 @@ struct PortableKitExportView: View {
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Choose the \(savedFolder ?? "") folder in Install offline kit from Files on another device.")
+            Text("Open START-HERE.html in \(savedFolder ?? "") for setup instructions, or choose the whole folder in Install offline kit from Files on another device.")
         }
         .alert("Couldn’t export offline kit", isPresented: Binding(
             get: { issue != nil && options != nil }, set: { if !$0 { issue = nil } }

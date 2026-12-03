@@ -28,8 +28,25 @@ final class PortableKitExportTests: XCTestCase {
         let file = result.appendingPathComponent(pack.source.lastPathComponent)
         XCTAssertEqual(try Data(contentsOf: file), try Data(contentsOf: source))
 
+        let card = try String(contentsOf: result.appendingPathComponent("START-HERE.html"), encoding: .utf8)
+        let inventory = try String(contentsOf: result.appendingPathComponent("INVENTORY.txt"), encoding: .utf8)
+        let terms = try XCTUnwrap(PackCatalog.entries.first { $0.pack == pack }?.termsURL)
+        XCTAssertTrue(card.contains(pack.title))
+        XCTAssertTrue(card.contains("Install offline kit from Files"))
+        XCTAssertFalse(card.contains(root.path))
+        for detail in [pack.title, pack.version, pack.source.lastPathComponent, String(pack.sizeEstimate),
+                       pack.attribution, terms.absoluteString, "Install offline kit from Files"] {
+            XCTAssertTrue(inventory.contains(detail), "Inventory should include \(detail)")
+        }
+        XCTAssertFalse(inventory.contains(root.path))
+        XCTAssertFalse(inventory.contains("Portland area"))
+
+        let scan = try PortableLibraryFolder.scan(result, catalog: [pack])
+        XCTAssertEqual(scan.packs.map(\.pack), [pack])
+        XCTAssertTrue(scan.regions.isEmpty)
+        let match = try XCTUnwrap(scan.packs.first)
         let destinationLibrary = InstalledLibrary(directory: root.appendingPathComponent("Received Library", isDirectory: true))
-        let imported = try await destinationLibrary.importPublishedPack(pack, from: file)
+        let imported = try await destinationLibrary.importPublishedPack(match.pack, from: match.file)
         XCTAssertEqual(imported.pack, pack)
         let importedFile = await destinationLibrary.fileURL(for: imported.id)
         let zim = try ZIMArchive(fileURL: importedFile)
@@ -127,6 +144,33 @@ final class PortableKitExportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [result.lastPathComponent])
     }
 
+    func testAddsGuidesWhenResumingAnExportStartedBeforeGuidesWereAvailable() async throws {
+        let pack = try starter()
+        let source = try bundledStarter(pack)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = InstalledLibrary(directory: root.appendingPathComponent("Library", isDirectory: true))
+        let regions = RegionalBundleStorage(directory: root.appendingPathComponent("Maps", isDirectory: true))
+        let destination = root.appendingPathComponent("Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+
+        let filename = pack.source.lastPathComponent
+        let checkpoint = try PortableKitCheckpoint(destination: destination, items: [
+            .init(folder: nil, filename: filename, byteCount: pack.sizeEstimate, sha256: pack.sha256)
+        ])
+        let staged = checkpoint.content.appendingPathComponent(filename)
+        try FileManager.default.copyItem(at: source, to: staged)
+        let originalDate = try markStagedFile(staged)
+
+        let exporter = PortableKitExport(library: library, regions: regions)
+        let options = try await exporter.available()
+        let result = try await exporter.export(options, to: destination) { _ in }
+        XCTAssertEqual(try fileModificationDate(result.appendingPathComponent(filename)), originalDate)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: result.path)),
+                       Set([filename, "START-HERE.html", "INVENTORY.txt"]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [result.lastPathComponent])
+    }
+
     func testCheckpointDoesNotOverwriteUnknownFilesOrFollowSymlinks() async throws {
         let pack = try starter()
         let source = try bundledStarter(pack)
@@ -218,10 +262,19 @@ final class PortableKitExportTests: XCTestCase {
         let result = try await PortableKitExport(library: library, regions: regions)
             .export(options, to: destination) { _ in }
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: result.path)),
-                       Set([pack.source.lastPathComponent, "portland-2026-11-21"]))
+                       Set([pack.source.lastPathComponent, "portland-2026-11-21", "START-HERE.html", "INVENTORY.txt"]))
+        let card = try String(contentsOf: result.appendingPathComponent("START-HERE.html"), encoding: .utf8)
+        let inventory = try String(contentsOf: result.appendingPathComponent("INVENTORY.txt"), encoding: .utf8)
+        XCTAssertTrue(card.contains(installed.manifest.region))
+        for detail in [installed.manifest.region, installed.manifest.dataVersion, "portland-2026-11-21",
+                       installed.manifest.attribution, installed.manifest.licenseURL.absoluteString] {
+            XCTAssertTrue(inventory.contains(detail), "Inventory should include \(detail)")
+        }
         XCTAssertEqual(try fileModificationDate(result.appendingPathComponent("portland-2026-11-21")
             .appendingPathComponent(regionalFilename)), date)
         let scan = try PortableLibraryFolder.scan(result, catalog: [pack])
+        XCTAssertEqual(scan.packs.map(\.pack), [pack])
+        XCTAssertEqual(scan.regions.map(\.manifest), [installed.manifest])
         let book = try XCTUnwrap(scan.packs.first)
         let region = try XCTUnwrap(scan.regions.first)
         let destinationLibrary = InstalledLibrary(directory: root.appendingPathComponent("Received Library", isDirectory: true))
