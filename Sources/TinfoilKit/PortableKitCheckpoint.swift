@@ -31,19 +31,21 @@ struct PortableKitCheckpoint {
     private let items: [Item]
     let missing: Set<String>
 
-    init(destination: URL, items: [Item]) throws {
+    init(destination: URL, items: [Item], generated: [Item] = []) throws {
         let files = FileManager.default
         try Self.requireDirectory(destination)
-        let directories = Set(items.compactMap(\.folder))
-        guard !items.isEmpty, Set(items.map { $0.path.lowercased() }).count == items.count,
+        let allItems = items + generated
+        let directories = Set(allItems.compactMap(\.folder))
+        guard !items.isEmpty, Set(allItems.map { $0.path.lowercased() }).count == allItems.count,
               Set(directories.map { $0.lowercased() }).count == directories.count,
-              Set(items.filter { $0.folder == nil }.map { $0.filename.lowercased() })
+              Set(allItems.filter { $0.folder == nil }.map { $0.filename.lowercased() })
                 .isDisjoint(with: directories.map { $0.lowercased() }),
-              items.allSatisfy({ Self.isComponent($0.filename) && $0.byteCount > 0 }),
+              allItems.allSatisfy({ Self.isComponent($0.filename) && $0.byteCount > 0 }),
               directories.allSatisfy(Self.isComponent) else { throw Failure.invalidCheckpoint }
-        self.items = items
+        self.items = allItems
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        // Changes to generated instructions must not invalidate previously copied publisher files.
         let expectedReceipt = try encoder.encode(items.sorted { $0.path < $1.path })
         self.expectedReceipt = expectedReceipt
         let key = SHA256.hash(data: expectedReceipt).map { String(format: "%02x", $0) }.joined()
@@ -64,9 +66,9 @@ struct PortableKitCheckpoint {
         }
         try Self.verifyReceipt(receipt, in: directory, expected: expectedReceipt)
         try Self.ensureDirectory(content)
-        let layout = try Self.checkContent(content, items: items)
+        let layout = try Self.checkContent(content, items: allItems)
         var bytesNeeded: Int64 = 0
-        for item in items where !layout.complete.contains(item.path) {
+        for item in allItems where !layout.complete.contains(item.path) {
             let (sum, overflow) = bytesNeeded.addingReportingOverflow(item.byteCount)
             guard !overflow else { throw Failure.insufficientStorage }
             bytesNeeded = sum
@@ -79,7 +81,7 @@ struct PortableKitCheckpoint {
         for name in directories {
             try Self.ensureDirectory(content.appendingPathComponent(name, isDirectory: true))
         }
-        missing = Set(items.map(\.path)).subtracting(layout.complete)
+        missing = Set(allItems.map(\.path)).subtracting(layout.complete)
     }
 
     func removeDamagedFile(_ file: URL) throws {

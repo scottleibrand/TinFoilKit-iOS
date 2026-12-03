@@ -13,6 +13,7 @@ struct PortableKitExport: Sendable {
         let archive: InstalledArchive
         let pack: PublishedPack
         let file: URL
+        let termsURL: URL?
 
         var filename: String { pack.source.lastPathComponent }
     }
@@ -64,9 +65,24 @@ struct PortableKitExport: Sendable {
             items += files.map {
                 PortableKitCheckpoint.Item(folder: id, filename: $0.filename, byteCount: $0.byteCount, sha256: $0.sha256)
             }
-            return (region: region, id: id, filenames: files.map(\.filename))
+            let manifest = region.manifest
+            let guide = PortableKitGuides.Entry(title: manifest.region, edition: manifest.dataVersion, location: id,
+                                                byteCount: files.reduce(0) { $0 + $1.byteCount },
+                                                attribution: manifest.attribution, terms: manifest.licenseURL.absoluteString)
+            return (region: region, id: id, filenames: files.map(\.filename), guide: guide)
         }
         guard Set(bundles.map(\.id)).count == bundles.count else { throw ExportError.duplicateSelection }
+        let bookEntries = packs.map {
+            PortableKitGuides.Entry(title: $0.pack.title, edition: $0.pack.version, location: $0.filename,
+                                    byteCount: $0.pack.sizeEstimate, attribution: $0.pack.attribution,
+                                    terms: $0.termsURL?.absoluteString ?? "")
+        }
+        let guides = PortableKitGuides.make(books: bookEntries, regions: bundles.map(\.guide)).map { document in
+            let digest = SHA256.hash(data: document.data).map { String(format: "%02x", $0) }.joined()
+            let item = PortableKitCheckpoint.Item(folder: nil, filename: document.filename,
+                                                   byteCount: Int64(document.data.count), sha256: digest)
+            return (item: item, data: document.data)
+        }
         var total: Int64 = 0
         for bytes in packs.map(\.pack.sizeEstimate) + options.regions.map(\.manifest.assets.downloadByteCount) {
             let (sum, overflow) = total.addingReportingOverflow(bytes)
@@ -76,7 +92,7 @@ struct PortableKitExport: Sendable {
 
         try Task.checkCancellation()
         let checkpoint = try Self.withDirectory(destination, coordinate: accessed) { folder in
-            try PortableKitCheckpoint(destination: folder, items: items)
+            try PortableKitCheckpoint(destination: folder, items: items, generated: guides.map(\.item))
         }
 
         // Keep the Files scope open across writes and verification. Coordinate the final move
@@ -111,6 +127,21 @@ struct PortableKitExport: Sendable {
             completed += length
         }
 
+        for guide in guides {
+            try Task.checkCancellation()
+            let file = checkpoint.content.appendingPathComponent(guide.item.filename)
+            if !checkpoint.missing.contains(guide.item.filename) {
+                do {
+                    try ExportReadback.verify(file, byteCount: guide.item.byteCount, sha256: guide.item.sha256) { _ in }
+                    continue
+                } catch let error as ExportReadback.ChecksumMismatch {
+                    // A resumed export may already contain an earlier edition of our instructions.
+                    try checkpoint.removeDamagedFile(error.file)
+                }
+            }
+            try guide.data.write(to: file, options: .withoutOverwriting)
+        }
+
         do {
             for pack in packs {
                 try ExportReadback.verify(checkpoint.content.appendingPathComponent(pack.filename),
@@ -120,6 +151,10 @@ struct PortableKitExport: Sendable {
             for bundle in bundles {
                 let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
                 try RegionalBundleStorage.verifyExport(bundle.region, at: folder, advance: advance)
+            }
+            for guide in guides {
+                let file = checkpoint.content.appendingPathComponent(guide.item.filename)
+                try ExportReadback.verify(file, byteCount: guide.item.byteCount, sha256: guide.item.sha256) { _ in }
             }
         } catch let error as ExportReadback.ChecksumMismatch {
             try checkpoint.removeDamagedFile(error.file)
@@ -146,7 +181,7 @@ struct PortableKitExport: Sendable {
             for archive in installed where archive.pack == pack && archive.byteCount == pack.sizeEstimate {
                 let file = await library.fileURL(for: archive.id)
                 if RegionalDownloadState.regularSize(file) == pack.sizeEstimate {
-                    source = PackSource(archive: archive, pack: pack, file: file)
+                    source = PackSource(archive: archive, pack: pack, file: file, termsURL: entry.termsURL)
                     break
                 }
             }
@@ -156,7 +191,7 @@ struct PortableKitExport: Sendable {
                       RegionalDownloadState.regularSize(file) == pack.sizeEstimate {
                 let installed = InstalledArchive(id: Self.bundledID(pack.editionKey), title: pack.title,
                                                  byteCount: pack.sizeEstimate, pack: pack)
-                sources.append(PackSource(archive: installed, pack: pack, file: file))
+                sources.append(PackSource(archive: installed, pack: pack, file: file, termsURL: entry.termsURL))
             }
         }
         return sources
