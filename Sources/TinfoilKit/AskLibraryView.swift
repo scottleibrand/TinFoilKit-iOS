@@ -9,6 +9,7 @@ struct AskLibraryView: View {
     let openMap: (MapOpenRequest?) -> Void
     @EnvironmentObject private var deferredAsk: DeferredAskController
     @AppStorage("askUsesOnDeviceModel") private var useModel = true
+    @AppStorage(LibraryAnswer.preferDownloadedModelKey) private var preferDownloadedModel = false
     @AppStorage(MapDistanceUnits.preferenceKey) private var distanceUnits = MapDistanceUnits.automatic
     @State private var includeHouseholdNotes = false
     @FocusState private var questionFocused: Bool
@@ -22,6 +23,7 @@ struct AskLibraryView: View {
     @State private var searchedQuestion: String?
     @State private var sources: [SummarySource] = []
     @State private var answer = ""
+    @State private var answerEngine: LibraryAnswer.Engine?
     @State private var quotedQuestion: String?
     @State private var progress: String?
     @State private var message: String?
@@ -50,10 +52,21 @@ struct AskLibraryView: View {
     @State private var originSelection: OriginSelection?
 
     private var currentQuestion: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var modelAvailable: Bool {
-        LibraryAnswer.appleModelAvailable || (DownloadedLanguageModel.isSupported && offlineModel.installedURL != nil)
+    private var appleEngine: LibraryAnswer.Engine? {
+        LibraryAnswer.appleModelAvailable ? .apple : nil
     }
-    private var modelEnabled: Bool { useModel && modelAvailable }
+    private var gemmaEngine: LibraryAnswer.Engine? {
+        guard DownloadedLanguageModel.isSupported else { return nil }
+        return offlineModel.installedURL.map(LibraryAnswer.Engine.downloaded)
+    }
+    private var selectedEngine: LibraryAnswer.Engine? {
+        LibraryAnswer.preferredEngine(preferDownloaded: preferDownloadedModel)
+    }
+    private var otherAnswerEngine: LibraryAnswer.Engine? {
+        guard let answerEngine else { return nil }
+        return [appleEngine, gemmaEngine].compactMap { $0 }.first { $0 != answerEngine }
+    }
+    private var modelEnabled: Bool { useModel && selectedEngine != nil }
     private var householdNotes: String {
         household.snapshot.notes.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -106,6 +119,19 @@ struct AskLibraryView: View {
                             .labelStyle(.iconOnly)
                             .buttonStyle(.bordered)
                             .disabled(request != nil)
+                        }
+                    }
+                    if useModel, let selectedEngine {
+                        if let appleEngine, let gemmaEngine {
+                            Picker("Answer model", selection: $preferDownloadedModel) {
+                                Text(appleEngine.title).tag(false)
+                                Text(gemmaEngine.title).tag(true)
+                            }
+                            .pickerStyle(.menu)
+                            .disabled(request != nil || dictation.isActive)
+                        } else {
+                            Text(selectedEngine.title)
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if dictation.isActive {
@@ -188,7 +214,7 @@ struct AskLibraryView: View {
                         Button("Online providers", systemImage: "key") { onlineSheet = OnlineSheet(question: nil) }
                         Button("Saved web sources", systemImage: "doc.text") { showingSavedSources = true }
                         Button("Received from nearby", systemImage: "doc.on.doc") { showingReceivedText = true }
-                        if modelAvailable {
+                        if selectedEngine != nil {
                             Toggle("Use on-device model in Ask", isOn: $useModel)
                         }
                     } label: {
@@ -310,6 +336,9 @@ struct AskLibraryView: View {
         }
         if !answer.isEmpty {
             Section("Answer") {
+                if let answerEngine {
+                    Text(answerEngine.title).font(.caption).foregroundStyle(.secondary)
+                }
                 Text(AnswerCitations.linkedText(answer, sourceCount: min(6, evidence.count)))
                     .textSelection(.enabled)
                     .environment(\.openURL, OpenURLAction { url in
@@ -319,6 +348,12 @@ struct AskLibraryView: View {
                         cited = evidence[index]
                         return .handled
                     })
+                if request == nil, useModel, !evidence.isEmpty, searchedQuestion == currentQuestion,
+                   waterContext == nil, let otherAnswerEngine {
+                    Button("Try \(otherAnswerEngine.title) with these passages", systemImage: "sparkles") {
+                        start(.answerFromPassages, engineOverride: otherAnswerEngine)
+                    }
+                }
             }
         }
         let quotes = quoteIndices
@@ -412,6 +447,7 @@ struct AskLibraryView: View {
         receivedText = []
         evidence = []
         answer = ""
+        answerEngine = nil
         quotedQuestion = nil
         fallbackQuestion = nil
         message = nil
@@ -463,7 +499,8 @@ struct AskLibraryView: View {
         }
     }
 
-    private func start(_ mode: Mode, chosenOrigin: MapPlace? = nil, resolvedIntent: OfflineAskIntent? = nil) {
+    private func start(_ mode: Mode, chosenOrigin: MapPlace? = nil, resolvedIntent: OfflineAskIntent? = nil,
+                       engineOverride: LibraryAnswer.Engine? = nil) {
         let question = currentQuestion
         guard !question.isEmpty, request == nil else { return }
         questionFocused = false
@@ -478,6 +515,7 @@ struct AskLibraryView: View {
             unreadableArchives = 0
         }
         answer = ""
+        answerEngine = nil
         quotedQuestion = nil
         fallbackQuestion = nil
         message = nil
@@ -487,7 +525,7 @@ struct AskLibraryView: View {
         routeDestinations = []
         mapMatches = []
         originSelection = nil
-        let onDevice = modelEnabled
+        let engine = useModel && mode != .search ? engineOverride ?? selectedEngine : nil
         let wantsNotes = includeHouseholdNotes
         if mode != .search { includeHouseholdNotes = false }
         let intent = mode == .ask ? resolvedIntent ?? OfflineAskIntent.parse(question) : .reference
@@ -499,12 +537,12 @@ struct AskLibraryView: View {
         }
         let context = waterContext
         let notes: String? = if mode != .search, intent.canUseHouseholdNotes, context == nil,
-                               onDevice, wantsNotes, !householdNotes.isEmpty {
+                               engine != nil, wantsNotes, !householdNotes.isEmpty {
             String(householdNotes.prefix(LibraryAnswerPrompt.maximumHouseholdNotesLength))
         } else {
             nil
         }
-        request = Request(question: question, mode: mode, useModel: onDevice,
+        request = Request(question: question, mode: mode, engine: engine,
                           plansLibraryQueries: useModel && LibraryAnswer.queryPlanningAvailable,
                           interpretsMaps: useModel && LibraryAnswer.mapInterpretationAvailable, waterContext: context,
                           intent: intent, chosenOrigin: chosenOrigin, householdNotes: notes, conversationID: conversationID,
@@ -516,6 +554,7 @@ struct AskLibraryView: View {
         request = nil
         progress = nil
         answer = ""
+        answerEngine = nil
         quotedQuestion = nil
         fallbackQuestion = nil
         message = "Stopped."
@@ -547,7 +586,8 @@ struct AskLibraryView: View {
         }
         let turn = AskHistoryTurn(question: request.question, answer: answer.isEmpty ? nil : answer,
                                   quoteIndices: quotes, sources: savedSources,
-                                  includedHouseholdNotes: request.householdNotes != nil)
+                                  includedHouseholdNotes: request.householdNotes != nil,
+                                  modelTitle: answer.isEmpty ? nil : answerEngine?.title)
         do {
             let thread = try await AskHistoryStore.shared.append(turn, to: request.conversationID,
                                                          replacingLastQuote: request.mode == .answerFromPassages)
@@ -567,7 +607,7 @@ struct AskLibraryView: View {
         if request.mode == .ask, request.interpretsMaps, request.waterContext == nil,
            OfflineMapInterpretation.shouldInterpret(request.question) {
             progress = "Interpreting the map question on this device"
-            let interpretation = try? await LibraryAnswer.mapInterpretation(for: request.question)
+            let interpretation = try? await LibraryAnswer.mapInterpretation(for: request.question, engine: request.engine)
             guard isActive(request) else { return }
             if let interpretation, let intent = mapIntent(for: interpretation),
                intent != request.intent,
@@ -581,7 +621,9 @@ struct AskLibraryView: View {
                 if request.mode == .ask, request.plansLibraryQueries, request.waterContext == nil,
                    !indexing.archives.isEmpty {
                     progress = "Choosing related search terms on this device"
-                    suggestedQueries = (try? await LibraryAnswer.suggestedQueries(for: request.retrievalQuestion)) ?? []
+                    suggestedQueries = (try? await LibraryAnswer.suggestedQueries(
+                        for: request.retrievalQuestion, engine: request.engine
+                    )) ?? []
                     guard isActive(request) else { return }
                     progress = "Searching the library"
                 }
@@ -633,13 +675,15 @@ struct AskLibraryView: View {
                 fallbackQuestion = request.question
                 return
             }
-            if request.mode != .search, request.useModel {
+            if let engine = request.engine {
                 progress = "Reading the matching passages"
+                answerEngine = engine
                 let answer = try await LibraryAnswer.stream(
                     question: request.question,
                     passages: evidence.prefix(6).map { ($0.title, $0.excerpt) },
                     householdNotes: request.householdNotes,
-                    previousQuestion: request.previousQuestion
+                    previousQuestion: request.previousQuestion,
+                    engine: engine
                 ) { partial in
                     if self.request?.id == request.id { self.answer = partial }
                 }
@@ -952,7 +996,7 @@ struct AskLibraryView: View {
         let id = UUID()
         let question: String
         let mode: Mode
-        let useModel: Bool
+        let engine: LibraryAnswer.Engine?
         let plansLibraryQueries: Bool
         let interpretsMaps: Bool
         let waterContext: WaterOutageContext?

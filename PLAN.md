@@ -84,6 +84,8 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 
 ### Ask
 
+- Ask lets users choose Apple Intelligence or downloaded Gemma when both are available. Each request keeps its selected model for related queries, map interpretation, and answer generation. Users can ask the other model to answer from the same passages. New answers identify the model in Ask history. Verify dual-model inference and comparison in airplane mode on a supported iPhone.
+
 - Ask shows matching quotes if the model fails or the retrieved passages do not support a generated answer. Measure on-device responses to a question set drawn from the Essentials packs, including medical and emergency references.
 - Retrieval uses 64-word search snippets. English and Spanish questions have offline keyword fallbacks. Verify that Apple Intelligence answers in the question’s language and cites the retrieved passages on an eligible iPhone.
 - Ask can resolve explicit starting points and destinations from saved pins, addresses, place names, or coordinates. If several places match the origin, Ask offers a choice. Directions to the nearest service use that origin. Explicit place lookups can open a map marker directly. These workflows work with the on-device model off. With Apple Intelligence or Gemma enabled, Ask can also interpret broader location, service, and route questions. The app validates the proposed action against the question and executes it with installed data. Verify both model providers on iPhone.

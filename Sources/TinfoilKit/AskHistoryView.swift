@@ -142,6 +142,9 @@ private struct AskHistoryThreadView: View {
             }
             .accessibilityIdentifier("nearby-share-ask")
             if let answer = turn.answer {
+                if let modelTitle = turn.modelTitle {
+                    Text(verbatim: modelTitle).font(.caption).foregroundStyle(.secondary)
+                }
                 Text(AnswerCitations.linkedText(answer, sourceCount: turn.sources.count))
                     .textSelection(.enabled)
                     .environment(\.openURL, OpenURLAction { url in

@@ -5,6 +5,18 @@ import FoundationModels
 enum LibraryAnswer {
     static let preferDownloadedModelKey = "preferDownloadedOfflineModel"
 
+    enum Engine: Equatable, Sendable {
+        case apple
+        case downloaded(URL)
+
+        var title: String {
+            switch self {
+            case .apple: "Apple Intelligence"
+            case .downloaded: OfflineModelArtifact.gemma.name
+            }
+        }
+    }
+
     static var appleModelAvailable: Bool {
         if #available(iOS 26, *) { return SystemLanguageModel.default.isAvailable }
         return false
@@ -19,11 +31,28 @@ enum LibraryAnswer {
     static var mapInterpretationAvailable: Bool { mapFixtureResponse != nil || isAvailable }
     static var queryPlanningAvailable: Bool { queryFixtureResponse != nil || isAvailable }
 
-    private static var usesAppleModel: Bool {
-        appleModelAvailable && !(downloadedModelURL != nil && UserDefaults.standard.bool(forKey: preferDownloadedModelKey))
+    static func preferredEngine(preferDownloaded: Bool) -> Engine? {
+        preferredEngine(appleAvailable: appleModelAvailable, downloadedModel: downloadedModelURL,
+                        preferDownloaded: preferDownloaded)
+    }
+
+    nonisolated static func preferredEngine(appleAvailable: Bool, downloadedModel: URL?,
+                                           preferDownloaded: Bool) -> Engine? {
+        if let downloadedModel, preferDownloaded || !appleAvailable {
+            return .downloaded(downloadedModel)
+        }
+        return appleAvailable ? .apple : nil
+    }
+
+    private static var preferredEngine: Engine? {
+        preferredEngine(preferDownloaded: UserDefaults.standard.bool(forKey: preferDownloadedModelKey))
     }
 
     static func suggestedQueries(for question: String) async throws -> [String] {
+        try await suggestedQueries(for: question, engine: preferredEngine)
+    }
+
+    static func suggestedQueries(for question: String, engine: Engine?) async throws -> [String] {
         let instructions = """
             Provide up to three short keyword queries for an offline reference library.
             Choose specific names and technical terms that an encyclopedia or guide would use.
@@ -36,7 +65,7 @@ enum LibraryAnswer {
             response = fixture
         } else {
             response = try await generateText(instructions: instructions, prompt: String(question.prefix(500)),
-                                              maximumResponseTokens: 80)
+                                              maximumResponseTokens: 80, engine: engine)
         }
         guard let response else { return [] }
         return response.split(whereSeparator: \.isNewline).prefix(6).map { line in
@@ -54,6 +83,10 @@ enum LibraryAnswer {
     }
 
     static func mapInterpretation(for question: String) async throws -> OfflineMapInterpretation? {
+        try await mapInterpretation(for: question, engine: preferredEngine)
+    }
+
+    static func mapInterpretation(for question: String, engine: Engine?) async throws -> OfflineMapInterpretation? {
         guard OfflineMapInterpretation.shouldInterpret(question) else { return nil }
         let response: String?
         if let fixture = mapFixtureResponse {
@@ -61,7 +94,7 @@ enum LibraryAnswer {
         } else {
             response = try await generateText(instructions: OfflineMapInterpretation.instructions,
                                               prompt: OfflineMapInterpretation.prompt(for: question),
-                                              maximumResponseTokens: 192)
+                                              maximumResponseTokens: 192, engine: engine)
         }
         try Task.checkCancellation()
         return response.flatMap { OfflineMapInterpretation.parse($0, for: question) }
@@ -76,14 +109,14 @@ enum LibraryAnswer {
     }
 
     private static func generateText(instructions: String, prompt: String,
-                                     maximumResponseTokens: Int) async throws -> String? {
-        if #available(iOS 26, *), usesAppleModel {
+                                     maximumResponseTokens: Int, engine: Engine?) async throws -> String? {
+        if #available(iOS 26, *), engine == .apple {
             let session = LanguageModelSession(model: .default, instructions: instructions)
             return try await session.respond(to: prompt, options: GenerationOptions(
                 temperature: 0, maximumResponseTokens: maximumResponseTokens
             )).content
         }
-        guard let model = downloadedModelURL else { return nil }
+        guard case .downloaded(let model) = engine else { return nil }
         return try await DownloadedLanguageModel.shared.generate(model: model, instructions: instructions,
             prompt: prompt, maximumResponseTokens: maximumResponseTokens, temperature: 0)
     }
@@ -105,6 +138,18 @@ enum LibraryAnswer {
         passages: [(title: String, excerpt: String)],
         householdNotes: String? = nil,
         previousQuestion: String? = nil,
+        onUpdate: @escaping @MainActor (String) -> Void
+    ) async throws -> String? {
+        try await stream(question: question, passages: passages, householdNotes: householdNotes,
+                         previousQuestion: previousQuestion, engine: preferredEngine, onUpdate: onUpdate)
+    }
+
+    static func stream(
+        question: String,
+        passages: [(title: String, excerpt: String)],
+        householdNotes: String? = nil,
+        previousQuestion: String? = nil,
+        engine: Engine?,
         onUpdate: @escaping @MainActor (String) -> Void
     ) async throws -> String? {
         guard !passages.isEmpty else { return nil }
@@ -138,7 +183,7 @@ enum LibraryAnswer {
                 onUpdate(citedPrefix)
             }
         }
-        if #available(iOS 26, *), usesAppleModel {
+        if #available(iOS 26, *), engine == .apple {
             let session = LanguageModelSession(model: .default, instructions: instructions + contextInstruction)
             for try await update in session.streamResponse(
                 to: prompt,
@@ -147,7 +192,7 @@ enum LibraryAnswer {
                 try Task.checkCancellation()
                 accept(update.content)
             }
-        } else if let model = downloadedModelURL {
+        } else if case .downloaded(let model) = engine {
             let response = try await DownloadedLanguageModel.shared.generate(model: model,
                 instructions: instructions + contextInstruction, prompt: prompt,
                 maximumResponseTokens: 650, temperature: 0.1, onUpdate: accept)
