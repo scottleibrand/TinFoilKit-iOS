@@ -4,6 +4,35 @@ import ZIMArchive
 @testable import TinfoilKit
 
 final class OfflineAskRetrievalTests: XCTestCase {
+    func testPublishedSustainableLivingPackInstallsAndOpensAnOfflineCitation() async throws {
+        let archiveName = "sustainability.stackexchange.com_en_all_2026-10.zim"
+        let fixture = URL.documentsDirectory.appendingPathComponent(archiveName)
+        guard FileManager.default.fileExists(atPath: fixture.path) else {
+            throw XCTSkip("Stage the exact Sustainable Living edition in the dedicated simulator’s Documents folder.")
+        }
+        let pack = try XCTUnwrap(PackCatalog.entries.first {
+            $0.isDefault && $0.pack.id == "sustainability-stackexchange-en"
+        }?.pack)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = InstalledLibrary(directory: directory)
+        let installed = try await library.importPublishedPack(pack, from: fixture)
+        let file = await library.fileURL(for: installed.id)
+        try ArticleIndex(archiveURL: file).build(archiveURL: file)
+
+        let result = try await LibraryPassages.search(question: "compost", suggestedQueries: [],
+                                                       archives: [installed], library: library)
+        XCTAssertEqual(result.unreadableArchives, 0)
+        let match = try XCTUnwrap(result.sources.first {
+            $0.match.title.localizedCaseInsensitiveContains("compost") ||
+                $0.match.excerpt.localizedCaseInsensitiveContains("compost")
+        })
+        XCTAssertEqual(match.archive.pack, pack)
+        let article = try ZIMArchive(fileURL: file).resource(at: match.match.path)
+        XCTAssertEqual(article.mimeType, "text/html")
+        XCTAssertFalse(article.data.isEmpty)
+    }
+
     func testFindsMatchingPDFPagesAcrossArchivesAndResolvesCitations() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

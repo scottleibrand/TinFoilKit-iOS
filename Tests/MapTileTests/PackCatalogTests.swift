@@ -217,7 +217,41 @@ final class PackCatalogTests: XCTestCase {
             ("cdc-travelers-health-en", "zimit/wwwnc.cdc.gov_en_all_2024-11",
              178_326_622, "45c1c8d79a38a814098be41044a42d4ac7cc3dfa5cdfe398e9974e08d80591dc"),
             ("medlineplus-en", "zimit/medlineplus.gov_en_all_2025-01",
-             1_944_841_111, "3ce8933e8b249cf685f5f108e8f10d9a7e3becb2ee4e91f3aedb5b0cf4d2e596")
+             1_944_841_111, "3ce8933e8b249cf685f5f108e8f10d9a7e3becb2ee4e91f3aedb5b0cf4d2e596"),
+            ("gardening-stackexchange-en", "stack_exchange/gardening.stackexchange.com_en_all_2026-10",
+             933_097_375, "8079b77ba40d830c31cdfa0e3f43a100e9d9488d856b10ffb3aca4e829594e6e"),
+            ("cooking-stackexchange-en", "stack_exchange/cooking.stackexchange.com_en_all_2026-10",
+             238_098_128, "b5dc3a79b681be1afea32dd65e837c604e7dd7072f51622414a7a1d61fc52541"),
+            ("electronics-stackexchange-en", "stack_exchange/electronics.stackexchange.com_en_all_2026-10",
+             4_261_397_539, "b28e58b24ed55c602265729b34b0c6cc4e12228e6fe2f55df5b5e9eae169b266"),
+            ("mechanics-stackexchange-en", "stack_exchange/mechanics.stackexchange.com_en_all_2026-10",
+             341_672_133, "3b8790dcde480f466d0d55fae23941cdb1f06ff464a77168f27110f98d8eb923"),
+            ("bicycles-stackexchange-en", "stack_exchange/bicycles.stackexchange.com_en_all_2026-10",
+             499_254_876, "151c3966c4db62245e6b070d1e61a68501d205655bc3f9a56fe74ab59f0bd1d8"),
+            ("sustainability-stackexchange-en", "stack_exchange/sustainability.stackexchange.com_en_all_2026-10",
+             27_687_333, "1516f252827b1409b7b55c1a44671e7e59b857bf2bb3732f3af62c996e40412f"),
+            ("wiktionary-en-all-nopic", "wiktionary/wiktionary_en_all_nopic_2026-11",
+             14_847_562_421, "a2909d79f62ae05b644310566d68e766100fe7cdd5a061b0e4f2a585c853b8fb"),
+            ("wikibooks-en-all-maxi", "wikibooks/wikibooks_en_all_maxi_2026-10",
+             4_739_739_728, "835014cde2c385f80a6388847fb8962429966a3a64a03b58552f1684cc83e7c8"),
+            ("wikivoyage-en-all-maxi", "wikivoyage/wikivoyage_en_all_maxi_2026-09",
+             1_071_168_673, "ebaf235b4f95aa7f8666e0a613578577569eb6c81562ebcf397a7ba52173c848"),
+            ("wikiversity-en-all-maxi", "wikiversity/wikiversity_en_all_maxi_2026-11",
+             2_110_167_855, "745bb4de7abb255fa31520cf2be0ca558b57d85419d63b142ec370a97e4a7735"),
+            ("libretexts-en-med", "libretexts/libretexts.org_en_med_2025-01",
+             1_192_567_339, "1def4fb3c76d347cfd2af9eabd8f8edefd24086cc17b476130f710214a5bbc1e"),
+            ("libretexts-en-bio", "libretexts/libretexts.org_en_bio_2025-01",
+             2_240_946_728, "aa914c19a690429b5d41ccbc91ba8cf7bc2980211b998c8a4a82ef3a21375321"),
+            ("libretexts-en-chem", "libretexts/libretexts.org_en_chem_2025-01",
+             2_182_916_266, "83ba2fbfe36d72abe919661de5548103bb6674749bc26531cd61f83d8a825764"),
+            ("libretexts-en-eng", "libretexts/libretexts.org_en_eng_2025-01",
+             678_394_631, "3d4b25d03082172f4793625163b366a7d21655a5f8868d0758a9c3649ce9d5c2"),
+            ("libretexts-en-phys", "libretexts/libretexts.org_en_phys_2026-01",
+             559_554_453, "ace498581e085093cc86383439342d9ff5a4604bd87f6b82448c019e1264830f"),
+            ("libretexts-en-geo", "libretexts/libretexts.org_en_geo_2026-01",
+             1_188_116_861, "ffceff9d0d14dbd2e154c6734658257daf301bde18962ee0d87aa1dd0d5cfaef"),
+            ("libretexts-en-math", "libretexts/libretexts.org_en_math_2026-01",
+             830_646_230, "7a07f9a4c7ad1ca51c300d573bc74df27a5556f7c4c6fe9407bc337ad9b7b4c8")
         ]
 
         let essentials = Set(PackCatalog.packs(for: .essentials, language: .english).map(\.id))
@@ -225,7 +259,14 @@ final class PackCatalogTests: XCTestCase {
         let all = Set(PackCatalog.packs(for: .all, language: .english).map(\.id))
         for edition in editions {
             let entry = try XCTUnwrap(entries.first { $0.pack.id == edition.id })
-            XCTAssertEqual(entry.pack.source.absoluteString, "https://download.kiwix.org/zim/\(edition.path).zim")
+            XCTAssertEqual(entry.pack.source.path, "/zim/\(edition.path).zim")
+            if entry.pack.source.host != "download.kiwix.org" {
+                XCTAssertEqual(entry.pack.source.host, "mirror.download.kiwix.org")
+                let fallback = try XCTUnwrap(entry.fallbackMirror)
+                let fallbackHost = edition.path.hasPrefix("stack_exchange/") ? "download.kiwix.org" : "ftp.fau.de"
+                XCTAssertEqual(fallback.host, fallbackHost)
+                XCTAssertEqual(fallback.lastPathComponent, entry.pack.source.lastPathComponent)
+            }
             XCTAssertEqual(entry.pack.sizeEstimate, edition.bytes)
             XCTAssertEqual(entry.pack.sha256, edition.sha256)
             XCTAssertEqual(entry.section, .extended)
