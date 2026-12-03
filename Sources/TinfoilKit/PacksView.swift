@@ -6,8 +6,12 @@ struct PacksView: View {
     let library: InstalledLibrary
     let onPublisherImport: () async -> Void
     @State private var language: PackCatalog.Language?
+    @State private var query = ""
+
+    private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        let entries = PackCatalog.matchingEntries(searchText, language: language)
         List {
             Section("Library downloads") {
                 Picker("Language", selection: $language) {
@@ -16,73 +20,94 @@ struct PacksView: View {
                         Text(option.title).tag(Optional(option))
                     }
                 }
-                ForEach(PackCatalog.Preset.allCases, id: \.self) { preset in
-                    let bytes = downloads.sizeEstimate(for: preset, language: language)
-                    Button {
-                        downloads.start(preset, language: language)
-                    } label: {
-                        HStack {
-                            Label(preset.action, systemImage: "arrow.down.circle")
-                            if !downloads.restoring, bytes > 0 {
-                                Spacer()
-                                Text(bytes.formatted(.byteCount(style: .file)))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .accessibilityIdentifier(preset.action)
-                    .disabled(downloads.restoring || bytes == 0)
-                }
-                if let error = downloads.downloadAllError {
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Text("Essentials includes compact references. Recommended uses larger Wikipedia selections and includes repair guides where available. Pick a language to include its optional Essentials and Recommended editions. Download all includes all current catalog packs in the selected languages. Bulk downloads use Wi-Fi.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                if searchText.isEmpty { presetDownloads }
             }
             if let error = PackCatalog.loadError {
                 Text(error).foregroundStyle(.secondary)
             }
-            NavigationLink {
-                InstalledPackUpdatesView(downloads: downloads, library: library, onImport: onPublisherImport)
-            } label: {
-                Label("Check installed books for updates", systemImage: "arrow.clockwise")
-            }
-            NavigationLink {
-                KiwixDiscoveryView(downloads: downloads, library: library, onImport: onPublisherImport)
-            } label: {
-                Label("Find publisher books", systemImage: "magnifyingglass")
-            }
-            NavigationLink {
-                PortableLibraryView(downloads: downloads)
-            } label: {
-                Label("Install offline kit from Files", systemImage: "folder")
-            }
-            if !downloads.publisherDownloads.isEmpty {
-                Section("Publisher downloads") {
-                    ForEach(downloads.publisherDownloads, id: \.editionKey) { pack in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(pack.title).font(.headline)
-                            Text(pack.sizeEstimate.formatted(.byteCount(style: .file))).font(.footnote)
-                            Text(pack.attribution).font(.footnote)
-                            PackDownloadControls(downloads: downloads, pack: pack)
-                        }
-                    }
-                }
-            }
+            if searchText.isEmpty { browseActions }
             ForEach(PackCatalog.Section.allCases, id: \.self) { section in
-                let entries = PackCatalog.entries.filter {
-                    $0.section == section && (language == nil || $0.language == language)
-                }
-                if !entries.isEmpty {
+                let sectionEntries = entries.filter { $0.section == section }
+                if !sectionEntries.isEmpty {
                     Section(section.title) {
-                        ForEach(entries, content: row)
+                        ForEach(sectionEntries, content: row)
                     }
+                }
+            }
+            if !searchText.isEmpty {
+                Section {
+                    if entries.isEmpty {
+                        Text("No catalog packs match.").foregroundStyle(.secondary)
+                    }
+                    publisherSearchLink("Continue in Kiwix", query: searchText)
+                } footer: {
+                    Text("Kiwix search uses the internet. You can review the search terms before sending them.")
                 }
             }
         }
         .navigationTitle("Content packs")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search catalog packs")
+    }
+
+    @ViewBuilder private var presetDownloads: some View {
+        ForEach(PackCatalog.Preset.allCases, id: \.self) { preset in
+            let bytes = downloads.sizeEstimate(for: preset, language: language)
+            Button {
+                downloads.start(preset, language: language)
+            } label: {
+                HStack {
+                    Label(preset.action, systemImage: "arrow.down.circle")
+                    if !downloads.restoring, bytes > 0 {
+                        Spacer()
+                        Text(bytes.formatted(.byteCount(style: .file)))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityIdentifier(preset.action)
+            .disabled(downloads.restoring || bytes == 0)
+        }
+        if let error = downloads.downloadAllError {
+            Text(error).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var browseActions: some View {
+        Section {
+            Text("Essentials includes compact references. Recommended uses larger Wikipedia selections and includes repair guides where available. Pick a language to include its optional Essentials and Recommended editions. Download all includes all current catalog packs in the selected languages. Bulk downloads use Wi-Fi.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        NavigationLink {
+            InstalledPackUpdatesView(downloads: downloads, library: library, onImport: onPublisherImport)
+        } label: {
+            Label("Check installed books for updates", systemImage: "arrow.clockwise")
+        }
+        publisherSearchLink("Find publisher books")
+        NavigationLink {
+            PortableLibraryView(downloads: downloads)
+        } label: {
+            Label("Install offline kit from Files", systemImage: "folder")
+        }
+        if !downloads.publisherDownloads.isEmpty {
+            Section("Publisher downloads") {
+                ForEach(downloads.publisherDownloads, id: \.editionKey) { pack in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(pack.title).font(.headline)
+                        Text(pack.sizeEstimate.formatted(.byteCount(style: .file))).font(.footnote)
+                        Text(pack.attribution).font(.footnote)
+                        PackDownloadControls(downloads: downloads, pack: pack)
+                    }
+                }
+            }
+        }
+    }
+
+    private func publisherSearchLink(_ title: LocalizedStringKey, query: String = "") -> some View {
+        NavigationLink {
+            KiwixDiscoveryView(downloads: downloads, library: library, onImport: onPublisherImport, initialQuery: query)
+        } label: {
+            Label(title, systemImage: "magnifyingglass")
+        }
     }
 
     private func row(for entry: PackDownloads.CatalogEntry) -> some View {

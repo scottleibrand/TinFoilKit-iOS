@@ -16,6 +16,8 @@ Download packs individually over Wi-Fi or choose **Download Essentials**, **Down
 
 In **Content Packs → Extended library**, download practical Q&A and guides, English Wikimedia reference books, and seven LibreTexts textbook collections. The practical Q&A includes vehicle and bicycle repair, gardening, cooking, electronics, and sustainable living. Each English archive is available individually and counts toward **Download all** when English is selected. The CDC Travelers’ Health archive is dated November 2024, and MedlinePlus is dated January 2025. Use current publisher guidance when connected. [Archive editions and terms](CATALOG-AUDIT.md#desktop-extended-archives) · [Practical and reference editions](CATALOG-AUDIT.md#practical-and-reference-library-expansion)
 
+Use **Search catalog packs** to find editions by title, topic, or language without internet. If you want more results, **Continue in Kiwix** copies the search into the publisher screen for review. **Search Kiwix** sends it when you tap the button.
+
 Open **Downloads** to see bytes received, transfer speed, and estimated time remaining for active book, map, and model downloads. The estimate updates as data arrives and clears when a transfer stalls, pauses, or moves on to verification.
 
 Pack downloads retry after temporary connection failures and publisher errors. A saved cellular transfer can be resumed from its own row, and the button indicates that cellular data is allowed. Bulk downloads use Wi-Fi. When the publisher supports resuming and iOS still has the partial file, the retry picks up where it left off. Otherwise it starts the file again. [Apple’s download resumption guide](https://developer.apple.com/documentation/foundation/pausing-and-resuming-downloads)

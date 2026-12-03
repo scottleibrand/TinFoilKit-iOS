@@ -6,14 +6,23 @@ struct KiwixDiscoveryView: View {
     @ObservedObject var downloads: PackDownloads
     let library: InstalledLibrary
     let onImport: () async -> Void
-    var seriesPack: PublishedPack? = nil
+    let seriesPack: PublishedPack?
     private var editionSeries: KiwixCatalog.EditionSeries? {
         seriesPack.flatMap { KiwixCatalog.EditionSeries(archiveURL: $0.source) }
     }
-    @State private var query = ""
+    @State private var query: String
     @State private var books: [KiwixCatalog.Book]?
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
+
+    init(downloads: PackDownloads, library: InstalledLibrary, onImport: @escaping () async -> Void,
+         seriesPack: PublishedPack? = nil, initialQuery: String = "") {
+        self.downloads = downloads
+        self.library = library
+        self.onImport = onImport
+        self.seriesPack = seriesPack
+        _query = State(initialValue: initialQuery)
+    }
 
     var body: some View {
         List {
