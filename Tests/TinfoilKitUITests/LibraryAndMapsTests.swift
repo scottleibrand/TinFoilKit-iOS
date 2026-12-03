@@ -443,6 +443,114 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertFalse(pin.exists)
     }
 
+    func testDesktopPlaceDraftSurvivesRelaunchAndSavesAfterPairingAgain() throws {
+        guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_PLACE_DRAFT_INVITATION"] else {
+            throw XCTSkip("Start the isolated desktop places fixture with family editing enabled.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off", "-hasSeenOfflineStarterGuide", "YES"]
+        let desktop = app.navigationBars["Desktop kit"]
+        let places = app.navigationBars["Desktop places"]
+        let editor = app.navigationBars["Desktop pin"]
+        let edit = app.buttons["Edit desktop places"]
+        let add = app.buttons["Add desktop pin"]
+        let resume = app.buttons.matching(identifier: "desktop-resume-place-draft").firstMatch
+        let save = editor.buttons["Save"]
+        let nameField = app.textFields["Name"]
+        let coordinates = app.textFields["Latitude and longitude"]
+        let name = "UI draft pin " + String(UUID().uuidString.prefix(8))
+        let coordinateText = "47.61, -122.33"
+        let noteText = "Use the north entrance."
+        let pinRows = app.staticTexts.matching(identifier: name)
+        let pin = pinRows.firstMatch
+
+        func noteField() -> XCUIElement {
+            let multiline = app.textViews["Note"].firstMatch
+            return multiline.exists ? multiline : app.textFields["Note"].firstMatch
+        }
+
+        func openDesktop() {
+            let entry = app.buttons["Desktop kit"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            entry.tap()
+            XCTAssertTrue(desktop.waitForExistence(timeout: 5))
+        }
+
+        func pair() {
+            let field = app.textFields["Desktop invitation link"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText(invitation)
+            app.buttons["Connect and copy files"].tap()
+            XCTAssertTrue(edit.waitForExistence(timeout: 20))
+        }
+
+        func openPlaces() {
+            edit.tap()
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+        }
+
+        func resumeDraft() {
+            for _ in 0..<4 where !resume.isHittable { app.swipeUp() }
+            XCTAssertTrue(resume.waitForExistence(timeout: 5))
+            resume.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        }
+
+        app.launch()
+        openDesktop()
+        XCTAssertFalse(resume.exists, "Use a fresh simulator draft store.")
+        pair()
+        openPlaces()
+        add.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        nameField.tap()
+        nameField.typeText(name)
+        coordinates.tap()
+        coordinates.typeText(coordinateText)
+        let note = noteField()
+        note.tap()
+        note.typeText(noteText)
+        editor.buttons["Done"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        openDesktop()
+        XCTAssertFalse(edit.exists, "The new session must begin without a paired connection.")
+        resumeDraft()
+        XCTAssertEqual(nameField.value as? String, name)
+        XCTAssertEqual(coordinates.value as? String, coordinateText)
+        XCTAssertEqual(noteField().value as? String, noteText)
+        XCTAssertFalse(save.isEnabled)
+        editor.buttons["Done"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
+        pair()
+        openPlaces()
+        XCTAssertFalse(pin.exists, "Keeping a draft on the phone must leave the desktop unchanged.")
+        places.buttons["Done"].tap()
+        XCTAssertTrue(places.waitForNonExistence(timeout: 5))
+        resumeDraft()
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 15))
+        XCTAssertFalse(resume.exists, "A successful desktop save must clear the local draft.")
+
+        openPlaces()
+        XCTAssertTrue(pin.waitForExistence(timeout: 10))
+        XCTAssertEqual(pinRows.count, 1)
+        pin.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(noteField().value as? String, noteText)
+        let delete = app.buttons["Delete desktop pin"]
+        if !delete.isHittable { app.swipeUp() }
+        delete.tap()
+        app.buttons["Delete from desktop kit"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertFalse(pin.exists)
+    }
+
     func testCopiesSelectedMapAreaFromPairedDesktopKit() throws {
         guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_INVITATION"] else {
             throw XCTSkip("Start the desktop transfer fixture with Seattle detail on a dedicated simulator.")

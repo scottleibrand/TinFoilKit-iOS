@@ -31,7 +31,16 @@ struct DesktopKitView: View {
     @State private var notesDrafts: [DesktopNotesDraftStore.Draft] = []
     @State private var notesDraftIssue: String?
     @State private var showingDesktopPlaces = false
+    @State private var openingPlaceDraft: DesktopPlaceDraftStore.Draft?
+    @State private var placeDrafts: [DesktopPlaceDraftStore.Draft] = []
+    @State private var placeDraftIssue: String?
     private let notesDraftStore = DesktopNotesDraftStore()
+    private let placeDraftStore = DesktopPlaceDraftStore()
+
+    private var draftKitName: String {
+        let name = catalog?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (1...240).contains(name.utf8.count) ? name : "Desktop kit"
+    }
 
     var body: some View {
         Form {
@@ -68,6 +77,25 @@ struct DesktopKitView: View {
                 }
             } footer: {
                 Text("On the computer running Tinfoil Kit, open Share with family. Scan its QR code or paste the pairing link from the QR code while connected to the same Wi-Fi.")
+            }
+            if !placeDrafts.isEmpty || placeDraftIssue != nil {
+                Section("Desktop place drafts") {
+                    ForEach(placeDrafts) { draft in
+                        Button {
+                            openingPlaceDraft = draft
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Resume place draft")
+                                Text(draft.displayName).font(.subheadline).foregroundStyle(.secondary)
+                                Text(draft.kitName).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .privacySensitive()
+                        .accessibilityIdentifier("desktop-resume-place-draft")
+                        .disabled(operation != nil)
+                    }
+                    if let placeDraftIssue { Text(placeDraftIssue).foregroundStyle(.secondary) }
+                }
             }
             if let catalog {
                 Section(catalog.name) {
@@ -150,6 +178,7 @@ struct DesktopKitView: View {
         }
         .onAppear(perform: updateDiscovery)
         .onAppear(perform: refreshNotesDrafts)
+        .onAppear(perform: refreshPlaceDrafts)
         .onChange(of: scenePhase) { updateDiscovery() }
         .onDisappear {
             discovery.stop()
@@ -185,18 +214,23 @@ struct DesktopKitView: View {
             }
         }
         .sheet(isPresented: $showingDesktopNotes, onDismiss: refreshNotesDrafts) {
-            if let kit, let catalog {
-                let name = catalog.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                DesktopNotesEditor(kit: kit, kitName: (1...240).contains(name.utf8.count) ? name : "Desktop kit",
-                                   draftID: kit.notesDraftID, store: notesDraftStore)
+            if let kit {
+                DesktopNotesEditor(kit: kit, kitName: draftKitName, draftID: kit.draftIdentity, store: notesDraftStore)
             }
         }
         .sheet(item: $openingNotesDraft, onDismiss: refreshNotesDrafts) { draft in
-            DesktopNotesEditor(kit: kit?.notesDraftID == draft.id ? kit : nil, kitName: draft.kitName,
+            DesktopNotesEditor(kit: kit?.draftIdentity == draft.id ? kit : nil, kitName: draft.kitName,
                                draftID: draft.id, store: notesDraftStore)
         }
-        .sheet(isPresented: $showingDesktopPlaces) {
-            if let kit { DesktopPlacesEditor(kit: kit, phoneHome: household.snapshot.home) }
+        .sheet(isPresented: $showingDesktopPlaces, onDismiss: refreshPlaceDrafts) {
+            if let kit {
+                DesktopPlacesEditor(kit: kit, kitName: draftKitName, phoneHome: household.snapshot.home,
+                                    store: placeDraftStore)
+            }
+        }
+        .sheet(item: $openingPlaceDraft, onDismiss: refreshPlaceDrafts) { draft in
+            DesktopPlaceEditForm(kit: kit?.draftIdentity == draft.kitID ? kit : nil, edit: draft,
+                                 phoneHome: household.snapshot.home, store: placeDraftStore, stored: true) { _ in }
         }
     }
 
@@ -206,6 +240,15 @@ struct DesktopKitView: View {
             notesDraftIssue = nil
         } catch {
             notesDraftIssue = error.localizedDescription
+        }
+    }
+
+    private func refreshPlaceDrafts() {
+        do {
+            placeDrafts = try placeDraftStore.drafts()
+            placeDraftIssue = nil
+        } catch {
+            placeDraftIssue = error.localizedDescription
         }
     }
 
