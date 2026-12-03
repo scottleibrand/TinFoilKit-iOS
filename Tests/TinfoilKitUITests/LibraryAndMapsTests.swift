@@ -322,6 +322,89 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertEqual(app.textViews["Household notes"].value as? String, "Meet at the library after the drill.")
     }
 
+    func testDesktopNotesDraftSurvivesRelaunchAndSavesAfterPairingAgain() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let invitation = environment["TINFOILKIT_TEST_DESKTOP_NOTES_INVITATION"] else {
+            throw XCTSkip("Start the isolated desktop notes fixture with family editing enabled.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-mapDownloadPolicy", "off", "-hasSeenOfflineStarterGuide", "YES"]
+        let desktop = app.navigationBars["Desktop kit"]
+        let edit = app.buttons["Edit desktop notes"]
+        let resume = app.buttons.matching(identifier: "desktop-resume-notes-draft").firstMatch
+        let navigation = app.navigationBars["Desktop notes"]
+        let editor = app.textViews["Desktop notes"]
+        let save = navigation.buttons["Save"]
+        let done = navigation.buttons["Done"]
+        let addition = " Offline draft " + String(UUID().uuidString.prefix(8))
+
+        func openDesktop() {
+            let entry = app.buttons["Desktop kit"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            entry.tap()
+            XCTAssertTrue(desktop.waitForExistence(timeout: 5))
+        }
+
+        func pair() {
+            let field = app.textFields["Desktop invitation link"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText(invitation)
+            app.buttons["Connect and copy files"].tap()
+            XCTAssertTrue(edit.waitForExistence(timeout: 20))
+        }
+
+        app.launch()
+        openDesktop()
+        XCTAssertFalse(resume.exists, "Use a fresh synthetic desktop identity.")
+        pair()
+        edit.tap()
+        XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        editor.typeText(addition)
+        let draft = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(draft.contains(addition))
+        done.tap()
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        openDesktop()
+        XCTAssertFalse(edit.exists, "The new session must begin without a paired connection.")
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, draft)
+        XCTAssertFalse(save.isEnabled)
+        done.tap()
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+
+        pair()
+        edit.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, draft)
+        if let concurrentEdit = environment["TFK_TEST_DESKTOP_NOTES_CONFLICT_TEXT"] {
+            let keep = app.buttons["Keep my draft"]
+            XCTAssertTrue(keep.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts[concurrentEdit].exists)
+            XCTAssertFalse(save.isEnabled)
+            keep.tap()
+        }
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+        wait(for: [enabled], timeout: 10)
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Saved to desktop kit"].waitForExistence(timeout: 15))
+        done.tap()
+        XCTAssertTrue(navigation.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(resume.exists, "A successful desktop save must clear the local draft.")
+
+        edit.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, draft, "Reopening reads the saved notes from the desktop.")
+        done.tap()
+    }
+
     func testAddsAndRemovesADesktopPin() throws {
         guard let invitation = ProcessInfo.processInfo.environment["TINFOILKIT_TEST_DESKTOP_PLACES_INVITATION"] else {
             throw XCTSkip("Start the isolated desktop places fixture with family editing enabled.")
