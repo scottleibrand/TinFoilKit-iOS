@@ -19,6 +19,12 @@ struct WSDOTClosure: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct WSDOTClosureSnapshot: Codable, Equatable, Sendable {
+    struct RouteAdvisories: Sendable {
+        var onRoadAndDirection: [WSDOTClosure] = []
+        var nearby: [WSDOTClosure] = []
+        var count: Int { onRoadAndDirection.count + nearby.count }
+    }
+
     static let maximumResponseBytes = 1_048_576
     static let west = -123.2
     static let south = 46.9
@@ -95,24 +101,38 @@ struct WSDOTClosureSnapshot: Codable, Equatable, Sendable {
              lastModified: Self.header(lastModified) ?? self.lastModified, closures: closures)
     }
 
-    // The source describes road geometry, without a verified association to local routing edges.
-    func advisories(near route: [WSDOTCoordinate]) -> [WSDOTClosure] {
-        guard !closures.isEmpty, let segments = ClosureRouteIndex.localSegments(route),
-              let localRoute = ClosureRouteIndex(segments) else { return [] }
-        var matches: [WSDOTClosure] = []
+    // A matching route name and direction still do not identify an exact graph edge.
+    func advisories(for route: MapRoute, mode: MapTravelMode) -> RouteAdvisories? {
+        let coordinates = route.points.map { WSDOTCoordinate(latitude: $0.latitude, longitude: $0.longitude) }
+        let sections = mode == .driving ? route.roadSections : []
+        guard let segments = ClosureRouteIndex.localSegments(coordinates, roadSections: sections),
+              let localRoute = ClosureRouteIndex(segments) else { return nil }
+        var result = RouteAdvisories()
         for closure in closures {
-            guard !Task.isCancelled else { return [] }
-            if closure.lines.contains(where: { line in
+            guard !Task.isCancelled else { return nil }
+            let road = ClosureRoadReference(closure.road)
+            let direction = closure.direction.flatMap(ClosureDirection.init)
+            var isNearby = false
+            let matchesRoute = closure.lines.contains { line in
                 zip(line, line.dropFirst()).contains { start, end in
-                    !Task.isCancelled && localRoute.isNear(ClosureSegment(start, end))
+                    guard !Task.isCancelled else { return false }
+                    let segment = ClosureSegment(start, end)
+                    if let road, let direction, road.direction.map({ $0 == direction }) ?? true,
+                       localRoute.contains(near: segment, where: {
+                        $0.matches(road: road.identifier, direction: direction, along: segment)
+                    }) { return true }
+                    if !isNearby {
+                        isNearby = localRoute.contains(near: segment, where: {
+                            $0.isNear(segment, distance: ClosureRouteIndex.distance)
+                        })
+                    }
+                    return false
                 }
-            }) { matches.append(closure) }
+            }
+            if matchesRoute { result.onRoadAndDirection.append(closure) }
+            else if isNearby { result.nearby.append(closure) }
         }
-        return Task.isCancelled ? [] : matches
-    }
-
-    static func canMatch(route: [WSDOTCoordinate]) -> Bool {
-        ClosureRouteIndex.localSegments(route) != nil
+        return Task.isCancelled ? nil : result
     }
 
     private static func validate(_ closures: [WSDOTClosure], checkedAt: Date) throws {
@@ -226,23 +246,86 @@ struct WSDOTClosureSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+private struct ClosureRoadReference: Hashable {
+    let identifier: String
+    let direction: ClosureDirection?
+
+    init?(_ text: String) {
+        var tokens = text.uppercased().split { !$0.isLetter && !$0.isNumber }
+        if let last = tokens.last, let direction = ClosureDirection(String(last)), direction != .both {
+            self.direction = direction
+            tokens.removeLast()
+        } else {
+            direction = nil
+        }
+        guard tokens.count >= 2, let number = tokens.last,
+              (1...3).contains(number.utf8.count), number.utf8.allSatisfy({ (48...57).contains($0) }),
+              let normalized = Int(number), normalized > 0 else { return nil }
+        let system: String
+        switch tokens.dropLast().joined(separator: " ") {
+        case "I", "INTERSTATE": system = "I"
+        case "US", "U S", "US ROUTE", "U S ROUTE": system = "US"
+        case "SR", "WA", "STATE ROUTE": system = "WA"
+        default: return nil
+        }
+        identifier = "\(system) \(normalized)"
+    }
+}
+
+private enum ClosureDirection: Hashable {
+    case both, north, east, south, west
+
+    init?(_ text: String) {
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "BOTH DIRECTIONS", "BOTH": self = .both
+        case "NORTHBOUND", "NORTH", "NB", "N": self = .north
+        case "EASTBOUND", "EAST", "EB", "E": self = .east
+        case "SOUTHBOUND", "SOUTH", "SB", "S": self = .south
+        case "WESTBOUND", "WEST", "WB", "W": self = .west
+        default: return nil
+        }
+    }
+
+    func agrees(dx: Double, dy: Double, length: Double) -> Bool {
+        let minimumProjection = length * 0.85
+        switch self {
+        case .both: return true
+        case .north: return dy >= minimumProjection
+        case .east: return dx >= minimumProjection
+        case .south: return -dy >= minimumProjection
+        case .west: return -dx >= minimumProjection
+        }
+    }
+}
+
 private struct ClosureRouteIndex {
-    private static let distance = 40.0
+    static let distance = 40.0
     private let segments: [ClosureSegment]
     private var buckets: [ClosureCell: [Int]] = [:]
     private var longSegments: [ClosureSegment] = []
 
-    static func localSegments(_ route: [WSDOTCoordinate]) -> [ClosureSegment]? {
+    static func localSegments(_ route: [WSDOTCoordinate], roadSections: [MapRoute.RoadSection]) -> [ClosureSegment]? {
         guard (2...50_000).contains(route.count) else { return nil }
+        var roads: [Int: Set<ClosureRoadReference>] = [:]
+        for section in roadSections {
+            guard !Task.isCancelled else { return nil }
+            let range = section.pointIndices
+            guard route.indices.contains(range.lowerBound), route.indices.contains(range.upperBound) else { continue }
+            let names = Set(section.names.compactMap(ClosureRoadReference.init))
+            for index in range.dropLast() {
+                roads[index] = roads[index].map { $0.intersection(names) } ?? names
+            }
+        }
         let southwest = WSDOTCoordinate(latitude: WSDOTClosureSnapshot.south, longitude: WSDOTClosureSnapshot.west)
         let northeast = WSDOTCoordinate(latitude: WSDOTClosureSnapshot.north, longitude: WSDOTClosureSnapshot.east)
         let coverage = ClosureSegment(southwest, northeast)
         var result: [ClosureSegment] = []
         var wideSegments = 0
-        for (start, end) in zip(route, route.dropFirst()) {
+        for (index, pair) in zip(route, route.dropFirst()).enumerated() {
+            let (start, end) = pair
             guard !Task.isCancelled, start.isValid, end.isValid else { return nil }
             guard abs(start.longitude - end.longitude) <= 180 else { continue }
-            let segment = ClosureSegment(start, end)
+            let segment = ClosureSegment(start, end, roads: roads[index] ?? [])
             guard segment.boundsAreNear(coverage, distance: Self.distance) else { continue }
             if !segment.isIndexable {
                 wideSegments += 1
@@ -265,13 +348,13 @@ private struct ClosureRouteIndex {
         }
     }
 
-    func isNear(_ closure: ClosureSegment) -> Bool {
+    func contains(near closure: ClosureSegment, where matches: (ClosureSegment) -> Bool) -> Bool {
         guard let cells = closure.cells(padding: Self.distance) else {
-            return segments.contains { !Task.isCancelled && $0.isNear(closure, distance: Self.distance) }
+            return segments.contains { !Task.isCancelled && matches($0) }
         }
-        return longSegments.contains { !Task.isCancelled && $0.isNear(closure, distance: Self.distance) }
+        return longSegments.contains { !Task.isCancelled && matches($0) }
             || cells.contains { cell in
-                buckets[cell]?.contains { !Task.isCancelled && segments[$0].isNear(closure, distance: Self.distance) }
+                buckets[cell]?.contains { !Task.isCancelled && matches(segments[$0]) }
                     == true
             }
     }
@@ -287,6 +370,11 @@ private struct ClosureSegment {
         let x: Double
         let y: Double
 
+        init(x: Double, y: Double) {
+            self.x = x
+            self.y = y
+        }
+
         init(_ coordinate: WSDOTCoordinate) {
             let latitude = (WSDOTClosureSnapshot.south + WSDOTClosureSnapshot.north) / 2
             let longitude = (WSDOTClosureSnapshot.west + WSDOTClosureSnapshot.east) / 2
@@ -301,14 +389,16 @@ private struct ClosureSegment {
     private let maxX: Double
     private let minY: Double
     private let maxY: Double
+    let roads: Set<ClosureRoadReference>
 
-    init(_ start: WSDOTCoordinate, _ end: WSDOTCoordinate) {
+    init(_ start: WSDOTCoordinate, _ end: WSDOTCoordinate, roads: Set<ClosureRoadReference> = []) {
         self.start = Point(start)
         self.end = Point(end)
         minX = min(self.start.x, self.end.x)
         maxX = max(self.start.x, self.end.x)
         minY = min(self.start.y, self.end.y)
         maxY = max(self.start.y, self.end.y)
+        self.roads = roads
     }
 
     private func cellRanges(padding: Double) -> (x: ClosedRange<Int>, y: ClosedRange<Int>) {
@@ -341,6 +431,33 @@ private struct ClosureSegment {
         let limit = distance * distance
         return squaredDistance(from: other.start) <= limit || squaredDistance(from: other.end) <= limit
             || other.squaredDistance(from: start) <= limit || other.squaredDistance(from: end) <= limit
+    }
+
+    func matches(road: String, direction: ClosureDirection, along other: Self) -> Bool {
+        guard boundsAreNear(other, distance: 15) else { return false }
+        let matchingRoads = roads.filter { $0.identifier == road }
+        guard !matchingRoads.isEmpty else { return false }
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let length = hypot(dx, dy)
+        let otherDX = other.end.x - other.start.x
+        let otherDY = other.end.y - other.start.y
+        let otherLength = hypot(otherDX, otherDY)
+        let signedDirections = Set(matchingRoads.compactMap(\.direction))
+        let agrees = direction == .both || (signedDirections.isEmpty
+            ? direction.agrees(dx: dx, dy: dy, length: length) : signedDirections == [direction])
+        guard length >= 20, otherLength >= 20, agrees,
+              abs(dx * otherDX + dy * otherDY) >= 0.94 * length * otherLength else { return false }
+        let ux = dx / length
+        let uy = dy / length
+        let first = (other.start.x - start.x) * ux + (other.start.y - start.y) * uy
+        let second = (other.end.x - start.x) * ux + (other.end.y - start.y) * uy
+        let low = max(0, min(first, second))
+        let high = min(length, max(first, second))
+        guard high - low >= 20 else { return false }
+        let lowPoint = Point(x: start.x + low * ux, y: start.y + low * uy)
+        let highPoint = Point(x: start.x + high * ux, y: start.y + high * uy)
+        return other.squaredDistance(from: lowPoint) <= 225 && other.squaredDistance(from: highPoint) <= 225
     }
 
     private func straddles(_ other: Self) -> Bool {
