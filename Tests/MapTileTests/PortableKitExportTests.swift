@@ -77,6 +77,63 @@ final class PortableKitExportTests: XCTestCase {
         }
     }
 
+    func testDamagedDestinationFailsReadbackBeforePublication() async throws {
+        let pack = try starter()
+        let source = try bundledStarter(pack)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = InstalledLibrary(directory: root.appendingPathComponent("Library", isDirectory: true))
+        let regions = RegionalBundleStorage(directory: root.appendingPathComponent("Maps", isDirectory: true))
+        let exporter = PortableKitExport(library: library, regions: regions)
+        let destination = root.appendingPathComponent("Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let options = try await exporter.available()
+        let filename = pack.source.lastPathComponent
+        do {
+            _ = try await exporter.export(options, to: destination) { fraction in
+                guard fraction == 0.5,
+                      let names = try? FileManager.default.contentsOfDirectory(atPath: destination.path),
+                      let stage = names.first(where: { $0.hasPrefix(".tinfoilkit-portable-") }),
+                      let file = try? FileHandle(forUpdating: destination.appendingPathComponent(stage)
+                        .appendingPathComponent(filename)) else { return }
+                defer { try? file.close() }
+                guard let first = (try? file.read(upToCount: 1))?.first else { return }
+                try? file.seek(toOffset: 0)
+                try? file.write(contentsOf: Data([first ^ 1]))
+            }
+            XCTFail("Expected the destination checksum to fail.")
+        } catch let failure as ExportReadback.ChecksumMismatch {
+            XCTAssertEqual(failure.filename, filename)
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        let retry = try await exporter.export(options, to: destination) { _ in }
+        XCTAssertEqual(try Data(contentsOf: retry.appendingPathComponent(filename)), try Data(contentsOf: source))
+    }
+
+    func testCancellationDuringDestinationVerificationLeavesNoKit() async throws {
+        let pack = try starter()
+        _ = try bundledStarter(pack)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = InstalledLibrary(directory: root.appendingPathComponent("Library", isDirectory: true))
+        let regions = RegionalBundleStorage(directory: root.appendingPathComponent("Maps", isDirectory: true))
+        let exporter = PortableKitExport(library: library, regions: regions)
+        let destination = root.appendingPathComponent("Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let options = try await exporter.available()
+        let task = Task {
+            try await exporter.export(options, to: destination) { fraction in
+                if fraction > 0.5 && fraction < 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation during destination verification.")
+        } catch is CancellationError {
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        }
+    }
+
     func testStarterAndPortlandExportIntoOneFolder() async throws {
         let pack = try starter()
         _ = try bundledStarter(pack)

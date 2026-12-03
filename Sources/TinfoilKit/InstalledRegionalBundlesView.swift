@@ -34,7 +34,9 @@ struct InstalledRegionalBundlesView: View {
             .toolbar {
                 if exportTask != nil {
                     ToolbarItem(placement: .principal) {
-                        ProgressView(value: exportProgress) { Text("Exporting bundle") }
+                        ProgressView(value: exportProgress) {
+                            Text(exportProgress < 0.5 ? "Exporting bundle" : "Checking saved files")
+                        }
                     }
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { exportTask?.cancel() }
@@ -100,6 +102,7 @@ struct InstalledRegionalBundlesView: View {
                 Button("Export bundle to Files", systemImage: "square.and.arrow.up") {
                     choosingDestination = installed
                 }
+                .accessibilityIdentifier("export-regional-bundle-\(manifest.region)")
             }
             Button("Remove regional bundle", role: .destructive) { pendingRemoval = installed }
                 .accessibilityIdentifier("remove-regional-bundle-\(manifest.region)")

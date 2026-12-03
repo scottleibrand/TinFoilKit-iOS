@@ -6,7 +6,16 @@ extension RegionalBundleStorage {
         ShareableRegionalBundle(installed: installed) != nil
     }
 
-    func export(_ installed: Installed, to destination: URL, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
+    static func verifyExport(_ installed: Installed, at folder: URL, advance: (Int) -> Void) throws {
+        try Task.checkCancellation()
+        guard let bundle = ShareableRegionalBundle(installed: installed) else {
+            throw RegionalBundleExportError.unlistedEdition
+        }
+        try bundle.verify(at: folder, assets: installed.manifest.assets, advance: advance)
+    }
+
+    func export(_ installed: Installed, to destination: URL, verifyDestination: Bool = true,
+                progress: @escaping @Sendable (Double) -> Void) throws -> URL {
         try Task.checkCancellation()
         guard let bundle = ShareableRegionalBundle(installed: installed) else {
             throw RegionalBundleExportError.unlistedEdition
@@ -15,9 +24,25 @@ extension RegionalBundleStorage {
         let accessed = destination.startAccessingSecurityScopedResource()
         defer { if accessed { destination.stopAccessingSecurityScopedResource() } }
         func copy(to folder: URL) throws -> URL {
-            try withInstalledEdition(installed) { edition in
-                try bundle.copy(edition, to: folder, progress: progress)
+            let writeScale = verifyDestination ? 0.5 : 1.0
+            let staging = try withInstalledEdition(installed) { edition in
+                try bundle.stage(edition, in: folder) { progress($0 * writeScale) }
             }
+            defer { try? FileManager.default.removeItem(at: staging) }
+            if verifyDestination {
+                // The source edition can be used again while the destination is read.
+                let assets = installed.manifest.assets
+                let total = assets.downloadByteCount
+                var verified: Int64 = 0
+                progress(0.5)
+                try bundle.verify(at: staging, assets: assets) { count in
+                    verified += Int64(count)
+                    if verified < total { progress(0.5 + 0.5 * Double(verified) / Double(total)) }
+                }
+            }
+            let ready = try bundle.publish(staging, in: folder)
+            progress(1)
+            return ready
         }
         guard accessed else { return try copy(to: destination) }
         var coordinationError: NSError?
@@ -44,6 +69,7 @@ private enum RegionalBundleExportError: LocalizedError {
 }
 
 private struct ShareableRegionalBundle {
+    private static let publicationLock = NSLock()
     let id: String
     let manifest: Data
     let notice: Data
@@ -66,8 +92,7 @@ private struct ShareableRegionalBundle {
         self.notice = notice
     }
 
-    func copy(_ edition: RegionalBundleStorage.Edition, to destination: URL,
-              progress: @Sendable (Double) -> Void) throws -> URL {
+    func stage(_ edition: RegionalBundleStorage.Edition, in destination: URL, progress: (Double) -> Void) throws -> URL {
         try Task.checkCancellation()
         let destinationPath = destination.standardizedFileURL.resolvingSymlinksInPath().path
         let sourcePath = edition.folder.standardizedFileURL.resolvingSymlinksInPath().path
@@ -87,7 +112,8 @@ private struct ShareableRegionalBundle {
         let files = FileManager.default
         let staging = destination.appendingPathComponent(".tinfoilkit-export-\(UUID().uuidString)", isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: false)
-        defer { try? files.removeItem(at: staging) }
+        var complete = false
+        defer { if !complete { try? files.removeItem(at: staging) } }
         let routingManifest = try Self.readSmallFile(edition.routing.appendingPathComponent("manifest.json"))
         var routingLength = UInt32(routingManifest.count).littleEndian
         var routingPrefix = Data("TFKROUTE".utf8)
@@ -113,19 +139,42 @@ private struct ShareableRegionalBundle {
         try Task.checkCancellation()
         try manifest.write(to: staging.appendingPathComponent("manifest.json"))
         try notice.write(to: staging.appendingPathComponent("NOTICE.md"))
+        complete = true
+        return staging
+    }
 
-        let occupiedNames = Set(try files.contentsOfDirectory(atPath: destination.path).map { $0.lowercased() })
-        var name = id
-        var suffix = 2
-        while occupiedNames.contains(name.lowercased()) {
-            name = "\(id)-\(suffix)"
-            suffix += 1
+    func publish(_ staging: URL, in destination: URL) throws -> URL {
+        try Self.publicationLock.withLock {
+            try Task.checkCancellation()
+            let files = FileManager.default
+            let occupiedNames = Set(try files.contentsOfDirectory(atPath: destination.path).map { $0.lowercased() })
+            var name = id
+            var suffix = 2
+            while occupiedNames.contains(name.lowercased()) {
+                name = "\(id)-\(suffix)"
+                suffix += 1
+            }
+            let ready = destination.appendingPathComponent(name, isDirectory: true)
+            try Task.checkCancellation()
+            try files.moveItem(at: staging, to: ready)
+            return ready
         }
-        let ready = destination.appendingPathComponent(name, isDirectory: true)
+    }
+
+    func verify(at folder: URL, assets: RegionalBundleManifest.Assets, advance: (Int) -> Void) throws {
         try Task.checkCancellation()
-        try files.moveItem(at: staging, to: ready)
-        progress(1)
-        return ready
+        let properties = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard folder.isFileURL, properties.isDirectory == true, properties.isSymbolicLink == false else {
+            throw RegionalBundleExportError.invalidDestination
+        }
+        for (filename, expected) in [("manifest.json", manifest), ("NOTICE.md", notice)] {
+            try ExportReadback.verify(folder.appendingPathComponent(filename), byteCount: Int64(expected.count),
+                                      sha256: Self.hex(SHA256.hash(data: expected))) { _ in }
+        }
+        for asset in assets.downloadFiles {
+            try ExportReadback.verify(folder.appendingPathComponent(asset.filename), byteCount: asset.byteCount,
+                                      sha256: asset.sha256, advance: advance)
+        }
     }
 
     private static func readSmallFile(_ file: URL) throws -> Data {
