@@ -55,18 +55,7 @@ struct MapDownloadsView: View {
 
     @ViewBuilder private var areaControls: some View {
         if let selection = areaDownload.selection {
-            if case .saving(let completed) = areaDownload.status {
-                ProgressView(value: Double(completed), total: Double(selection.tileCount)) {
-                    Text("Saving map tiles")
-                } currentValueLabel: {
-                    Text("\(completed.formatted()) of \(selection.tileCount.formatted()) tiles")
-                }
-                Button("Pause area download") { areaDownload.pause() }
-            } else {
-                Text(areaDownload.status == .incomplete ? "Area download interrupted." : "Area download paused.")
-                Button("Resume area download") { areaDownload.resume() }
-                Button("Discard pending area", role: .cancel) { areaDownload.discard() }
-            }
+            MapAreaDownloadControls(download: areaDownload, selection: selection)
         } else if let viewport {
             if areaDownload.status == .saved {
                 Label("Selected area saved", systemImage: "checkmark.circle")
@@ -102,5 +91,31 @@ struct MapDownloadsView: View {
             try await exploration.clearSavedTiles()
             await measure()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct MapAreaDownloadControls: View {
+    @ObservedObject var download: MapAreaDownload
+    let selection: MapAreaSelection
+    var inGlobalDownloads = false
+
+    private var identifierPrefix: String { inGlobalDownloads ? "global-" : "" }
+
+    var body: some View {
+        if case .saving(let completed) = download.status {
+            ProgressView(value: Double(completed), total: Double(selection.tileCount)) {
+                Text("Saving map tiles")
+            } currentValueLabel: {
+                Text("\(completed.formatted()) of \(selection.tileCount.formatted()) tiles")
+            }
+            Button("Pause area download", action: download.pause)
+                .accessibilityIdentifier(identifierPrefix + "pause-map-area")
+        } else {
+            Text(download.status == .incomplete ? "Area download interrupted." : "Area download paused.")
+            Button("Resume area download", action: download.resume)
+                .accessibilityIdentifier(identifierPrefix + "resume-map-area")
+            Button("Discard pending area", role: .cancel, action: download.discard)
+                .accessibilityIdentifier(identifierPrefix + "discard-map-area")
+        }
     }
 }
