@@ -1409,13 +1409,29 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(exportKit.waitForExistence(timeout: 8))
         exportKit.tap()
         XCTAssertTrue(portableKitToggle(starterTitle, in: app).waitForExistence(timeout: 12), app.debugDescription)
-        XCTAssertTrue(portableKitToggle(regionTitle, in: app).waitForExistence(timeout: 8), app.debugDescription)
+        let exportPortland = portableKitToggle(regionTitle, in: app)
+        XCTAssertTrue(exportPortland.waitForExistence(timeout: 8), app.debugDescription)
+        let preset = app.buttons["Copy preset"]
+        XCTAssertTrue(preset.waitForExistence(timeout: 8), app.debugDescription)
+        preset.tap()
+        app.buttons["Essentials"].tap()
+        XCTAssertEqual(exportPortland.value as? String, "0")
+        preset.tap()
+        app.buttons["Essentials + maps"].tap()
+        XCTAssertEqual(exportPortland.value as? String, "1")
         let chooseDestination = app.buttons["Choose destination"]
         for _ in 0..<4 where !chooseDestination.isHittable { app.swipeUp() }
         XCTAssertTrue(chooseDestination.isEnabled)
         chooseDestination.tap()
         try pickRegionalFolder("Portable Export Destination", marker: "keep", requiresFixture: true, in: app)
+        let confirmExport = app.buttons["Export kit"]
+        XCTAssertTrue(confirmExport.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Kit size"].exists)
         let saved = app.alerts["Offline kit saved"]
+        XCTAssertFalse(saved.exists, "Selecting a destination should leave the export ready for review.")
+        for _ in 0..<4 where !confirmExport.isHittable { app.swipeUp() }
+        XCTAssertTrue(confirmExport.isEnabled)
+        confirmExport.tap()
         XCTAssertTrue(saved.waitForExistence(timeout: 45), app.debugDescription)
         XCTAssertTrue(saved.staticTexts.allElementsBoundByIndex.contains { $0.label.contains("Tinfoil Kit Offline Kit") })
         saved.buttons["OK"].tap()
