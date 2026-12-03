@@ -18,7 +18,8 @@ struct NearbyRegionalCatalog {
         (id: "seattle-portland-2026-11-29", graph: "cdc5d1ba7c54f60caa58f1b570ca128f6144c5413876a55875a8f18f73ffc1d1"),
         (id: "washington-dc-2026-11-30", graph: "1edf551c45791829bd3b9aa6f9cab0d6c8fe5a55dfee311a44966fc96d2dc830"),
         (id: "new-york-city-2026-12-02", graph: "d37f8cadd3fafa9b169f070861c9c9e2fff0b63ef8c667b4cc153a255ad8578e"),
-        (id: "san-francisco-bay-area-2026-12-02", graph: "7a9be61dbeea514c12d8ff3163f1f8faa2db41936b238a52fd8bc4381140cd22")
+        (id: "san-francisco-bay-area-2026-12-02", graph: "7a9be61dbeea514c12d8ff3163f1f8faa2db41936b238a52fd8bc4381140cd22"),
+        (id: "bay-sacramento-2026-12-02", graph: "987af2e6f55713e8c66fd85bb87b378dbfb295a72b815b7fd2fe871fe1d69d28")
     ].flatMap { item -> [NearbyRegionalAsset] in
         guard let entry = RegionalBundleCatalog.publishedEntries.first(where: { $0.id == item.id }),
               let file = Bundle.main.url(forResource: item.id, withExtension: "json", subdirectory: "NearbyRegional"),

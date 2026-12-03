@@ -110,9 +110,9 @@ private struct ShareableRegionalBundle {
               Self.hex(SHA256.hash(data: manifest)) == entry.source.sha256,
               let decoded = try? JSONDecoder().decode(RegionalBundleManifest.self, from: manifest),
               decoded == installed.manifest else { return nil }
-        let dateSuffix = "-" + String(entry.edition.prefix(10))
-        guard entry.id.hasSuffix(dateSuffix),
-              let noticeFile = Bundle.main.url(forResource: String(entry.id.dropLast(dateSuffix.count)) + "-NOTICE",
+        // The catalog ID uses the publication date. The edition records the source timestamp.
+        guard let publicationSuffix = entry.id.range(of: #"-[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression),
+              let noticeFile = Bundle.main.url(forResource: String(entry.id[..<publicationSuffix.lowerBound]) + "-NOTICE",
                                                withExtension: "md", subdirectory: "NearbyRegional"),
               let notice = try? Self.readSmallFile(noticeFile) else { return nil }
         self.id = entry.id

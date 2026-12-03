@@ -106,6 +106,8 @@ The **New York City area** bundle is about 627 MB. It includes all five boroughs
 
 The **San Francisco Bay Area** bundle is about 684 MB. It includes a basemap, regional search, and walking and driving directions for San Francisco, the East Bay, the Peninsula, San José, central Marin, and Napa. [Bay Area data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-san-francisco-bay-area-2026-12-02)
 
+The **Bay Area–Sacramento corridor** bundle is about 1 GB. Its basemap, place search, and connected routing graph extend the Bay Area edition through Vallejo, Fairfield, Vacaville and Davis to Sacramento and West Sacramento. [Corridor data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-bay-sacramento-2026-12-02)
+
 To move a published regional bundle between devices without downloading it again, open **Map → + → Installed regional bundles → Export bundle to Files** and choose a destination folder. The app saves a new edition folder with verified files and the original notice. On the other device, select that folder from **Map → + → Import regional bundle**. The destination needs space for a full copy.
 
 In Map, press and hold a location to copy its coordinates, set it as home, or save a named pin. Map search accepts saved place names and coordinates such as `40.7128, -74.0060`, `40.7128 N 74.0060 W`, and `40°42′46″N 74°0′22″W`. The Household tab keeps notes, home, and pins on the device.
