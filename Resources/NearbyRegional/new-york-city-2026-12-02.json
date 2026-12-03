@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-new-york-city-2026-12-02/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -73.67,
+        "north": 40.96,
+        "south": 40.4799999,
+        "west": -74.36
+      },
+      "byteCount": 113019784,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "493b49225c26039f4038ba52ac629d54aac6ee8e1a88a5c820f3493acac95edc",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-new-york-city-2026-12-02/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 253595648,
+      "filename": "places.sqlite",
+      "sha256": "67c1a5b6c2ca9fb5ce6a80a89404eeed7ef829b8e57ddb39a222bad9e9b90eb6",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-new-york-city-2026-12-02/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 260270829,
+      "filename": "routing.tfkroute",
+      "sha256": "38eddda63cc40ebb983aa9000461a6e0d85f151c6fef57aba796baace22fdcea",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-new-york-city-2026-12-02/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -73.671,
+    "north": 40.96,
+    "south": 40.48,
+    "west": -74.359
+  },
+  "dataVersion": "2026-12-01T20:58:13Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "New York City area",
+  "schemaVersion": 2,
+  "source": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-new-york-city-2026-12-02/source.osm.pbf",
+  "sourceSHA256": "bedcc4e1a9cccfe7f9b0f56533337fb8307919305d1a36688b2fe680ef516170"
+}
