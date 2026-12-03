@@ -80,3 +80,30 @@ On December 2, 2026, all seven Kiwix Metalinks supplied the exact archive length
 | MedlinePlus Health Reference | 2025-01 | 1,944,841,111 | [Metadata](https://download.kiwix.org/zim/zimit/medlineplus.gov_en_all_2025-01.zim.meta4) |
 
 The full Amateur Radio Q&A download matched the 77,108,284-byte size and publisher SHA-256. A native macOS reader check opened the archive, built a full-text index, and resolved an offline HTML result for “dipole antenna.” Kiwix’s separate SHA-256 sidecars also matched all seven Metalinks. Download, search, and offline reader checks on an iPhone remain open.
+
+
+## Practical and reference library expansion
+
+On December 2, 2026, official Kiwix Metalinks and separate SHA-256 sidecars matched all 17 additions below. The configured Kiwix mirror and the listed fallback for each edition returned one-byte HTTPS 206 responses with the expected total length. FAU serves as the fallback for the Wikimedia and LibreTexts books. These editions add 37,942,988,569 bytes to **Download all** before index storage. Users can also download each separately from Extended library. Essentials and Recommended keep their existing sizes. These catalog entries preserve attribution and terms links and keep archive sharing disabled.
+
+| Pack | Edition | Exact bytes | Kiwix Metalink |
+| --- | --- | ---: | --- |
+| Gardening Q&A | 2026-10 | 933,097,375 | [Metadata](https://download.kiwix.org/zim/stack_exchange/gardening.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Cooking Q&A | 2026-10 | 238,098,128 | [Metadata](https://download.kiwix.org/zim/stack_exchange/cooking.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Electronics Q&A | 2026-10 | 4,261,397,539 | [Metadata](https://download.kiwix.org/zim/stack_exchange/electronics.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Vehicle Repair Q&A | 2026-10 | 341,672,133 | [Metadata](https://download.kiwix.org/zim/stack_exchange/mechanics.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Bicycle Repair Q&A | 2026-10 | 499,254,876 | [Metadata](https://download.kiwix.org/zim/stack_exchange/bicycles.stackexchange.com_en_all_2026-10.zim.meta4) |
+| Sustainable Living Q&A | 2026-10 | 27,687,333 | [Metadata](https://download.kiwix.org/zim/stack_exchange/sustainability.stackexchange.com_en_all_2026-10.zim.meta4) |
+| English Wiktionary | 2026-11 | 14,847,562,421 | [Metadata](https://download.kiwix.org/zim/wiktionary/wiktionary_en_all_nopic_2026-11.zim.meta4) |
+| English Wikibooks | 2026-10 | 4,739,739,728 | [Metadata](https://download.kiwix.org/zim/wikibooks/wikibooks_en_all_maxi_2026-10.zim.meta4) |
+| English Wikivoyage | 2026-09 | 1,071,168,673 | [Metadata](https://download.kiwix.org/zim/wikivoyage/wikivoyage_en_all_maxi_2026-09.zim.meta4) |
+| English Wikiversity | 2026-11 | 2,110,167,855 | [Metadata](https://download.kiwix.org/zim/wikiversity/wikiversity_en_all_maxi_2026-11.zim.meta4) |
+| LibreTexts Medicine | 2025-01 | 1,192,567,339 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_med_2025-01.zim.meta4) |
+| LibreTexts Biology | 2025-01 | 2,240,946,728 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_bio_2025-01.zim.meta4) |
+| LibreTexts Chemistry | 2025-01 | 2,182,916,266 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_chem_2025-01.zim.meta4) |
+| LibreTexts Engineering | 2025-01 | 678,394,631 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_eng_2025-01.zim.meta4) |
+| LibreTexts Physics | 2026-01 | 559,554,453 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_phys_2026-01.zim.meta4) |
+| LibreTexts Earth Sciences | 2026-01 | 1,188,116,861 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_geo_2026-01.zim.meta4) |
+| LibreTexts Mathematics | 2026-01 | 830,646,230 | [Metadata](https://download.kiwix.org/zim/libretexts/libretexts.org_en_math_2026-01.zim.meta4) |
+
+The complete 27,687,333-byte Sustainable Living Q&A archive matched the published SHA-256. The dedicated simulator imported it with checksum verification, built a full-text index, found a passage about compost, and opened its original article from the installed archive without fetching content. To repeat the check, stage the exact ZIM filename in the simulator app’s Documents folder and run `MapTileTests/OfflineAskRetrievalTests/testPublishedSustainableLivingPackInstallsAndOpensAnOfflineCitation`.
