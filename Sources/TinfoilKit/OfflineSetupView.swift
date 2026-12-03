@@ -3,6 +3,7 @@ import ZIMArchive
 
 struct OfflineSetupView: View {
     @ObservedObject var packs: PackDownloads
+    let home: HouseholdPlace?
     @ObservedObject private var model = OfflineModelStore.shared
     @ObservedObject private var region = RegionalDownloadController.shared
     @Environment(\.dismiss) private var dismiss
@@ -192,9 +193,19 @@ struct OfflineSetupView: View {
                     .accessibilityIdentifier("setup-resume-region")
                 }
             } else {
+                let homePoint = home.map { MapRoute.Point(latitude: $0.latitude, longitude: $0.longitude) }
+                let homeRegions = RegionalBundleCatalog.covering(homePoint, in: regions)
+                let homeIDs = Set(homeRegions.map(\.id))
                 Picker("Regional map", selection: $regionID) {
                     Text("No region").tag(nil as String?)
-                    ForEach(regions) { entry in
+                    if !homeRegions.isEmpty {
+                        Section("Covers Home") {
+                            ForEach(homeRegions) { entry in
+                                Text(entry.region).tag(Optional(entry.id))
+                            }
+                        }
+                    }
+                    ForEach(regions.filter { !homeIDs.contains($0.id) }) { entry in
                         Text(entry.region).tag(Optional(entry.id))
                     }
                 }

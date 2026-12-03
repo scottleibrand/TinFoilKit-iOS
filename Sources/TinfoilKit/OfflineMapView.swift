@@ -223,7 +223,10 @@ struct OfflineMapView: View {
                 InstalledRegionalBundlesView(storage: bundleStorage) { try await regionalBundlesChanged() }
             }
             .sheet(isPresented: $downloadingRegionalBundle) {
-                RegionalBundleDownloadView()
+                let center = MapPosition(savedPosition)?.coordinate
+                RegionalBundleDownloadView(mapCenter: center.map {
+                    MapRoute.Point(latitude: $0.latitude, longitude: $0.longitude)
+                })
             }
             .sheet(isPresented: $showingMapDownloads) {
                 MapDownloadsView(exploration: exploration)
