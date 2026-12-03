@@ -89,11 +89,13 @@ final class DesktopKitConnection: Sendable {
     private let endpoint: URL
     private let key: String
     private let session: URLSession
+    let notesDraftID: String
 
-    private init(endpoint: URL, key: String, session: URLSession) {
+    private init(endpoint: URL, key: String, session: URLSession, pin: Data) {
         self.endpoint = endpoint
         self.key = key
         self.session = session
+        notesDraftID = pin.map { String(format: "%02x", $0) }.joined()
     }
 
     deinit {
@@ -129,7 +131,7 @@ final class DesktopKitConnection: Sendable {
                   result.key.range(of: #"^tk_[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
                 throw ConnectionError.invalidResponse
             }
-            return DesktopKitConnection(endpoint: origin.url, key: result.key, session: session)
+            return DesktopKitConnection(endpoint: origin.url, key: result.key, session: session, pin: invitation.pin)
         } catch {
             session.invalidateAndCancel()
             if delegate.rejectedServerTrust { throw ConnectionError.unverifiedDesktop }
