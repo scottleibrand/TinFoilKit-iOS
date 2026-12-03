@@ -49,11 +49,17 @@ struct MapViewport: Equatable, Sendable {
 actor ExploredMapTiles {
     static let directory = URL.applicationSupportDirectory
         .appendingPathComponent("ExploredMapTiles-v1", isDirectory: true)
+    private static let sourceURL = URL(string: "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7")!
+    private static let sourceETag = #""9e09dd251e816c0ea9208e1e34c28eba-2572""#
     static let shared = ExploredMapTiles(
         directory: directory,
-        source: URL(string: "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7")!,
-        expectedETag: #""9e09dd251e816c0ea9208e1e34c28eba-2572""#
+        source: sourceURL,
+        expectedETag: sourceETag
     )
+
+    static func areaDownloadSource() -> PMTileArchive {
+        PMTileArchive(url: sourceURL, allowsCellular: false, expectedETag: sourceETag)
+    }
 
     let directory: URL
     private let source: PMTileArchive
@@ -71,7 +77,8 @@ actor ExploredMapTiles {
         case available, saved, missing
     }
 
-    func save(_ tile: MapTile, seed: PMTileArchive?, download: Bool, allowsCellular: Bool = true) async -> Outcome {
+    func save(_ tile: MapTile, seed: PMTileArchive?, download: Bool, allowsCellular: Bool = true,
+              archiveOverride: PMTileArchive? = nil) async -> Outcome {
         let generation = self.generation
         let file = directory
             .appendingPathComponent(String(tile.zoom), isDirectory: true)
@@ -82,7 +89,7 @@ actor ExploredMapTiles {
         if let seed, (try? await seed.contains(tile)) == true { return .available }
         guard download, generation == self.generation, !Task.isCancelled else { return .missing }
         do {
-            let archive = allowsCellular ? source : nonCellularSource
+            let archive = archiveOverride ?? (allowsCellular ? source : nonCellularSource)
             let bytes = try await archive.vectorTile(tile) ?? Data()
             guard generation == self.generation, !Task.isCancelled else { return .missing }
             if !prepared {

@@ -33,6 +33,7 @@ struct OfflineMapView: View {
     @StateObject private var location = MapLocation()
     @StateObject private var spokenGuidance = SpokenRouteGuidance()
     @StateObject private var exploration = MapExploration()
+    @StateObject private var areaDownload = MapAreaDownload()
     @AppStorage("lastOfflineMapPosition") private var savedPosition = ""
     @AppStorage(MapDistanceUnits.preferenceKey) private var distanceUnits = MapDistanceUnits.automatic
     @AppStorage(RouteNarrationLanguage.preferenceKey) private var routeLanguage = RouteNarrationLanguage.automatic
@@ -229,7 +230,7 @@ struct OfflineMapView: View {
                 })
             }
             .sheet(isPresented: $showingMapDownloads) {
-                MapDownloadsView(exploration: exploration)
+                MapDownloadsView(exploration: exploration, areaDownload: areaDownload, viewport: viewport)
             }
             .sheet(isPresented: $showingDistanceUnits) {
                 NavigationStack {
@@ -371,7 +372,7 @@ struct OfflineMapView: View {
                     closureSnapshot: wsdotClosures.enabled ? wsdotClosures.snapshot : nil,
                     basemapCoverage: basemapCoverage,
                     savedPlaces: savedPlaces,
-                    tileRevision: exploration.revision,
+                    tileRevision: exploration.revision + areaDownload.revision,
                     onViewport: { viewport, position in
                         if self.viewport != viewport { self.viewport = viewport }
                         if savedPosition != position.encoded { savedPosition = position.encoded }

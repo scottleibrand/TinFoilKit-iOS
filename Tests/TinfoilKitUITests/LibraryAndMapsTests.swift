@@ -973,6 +973,27 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertTrue(app.buttons["Clear saved tiles"].exists)
     }
 
+    func testMapDownloadsCanReviewSavingTheVisibleAreaWithAutomaticDownloadsOff() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES", "-mapDownloadPolicy", "off",
+                               "-lastOfflineMapPosition", "47.6062,-122.3321,14"]
+        app.launch()
+        app.tabBars.buttons["Map"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyLocation = springboard.alerts.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Don' AND label ENDSWITH 'Allow'")
+        ).firstMatch
+        if denyLocation.waitForExistence(timeout: 3) { denyLocation.tap() }
+        let mapOptions = app.buttons["Import map data"]
+        XCTAssertTrue(mapOptions.waitForExistence(timeout: 10))
+        mapOptions.tap()
+        app.buttons["Map downloads"].tap()
+        XCTAssertTrue(app.navigationBars["Map downloads"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Tiles to check"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Save visible area"].isEnabled)
+        XCTAssertFalse(app.buttons["Pause area download"].exists)
+    }
+
     func testMapDistanceUnitsPersistAcrossRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
