@@ -258,7 +258,7 @@ For the named catalog download UI test, serve the version 2 fixture with a fresh
 
 Run `TinfoilKitUITests/OfflineSetupUITests` on a dedicated Debug simulator to check the independent download choices. Point it to a fresh regional HTTPS fixture with the same environment variable to verify guided setup resumes the interrupted regional transfer after relaunch and opens its installed basemap. Pass `TEST_RUNNER_TFK_PACK_PROGRESS_FIXTURE_URL` as above to start Essentials in setup and pause it after dismissing setup.
 
-For cross-tab regional controls, start a fresh regional HTTPS fixture with `--hold-first-transfer`, pass its JSON as `TEST_RUNNER_TFK_REGIONAL_GLOBAL_FIXTURE`, and run `TinfoilKitUITests/OfflineSetupUITests/testRegionalDownloadContinuesAcrossTabsAndResumesFromDownloads`. The fixture holds the place transfer until the UI pauses it and confirms the next request resumes from the saved byte offset.
+For cross-tab regional controls, start a fresh regional HTTPS fixture with `--hold-first-transfer`, pass its JSON as `TEST_RUNNER_TFK_REGIONAL_GLOBAL_FIXTURE`, and run `TinfoilKitUITests/OfflineSetupUITests/testRegionalDownloadContinuesAcrossTabsAndResumesFromDownloads`. The test finds a bundled publisher passage with both Search and Ask while the fixture holds the place transfer open. It then pauses in Downloads and confirms the next request resumes from the saved byte offset.
 
 Run `TinfoilKitUITests/RouteBundleOfferUITests` with a fresh regional HTTPS fixture and the same manifest environment variable. The test chooses two coordinates, opens the offered download, resumes after interruption, and checks the same route and its steps after installation.
 
