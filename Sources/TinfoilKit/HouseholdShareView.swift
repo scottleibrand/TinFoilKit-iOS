@@ -18,6 +18,7 @@ struct HouseholdShareView: View {
     @State private var includePins = false
     @State private var includeDirections = false
     @State private var selectedReferenceIDs: Set<String> = []
+    @State private var hostAnswersEnabled = false
     @State private var acceptGuestNotes = false
     @State private var acceptGuestPins = false
     @State private var allowFamilyEditing = false
@@ -67,6 +68,14 @@ struct HouseholdShareView: View {
                         ))
                         .disabled(session.running)
                     }
+                }
+            }
+            if LibraryAnswer.isAvailable {
+                Section {
+                    Toggle("Answer guests with the offline model", isOn: $hostAnswersEnabled)
+                        .disabled(session.running || selectedReferences.isEmpty)
+                } footer: {
+                    Text("Guests can choose to send a question to this phone. Answers use the selected public references, and questions aren’t saved.")
                 }
             }
             Section {
@@ -170,6 +179,9 @@ struct HouseholdShareView: View {
             referenceRevision += 1
         }
         .onDisappear { session.stop() }
+        .onChange(of: session.running) {
+            if !session.running { hostAnswersEnabled = false }
+        }
         .onChange(of: scenePhase) {
             if scenePhase == .background { session.stop() }
         }
@@ -351,7 +363,8 @@ struct HouseholdShareView: View {
             session.start(selected, publicReferences: selectedReferences,
                includesDirections: includeHome && includePins && includeDirections,
                acceptsNotes: acceptGuestNotes && canAcceptGuestProposals,
-               acceptsPins: acceptGuestPins && canAcceptGuestProposals, editor: editor)
+               acceptsPins: acceptGuestPins && canAcceptGuestProposals, editor: editor,
+               offersHostAnswers: hostAnswersEnabled && LibraryAnswer.isAvailable && !selectedReferences.isEmpty)
         }
         .disabled(!((includeNotes && hasNotes) || (includeHome && snapshot.home != nil) ||
                     (includePins && !snapshot.pins.isEmpty) || !selectedReferences.isEmpty ||
@@ -397,7 +410,8 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     func start(_ snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference],
-               includesDirections: Bool, acceptsNotes: Bool, acceptsPins: Bool, editor: HouseholdFamilyEditing?) {
+               includesDirections: Bool, acceptsNotes: Bool, acceptsPins: Bool, editor: HouseholdFamilyEditing?,
+               offersHostAnswers: Bool) {
         guard attempt == nil else { return }
         let id = UUID()
         attempt = id
@@ -408,8 +422,12 @@ private final class HouseholdShareSession: ObservableObject {
             let directions = includesDirections ? await HouseholdShareDirections.prepare(for: snapshot) : []
             guard let self, self.attempt == id, !Task.isCancelled else { return }
             self.foundDirections = includesDirections ? !directions.isEmpty : nil
+            let hostAnswer = offersHostAnswers ? HouseholdHostAnswer(references: publicReferences) { question, passages in
+                try await LibraryAnswer.stream(question: question, passages: passages) { _ in }
+            } : nil
             let page = HouseholdSharePage(snapshot: snapshot, publicReferences: publicReferences, directions: directions,
-                                         acceptsNotes: acceptsNotes, acceptsPins: acceptsPins)
+                                         acceptsNotes: acceptsNotes, acceptsPins: acceptsPins,
+                                         offersHostAnswers: offersHostAnswers)
             let initialPins = Dictionary(uniqueKeysWithValues: snapshot.pins.map { ($0.id, $0) })
             let familyEditing = editor.map { editor in
                 HouseholdShareServer.FamilyEditing(page: {
@@ -421,10 +439,11 @@ private final class HouseholdShareSession: ObservableObject {
                     })
                     return HouseholdSharePage(snapshot: current.snapshot, publicReferences: publicReferences,
                                               directions: directions.filter { unchangedPositions.contains($0.pinID) },
-                                              acceptsNotes: acceptsNotes, acceptsPins: acceptsPins, familyForm: current.form)
+                                              acceptsNotes: acceptsNotes, acceptsPins: acceptsPins, familyForm: current.form,
+                                              offersHostAnswers: offersHostAnswers)
                 }, apply: { editor.apply($0) })
             }
-            self.publish(page, familyEditing: familyEditing, attempt: id)
+            self.publish(page, familyEditing: familyEditing, hostAnswer: hostAnswer, attempt: id)
         }
     }
 
@@ -434,11 +453,12 @@ private final class HouseholdShareSession: ObservableObject {
         familyEditingEnabled = editor.enabled
     }
 
-    private func publish(_ page: HouseholdSharePage, familyEditing: HouseholdShareServer.FamilyEditing?, attempt id: UUID) {
+    private func publish(_ page: HouseholdSharePage, familyEditing: HouseholdShareServer.FamilyEditing?,
+                         hostAnswer: HouseholdHostAnswer?, attempt id: UUID) {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["TFK_TEST_HOUSEHOLD_LOOPBACK"] == "1" {
             pathChanged(HouseholdShareAddress(interface: "lo0", host: "127.0.0.1", address: 0x7f000001, mask: .max),
-                        page: page, familyEditing: familyEditing, attempt: id)
+                        page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, attempt: id)
             return
         }
         #endif
@@ -453,7 +473,9 @@ private final class HouseholdShareSession: ObservableObject {
         self.monitor = monitor
         monitor.pathUpdateHandler = { [weak self] path in
             let localAddress = HouseholdShareAddress.local(in: path.availableInterfaces)
-            Task { @MainActor in self?.pathChanged(localAddress, page: page, familyEditing: familyEditing, attempt: id) }
+            Task { @MainActor in
+                self?.pathChanged(localAddress, page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, attempt: id)
+            }
         }
         monitor.start(queue: DispatchQueue(label: "org.tinfoilkit.share-path"))
     }
@@ -508,7 +530,7 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     private func pathChanged(_ next: HouseholdShareAddress?, page: HouseholdSharePage,
-                             familyEditing: HouseholdShareServer.FamilyEditing?, attempt: UUID) {
+                             familyEditing: HouseholdShareServer.FamilyEditing?, hostAnswer: HouseholdHostAnswer?, attempt: UUID) {
         guard self.attempt == attempt else { return }
         if let address {
             if next != address {
@@ -518,7 +540,8 @@ private final class HouseholdShareSession: ObservableObject {
         }
         guard let next else { return }
         do {
-            let server = try HouseholdShareServer(address: next, page: page, familyEditing: familyEditing) { [weak self] event in
+            let server = try HouseholdShareServer(address: next, page: page, familyEditing: familyEditing,
+                                                  hostAnswer: hostAnswer) { [weak self] event in
                 DispatchQueue.main.async { [weak self] in self?.receive(event, attempt: attempt) }
             }
             address = next

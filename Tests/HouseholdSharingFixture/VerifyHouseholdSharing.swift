@@ -70,6 +70,8 @@ enum VerifyHouseholdSharing {
         precondition((mutationResponse as? HTTPURLResponse)?.statusCode == 404)
         let (_, disabledPin) = try await browser.data(for: pinRequest(at: link))
         precondition((disabledPin as? HTTPURLResponse)?.statusCode == 404)
+        let (_, disabledAnswer) = try await browser.data(for: answerRequest(at: link))
+        precondition((disabledAnswer as? HTTPURLResponse)?.statusCode == 404)
 
         let (body, response) = try await browser.data(from: link)
         let received = String(decoding: body, as: UTF8.self)
@@ -85,6 +87,7 @@ enum VerifyHouseholdSharing {
         precondition(!received.contains("Household check-in worksheet"))
         precondition(!received.contains("Neighborhood status log"))
         precondition(http?.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        precondition(http?.value(forHTTPHeaderField: "Referrer-Policy") == "same-origin")
         let policy = http?.value(forHTTPHeaderField: "Content-Security-Policy")
         precondition(policy == page.contentSecurityPolicy)
         precondition(policy?.contains("default-src 'none'") == true)
@@ -251,10 +254,74 @@ enum VerifyHouseholdSharing {
             } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
                 print("Verified invitation redemption, independent browser access, guest revocation, GPX, proposal review, expiry, and manual stop.")
                 try await verifyFamilyEditing(at: loopback)
+                try await verifyHostAnswers(at: loopback)
                 return
             }
         }
         fatalError("An explicitly stopped link still worked")
+    }
+
+    @MainActor private static func verifyHostAnswers(at address: HouseholdShareAddress) async throws {
+        let reference = HouseholdSharePublicReference(id: "fixture-answer", title: "Fixture guide",
+            text: "Guide\n\nThe radiator valve is on the left.\n\nRadiator valve is named in the credits.",
+            quoteParagraphs: [1])
+        let page = HouseholdSharePage(snapshot: HouseholdSnapshot(notes: "The private radiator valve location"),
+                                      publicReferences: [reference], offersHostAnswers: true)
+        let answer = HouseholdHostAnswer(references: [reference]) { question, passages in
+            precondition(question == "Where is the radiator valve?")
+            precondition(passages.count == 1)
+            precondition(passages[0].excerpt == "The radiator valve is on the left.")
+            try await Task.sleep(for: .seconds(6))
+            return "The valve is on the left [1]."
+        }
+        let (events, emitter) = AsyncStream<HouseholdShareServer.Event>.makeStream()
+        let server = try HouseholdShareServer(address: address, page: page, hostAnswer: answer) {
+            emitter.yield($0)
+        }
+        var iterator = events.makeAsyncIterator()
+        server.start()
+        defer { server.stop() }
+        guard case let .listening(link) = await iterator.next() else { fatalError("Host answer listener failed") }
+        let guest = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        let outsider = URLSession(configuration: .ephemeral)
+        defer {
+            guest.invalidateAndCancel()
+            outsider.invalidateAndCancel()
+        }
+        let request = answerRequest(at: link)
+        let (_, denied) = try await outsider.data(for: request)
+        precondition((denied as? HTTPURLResponse)?.statusCode == 404)
+        server.invite(name: "Answer guest")
+        let invitation = await nextInvitation(&iterator, named: "Answer guest")
+        _ = try await redeem(requiredInvitation(invitation), in: guest, at: link)
+        _ = await nextRoster(&iterator)
+        var crossOrigin = request
+        crossOrigin.setValue("https://outside.example", forHTTPHeaderField: "Origin")
+        let (_, crossOriginResponse) = try await guest.data(for: crossOrigin)
+        precondition((crossOriginResponse as? HTTPURLResponse)?.statusCode == 404)
+        let (data, response) = try await guest.data(for: request)
+        let http = response as? HTTPURLResponse
+        precondition(http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let citations = json?["citations"] as? [[String: Any]]
+        precondition(json?["answer"] as? String == "The valve is on the left [1].")
+        precondition(citations?.first?["anchor"] as? String == "reference-fixture-answer-1")
+        let (_, limited) = try await guest.data(for: request)
+        precondition((limited as? HTTPURLResponse)?.statusCode == 429)
+        server.revokeGuest(invitation.id)
+        _ = await nextRoster(&iterator)
+        let (_, revoked) = try await guest.data(for: request)
+        precondition((revoked as? HTTPURLResponse)?.statusCode == 404)
+        print("Verified opted-in host answers, public passage scope, cited response, cooldown, and guest revocation.")
+    }
+
+    private static func answerRequest(at url: URL) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.httpBody = Data(#"{"question":"Where is the radiator valve?"}"#.utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Tinfoil-Host-Answer")
+        return request
     }
 
     @MainActor private static func verifyFamilyEditing(at address: HouseholdShareAddress) async throws {
@@ -475,6 +542,7 @@ enum VerifyHouseholdSharing {
             let (preview, previewResponse) = try await browser.data(from: invitation)
             let http = previewResponse as? HTTPURLResponse
             precondition(http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Set-Cookie") == nil)
+            precondition(http?.value(forHTTPHeaderField: "Referrer-Policy") == "same-origin")
             let html = String(decoding: preview, as: UTF8.self)
             precondition(!html.contains("Meet by") && !html.contains("Household check-in worksheet"))
         }
@@ -486,6 +554,7 @@ enum VerifyHouseholdSharing {
             fatalError("Invitation did not yield a browser session")
         }
         precondition(http.statusCode == 303)
+        precondition(http.value(forHTTPHeaderField: "Referrer-Policy") == "no-referrer")
         precondition(URL(string: redirect, relativeTo: invitation)?.absoluteURL == link)
         precondition(rawCookie.lowercased().contains("httponly"))
         precondition(rawCookie.lowercased().contains("samesite=strict"))

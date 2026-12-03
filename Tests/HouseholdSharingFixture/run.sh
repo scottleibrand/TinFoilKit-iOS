@@ -3,13 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 output="$(mktemp -d)"
 trap 'rm -rf "$output"' EXIT
-xcrun swiftc -module-cache-path "$output/module-cache" -o "$output/verify" \
+xcrun swiftc -enable-bare-slash-regex -module-cache-path "$output/module-cache" -o "$output/verify" \
     Tests/HouseholdSharingFixture/VerifyHouseholdSharing.swift \
     Sources/TinfoilKit/HouseholdFamilyEditing.swift \
     Sources/TinfoilKit/HouseholdFamilyEditMarkup.swift \
     Sources/TinfoilKit/HouseholdNoteProposal.swift \
     Sources/TinfoilKit/HouseholdPinProposal.swift \
     Sources/TinfoilKit/HouseholdSharing.swift \
+    Sources/TinfoilKit/HouseholdHostAnswer.swift \
+    Sources/TinfoilKit/HouseholdModelAnswerMarkup.swift \
+    Sources/TinfoilKit/AnswerCitations.swift \
     Sources/TinfoilKit/HouseholdShareAccess.swift \
     Sources/TinfoilKit/Household.swift \
     Sources/TinfoilKit/HouseholdResource.swift \
@@ -18,6 +21,7 @@ xcrun swiftc -module-cache-path "$output/module-cache" -o "$output/verify" \
 "$output/verify" "$output"
 
 if command -v node >/dev/null; then
+    node Tests/HouseholdSharingFixture/VerifyHostAnswerMarkup.js
     node - "$output" <<'JS'
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
