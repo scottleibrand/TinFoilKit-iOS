@@ -45,7 +45,7 @@ struct TinfoilKitApp: App {
                     HouseholdView(household: household)
                         .tabItem { Label("Household", systemImage: "house") }
                         .tag(Tab.household)
-                    NWSUpdatesView(store: nwsAlerts, roads: wsdotClosures)
+                    NWSUpdatesView(store: nwsAlerts, roads: wsdotClosures, household: household)
                         .tabItem { Label("Updates", systemImage: "exclamationmark.triangle") }
                         .tag(Tab.updates)
                 }

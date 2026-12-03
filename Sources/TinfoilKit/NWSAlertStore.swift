@@ -14,6 +14,7 @@ final class NWSAlertStore: ObservableObject {
     @Published private(set) var forecastLocation: URL?
     @Published private(set) var forecastIsRefreshing = false
     @Published private(set) var forecastErrorMessage: String?
+    let rivers: NWPSRiverStore
 
     private let cache: NWSAlertCache
     private var homeForecastLocation: URL?
@@ -34,6 +35,7 @@ final class NWSAlertStore: ObservableObject {
          cache: NWSAlertCache = NWSAlertCache(directory: URL.applicationSupportDirectory.appendingPathComponent("NWSAlerts"))) {
         self.defaults = defaults
         self.cache = cache
+        rivers = NWPSRiverStore(directory: cache.directory.appendingPathComponent("RiverGauge", isDirectory: true))
         homeForecastsEnabled = defaults.bool(forKey: "nwsHomeForecastsEnabled")
         let saved = defaults.string(forKey: "nwsAlertArea") ?? ""
         let area = NWSAlertSnapshot.endpoint(for: saved) == nil ? "" : saved
@@ -92,6 +94,7 @@ final class NWSAlertStore: ObservableObject {
         guard allowed != allowMetered else { return }
         allowMetered = allowed
         defaults.set(allowed, forKey: "nwsAlertAllowMetered")
+        rivers.setConnection(path, allowMetered: allowed)
         if !mayRefresh { pauseForConnectionLoss() }
         errorMessage = nil
         forecastErrorMessage = nil
@@ -103,6 +106,7 @@ final class NWSAlertStore: ObservableObject {
             monitor?.cancel()
             monitor = nil
             path = nil
+            rivers.setConnection(nil, allowMetered: allowMetered)
             periodicRefresh?.cancel()
             periodicRefresh = nil
             pauseForConnectionLoss()
@@ -120,6 +124,7 @@ final class NWSAlertStore: ObservableObject {
                 guard let self, self.monitor != nil, self.monitorGeneration == generation,
                       self.path != connection else { return }
                 self.path = connection
+                self.rivers.setConnection(connection, allowMetered: self.allowMetered)
                 if self.mayRefresh {
                     await self.refresh()
                 } else {
@@ -141,6 +146,8 @@ final class NWSAlertStore: ObservableObject {
         await refreshAlerts()
         guard selectedArea == area else { return }
         await updateForecasts(force: false)
+        guard selectedArea == area, !Task.isCancelled else { return }
+        await rivers.refresh()
     }
 
     func refreshAlerts() async {

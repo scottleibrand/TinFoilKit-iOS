@@ -1,6 +1,19 @@
 import Foundation
 
 enum NWSHTTPClient {
+    enum Service: String, Sendable {
+        case weather = "api.weather.gov"
+        case water = "api.water.noaa.gov"
+
+        var contentType: String { self == .weather ? "application/geo+json" : "application/json" }
+
+        func accepts(_ url: URL?) -> Bool {
+            guard let url else { return false }
+            return url.scheme == "https" && url.host == rawValue && url.port == nil
+                && url.user == nil && url.password == nil
+        }
+    }
+
     struct Response: Sendable {
         let body: Data?
         let checkedAt: Date
@@ -10,9 +23,10 @@ enum NWSHTTPClient {
     }
 
     static func fetch(
-        _ endpoint: URL, maximumBytes: Int, allowMetered: Bool, etag: String? = nil, lastModified: String? = nil
+        _ endpoint: URL, maximumBytes: Int, allowMetered: Bool, etag: String? = nil, lastModified: String? = nil,
+        service: Service = .weather
     ) async throws -> Response {
-        guard endpoint.scheme == "https", endpoint.host == "api.weather.gov" else { throw ResponseError.invalid }
+        guard service.accepts(endpoint) else { throw ResponseError.invalid }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.allowsCellularAccess = allowMetered
@@ -23,14 +37,14 @@ enum NWSHTTPClient {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: endpoint)
-        request.setValue("application/geo+json", forHTTPHeaderField: "Accept")
+        request.setValue(service.contentType, forHTTPHeaderField: "Accept")
         request.setValue("TinfoilKit-iOS (+https://github.com/scottleibrand/TinFoilKit-iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
 
-        let (bytes, rawResponse) = try await session.bytes(for: request)
-        guard let response = rawResponse as? HTTPURLResponse, response.url?.scheme == "https",
-              response.url?.host == endpoint.host else { throw ResponseError.invalid }
+        let (bytes, rawResponse) = try await session.bytes(for: request, delegate: RedirectPolicy(service: service))
+        guard let response = rawResponse as? HTTPURLResponse,
+              service.accepts(response.url) else { throw ResponseError.invalid }
         let body: Data?
         switch response.statusCode {
         case 304:
@@ -49,6 +63,17 @@ enum NWSHTTPClient {
         return Response(body: body, checkedAt: .now, expiresAt: httpDate(response.value(forHTTPHeaderField: "Expires")),
                         etag: response.value(forHTTPHeaderField: "ETag"),
                         lastModified: response.value(forHTTPHeaderField: "Last-Modified"))
+    }
+
+    private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
+        let service: Service
+
+        init(service: Service) { self.service = service }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            service.accepts(request.url) ? request : nil
+        }
     }
 
     private static func httpDate(_ text: String?) -> Date? {
