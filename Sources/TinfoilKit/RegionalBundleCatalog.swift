@@ -96,6 +96,11 @@ enum RegionalBundleCatalog {
             id: "san-francisco-bay-area-2026-12-02", region: "San Francisco Bay Area", edition: "2026-12-01T20:58:13Z",
             byteCount: 683_604_929, sha256: "04abbb7cd9f19b91a337387e376f623e3ba890a26e1375a104641d88c82c6396",
             bounds: .init(west: -123.05, south: 37.15, east: -121.65, north: 38.35)
+        ),
+        published(
+            id: "bay-sacramento-2026-12-02", region: "Bay Area–Sacramento corridor", edition: "2026-12-01T20:58:13Z",
+            byteCount: 1_003_555_570, sha256: "a372d87c47de340278764816f929468454e46e30d80aa0102e994f2ce918de07",
+            bounds: .init(west: -123.05, south: 37.15, east: -121.15, north: 38.85)
         )
     ].compactMap { $0 }
 

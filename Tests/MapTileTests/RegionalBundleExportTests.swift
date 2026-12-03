@@ -4,6 +4,16 @@ import XCTest
 @testable import TinfoilKit
 
 final class RegionalBundleExportTests: XCTestCase {
+    func testPublishedEditionsWithOriginalNoticesAreEligibleForExport() throws {
+        for entry in RegionalBundleCatalog.publishedEntries {
+            let file = try XCTUnwrap(Bundle.main.url(forResource: entry.id, withExtension: "json",
+                                                    subdirectory: "NearbyRegional"))
+            let manifest = try RegionalBundleManifest.read(from: file, matchingSHA256: entry.source.sha256)
+            let installed = RegionalBundleStorage.Installed(id: UUID(), manifest: manifest, isUsable: true)
+            XCTAssertTrue(RegionalBundleStorage.canExport(installed), "Missing export notice for \(entry.id)")
+        }
+    }
+
     func testPublishedCorridorExportsVerifiesAndReimportsWithoutOverwriting() async throws {
         let fixture = URL.documentsDirectory.appendingPathComponent("Seattle Portland Corridor Fixture", isDirectory: true)
         let originalManifest = fixture.appendingPathComponent("manifest.json")

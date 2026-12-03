@@ -1,0 +1,48 @@
+{
+  "artifactBaseURL": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-bay-sacramento-2026-12-02/",
+  "assets": {
+    "basemap": {
+      "attribution": "© OpenStreetMap contributors · Protomaps",
+      "bounds": {
+        "east": -121.15,
+        "north": 38.85,
+        "south": 37.15,
+        "west": -123.05
+      },
+      "byteCount": 255000568,
+      "dataVersion": "Protomaps v4 440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "filename": "basemap.pmtiles",
+      "license": "ODbL-1.0",
+      "licenseURL": "https://www.openstreetmap.org/copyright",
+      "sha256": "c5a67706dcfe318b598050620631b77764fd30f5e046eea1eecbdbf64de5c779",
+      "source": "https://data.source.coop/protomaps/openstreetmap/v4.pmtiles?versionId=440HxKhBAVMB.cR3WUFToSUubTpDm6b7",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-bay-sacramento-2026-12-02/basemap.pmtiles"
+    },
+    "places": {
+      "byteCount": 288276480,
+      "filename": "places.sqlite",
+      "sha256": "6ab9f33e2e5f6f0344d453eb3a2d17e7afc844442d68b78db234d229ccbb0e8d",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-bay-sacramento-2026-12-02/places.sqlite"
+    },
+    "routing": {
+      "byteCount": 460278522,
+      "filename": "routing.tfkroute",
+      "sha256": "8024c495d506f10701eca38871d310e7c3dc4453799036a29a42177a6b810eb6",
+      "url": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-bay-sacramento-2026-12-02/routing.tfkroute"
+    }
+  },
+  "attribution": "© OpenStreetMap contributors",
+  "bounds": {
+    "east": -121.15,
+    "north": 38.85,
+    "south": 37.15,
+    "west": -123.05
+  },
+  "dataVersion": "2026-12-01T20:58:13Z",
+  "license": "ODbL-1.0",
+  "licenseURL": "https://www.openstreetmap.org/copyright",
+  "region": "Bay Area–Sacramento corridor",
+  "schemaVersion": 2,
+  "source": "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-bay-sacramento-2026-12-02/source.osm.pbf",
+  "sourceSHA256": "f3103740695d9576ee098c18031007cee8d4f6abcd4360b501ee882516355dda"
+}
