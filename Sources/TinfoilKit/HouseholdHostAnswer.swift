@@ -23,12 +23,13 @@ struct HouseholdHostAnswer: Sendable {
         let title: String
         var anchor: String?
         var bookPath: String?
+        var bookID: String?
     }
 
     struct Passage: Sendable {
         enum Location: Sendable {
             case anchor(String)
-            case bookPage(String)
+            case bookPage(String, bookID: String = "weather")
         }
 
         let title: String
@@ -44,7 +45,7 @@ struct HouseholdHostAnswer: Sendable {
     }
 
     let references: [HouseholdSharePublicReference]
-    var book: HouseholdShareBook? = nil
+    var books: [HouseholdShareBook] = []
     let generate: @MainActor @Sendable (String, [(title: String, excerpt: String)]) async throws -> String?
 
     func respond(to question: String) async -> Reply {
@@ -61,7 +62,7 @@ struct HouseholdHostAnswer: Sendable {
                                score: count * 2 + titleCount * 2)
             }
         }
-        let bookPassages = book?.answerPassages(terms) ?? []
+        let bookPassages = books.flatMap { $0.answerPassages(terms) }
         let passages = (excerpts + bookPassages).sorted { $0.score > $1.score }.prefix(6)
         guard !passages.isEmpty else { return Reply(message: "No matching passages in the shared references.") }
         do {
@@ -74,8 +75,8 @@ struct HouseholdHostAnswer: Sendable {
                 switch passage.location {
                 case .anchor(let anchor):
                     return Citation(number: index + 1, title: passage.title, anchor: anchor)
-                case .bookPage(let path):
-                    return Citation(number: index + 1, title: passage.title, bookPath: path)
+                case .bookPage(let path, let bookID):
+                    return Citation(number: index + 1, title: passage.title, bookPath: path, bookID: bookID)
                 }
             }
             return Reply(answer: answer, citations: citations)

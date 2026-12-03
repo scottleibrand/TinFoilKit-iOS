@@ -43,7 +43,9 @@ async function verify() {
     const document = {
         querySelector(selector) {
             if (selector === "#household-model-answer") return panel;
-            if (selector === 'a[href="?book=index.html"]' && bookShared) return element("a");
+            if (bookShared && ['a[data-household-book="weather"]', 'a[data-household-book="offline-starter"]'].includes(selector)) {
+                return element("a");
+            }
             return null;
         },
         getElementById: id => ({
@@ -69,21 +71,23 @@ async function verify() {
                 ok: true,
                 async json() {
                     return {
-                        answer: "<img src=x onerror=alert(1)> Near the coast [1]. Radio coverage [4] [5]. [2] [3] [6] [7] [8] [9] [10] [11] [12] [13]",
+                        answer: "<img src=x onerror=alert(1)> Near the coast [1]. Radio coverage [4] [5]. [2] [3] [6] [7] [8] [9] [10] [11] [12] [13] [14] [15]",
                         citations: [
                             { number: 1, title: "Tsunami guide", anchor: passageID },
                             { number: 2, title: "External", anchor: "https://example.invalid" },
                             { number: 3, title: "Private note", anchor: privateID },
-                            { number: 4, title: "King County radio record", bookPath },
-                            { number: 5, title: "Maximum length", bookPath: longestBookPath },
-                            { number: 6, title: "Ambiguous", anchor: passageID, bookPath },
-                            { number: 7, title: "Too long", bookPath: "a" + longestBookPath },
-                            { number: 8, title: "External book", bookPath: "https://example.invalid/index.html" },
-                            { number: 9, title: "Path separator", bookPath: "../index.html" },
-                            { number: 10, title: "Encoded path", bookPath: "%2e%2e%2findex.html" },
-                            { number: 11, title: "Query", bookPath: "index.html?private=1" },
-                            { number: 12, title: "Uppercase", bookPath: "Index.html" },
-                            { number: 13, title: "Trailing newline", bookPath: "index.html\n" }
+                            { number: 4, title: "King County radio record", bookPath, bookID: "weather" },
+                            { number: 5, title: "Maximum length", bookPath: longestBookPath, bookID: "weather" },
+                            { number: 6, title: "Ambiguous", anchor: passageID, bookPath, bookID: "weather" },
+                            { number: 7, title: "Too long", bookPath: "a" + longestBookPath, bookID: "weather" },
+                            { number: 8, title: "External book", bookPath: "https://example.invalid/index.html", bookID: "weather" },
+                            { number: 9, title: "Path separator", bookPath: "../index.html", bookID: "weather" },
+                            { number: 10, title: "Encoded path", bookPath: "%2e%2e%2findex.html", bookID: "weather" },
+                            { number: 11, title: "Query", bookPath: "index.html?private=1", bookID: "weather" },
+                            { number: 12, title: "Uppercase", bookPath: "Index.html", bookID: "weather" },
+                            { number: 13, title: "Trailing newline", bookPath: "index.html\n", bookID: "weather" },
+                            { number: 14, title: "Starter guide", bookPath: "earthquake-safety.html", bookID: "offline-starter" },
+                            { number: 15, title: "Unknown book", bookPath: "earthquake-safety.html", bookID: "missing" }
                         ]
                     };
                 }
@@ -124,7 +128,8 @@ async function verify() {
     await submitForm();
     const bookLinks = results.children[0].children.filter(child => child.tag === "a");
     assert.deepEqual(bookLinks.map(link => link.href), [
-        "#" + passageID, "/household?book=" + bookPath, "/household?book=" + longestBookPath
+        "#" + passageID, "/household?book=" + bookPath, "/household?book=" + longestBookPath,
+        "/household?book-id=offline-starter&book=earthquake-safety.html"
     ]);
     assert.match(bookLinks[1]["aria-label"], /King County radio record/);
 

@@ -105,7 +105,7 @@ final class PackCatalogTests: XCTestCase {
         guard installed.contains(where: { $0.pack?.id == "nws-weather-safety" }) else {
             throw XCTSkip("Install the published Weather Safety book in the dedicated simulator.")
         }
-        let prepared = await HouseholdWeatherGuestBook.prepare()
+        let prepared = await HouseholdGuestBookReader.prepare()
         let book = try XCTUnwrap(prepared)
         let home = try XCTUnwrap(book.response(for: "book=index.html"))
         XCTAssertTrue(String(decoding: home, as: UTF8.self).contains("?book=radio-index.html"))
@@ -120,7 +120,7 @@ final class PackCatalogTests: XCTestCase {
         XCTAssertTrue(html.contains("https://www.weather.gov/dsb/county_coverage?State=WA"))
         XCTAssertFalse(html.contains("<script"))
         XCTAssertNil(book.response(for: "book=../index.html"))
-        let host = HouseholdHostAnswer(references: [], book: book) { _, passages in
+        let host = HouseholdHostAnswer(references: [], books: [book]) { _, passages in
             XCTAssertTrue(passages.first?.excerpt.contains("KHB60") == true)
             XCTAssertTrue(passages.first?.excerpt.contains("053033") == true)
             return "The directory lists KHB60 [1]."
@@ -128,6 +128,38 @@ final class PackCatalogTests: XCTestCase {
         let answer = await host.respond(to: "What serves 053033?")
         XCTAssertEqual(answer.citations?.first?.bookPath, "radio-wa-53033.html")
         XCTAssertNil(answer.citations?.first?.anchor)
+    }
+
+    @MainActor
+    func testHouseholdOfflineStarterBookRendersSearchAndExactCitations() throws {
+        let entry = try XCTUnwrap(PackCatalog.entries.first { $0.pack.id == "tinfoil-kit-offline-starter" })
+        guard let file = PackCatalog.bundledCopy(for: entry.pack) else {
+            throw XCTSkip("The standard profile bundles the starter edition.")
+        }
+        let pin = try XCTUnwrap(NearbyPublicManifest(id: entry.pack.editionKey,
+                                                    byteCount: Int(entry.pack.sizeEstimate), sha256: entry.pack.sha256))
+        let book = try XCTUnwrap(HouseholdGuestBookReader.prepareStarter(file: file, pin: pin, title: entry.pack.title))
+        XCTAssertEqual(book.id, "offline-starter")
+        let home = String(decoding: try XCTUnwrap(book.render("index.html")), as: UTF8.self)
+        XCTAssertTrue(home.contains("?book-id=offline-starter&amp;book=earthquake-safety.html"))
+        XCTAssertTrue(home.contains("?book-id=offline-starter&amp;book=license.html"))
+        XCTAssertTrue(home.contains("name=\"book-id\" type=\"hidden\" value=\"offline-starter\""))
+        let results = String(decoding: book.search("aftershocks"), as: UTF8.self)
+        XCTAssertTrue(results.contains("?book-id=offline-starter&amp;book=earthquake-safety.html"))
+        let chapter = String(decoding: try XCTUnwrap(book.render("earthquake-safety.html")), as: UTF8.self)
+        XCTAssertTrue(chapter.contains("drop, cover and hold on"))
+        XCTAssertTrue(chapter.contains("https://www.ready.gov/"))
+        XCTAssertFalse(chapter.contains("<script"))
+        let credits = String(decoding: try XCTUnwrap(book.render("license.html")), as: UTF8.self)
+        XCTAssertTrue(credits.contains("MIT License"))
+        XCTAssertNil(book.render("../index.html"))
+        let answer = try XCTUnwrap(book.answerPassages(["earthquake", "aftershocks"]).first)
+        XCTAssertTrue(answer.excerpt.contains("aftershocks"))
+        guard case .bookPage(let path, let bookID) = answer.location else {
+            return XCTFail("Expected an offline book citation.")
+        }
+        XCTAssertEqual(path, "earthquake-safety.html")
+        XCTAssertEqual(bookID, "offline-starter")
     }
 
     @MainActor
