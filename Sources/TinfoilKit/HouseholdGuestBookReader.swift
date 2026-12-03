@@ -69,6 +69,8 @@ enum HouseholdGuestBookReader {
             render(path: path, from: snapshot, edition: edition)
         }, search: { query in
             search(query: query, entries: entries, edition: edition)
+        }, matches: { query in
+            matches(for: HouseholdHostAnswer.words(query), entries: entries)
         }, answerPassages: { terms in
             answerPassages(for: terms, entries: entries, edition: edition)
         })
@@ -139,6 +141,17 @@ enum HouseholdGuestBookReader {
         guard !terms.isEmpty else {
             return page(title: edition.searchTitle, content: "<p>\(escape(edition.searchPrompt))</p>", edition: edition)
         }
+        let results = matches(for: terms, entries: entries).compactMap { match -> String? in
+            guard let href = HouseholdShareBook.pageURL(match.path, bookID: edition.id) else { return nil }
+            return "<li><a href=\"\(escape(href))\">\(escape(match.title))</a>"
+                + "<p>\(escape(match.excerpt))</p></li>"
+        }
+        let content = results.isEmpty ? "<p>No matching pages in this edition.</p>" : "<ol>\(results.joined())</ol>"
+        return page(title: edition.searchTitle, content: content, edition: edition, query: query)
+    }
+
+    private static func matches(for terms: Set<String>, entries: [SearchEntry]) -> [HouseholdShareBook.Match] {
+        guard !terms.isEmpty else { return [] }
         let ranked = entries.compactMap { entry -> (entry: SearchEntry, score: Int)? in
             guard let score = entry.score(for: terms) else { return nil }
             return (entry, score)
@@ -147,14 +160,9 @@ enum HouseholdGuestBookReader {
             if first.score == second.score { return first.entry.path < second.entry.path }
             return first.score > second.score
         }
-        let results = matches.prefix(20).compactMap { match -> String? in
-            let match = match.entry
-            guard let href = HouseholdShareBook.pageURL(match.path, bookID: edition.id) else { return nil }
-            return "<li><a href=\"\(escape(href))\">\(escape(match.title))</a>"
-                + "<p>\(escape(match.excerpt))</p></li>"
+        return matches.prefix(20).map { match in
+            HouseholdShareBook.Match(path: match.entry.path, title: match.entry.title, excerpt: match.entry.excerpt)
         }
-        let content = results.isEmpty ? "<p>No matching pages in this edition.</p>" : "<ol>\(results.joined())</ol>"
-        return page(title: edition.searchTitle, content: content, edition: edition, query: query)
     }
 
     private static func answerSections(in main: Element, path: String, edition: Edition) throws -> [String] {
