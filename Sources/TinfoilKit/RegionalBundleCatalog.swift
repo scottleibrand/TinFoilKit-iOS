@@ -8,15 +8,28 @@ enum RegionalBundleCatalog {
         let byteCount: Int64
         let source: RegionalBundleDownloadSource
         let bounds: RoutingPack.Bounds?
+        private(set) var setupStorageBytes: Int64
 
         init(id: String, region: String, edition: String, byteCount: Int64,
-             source: RegionalBundleDownloadSource, bounds: RoutingPack.Bounds? = nil) {
+             source: RegionalBundleDownloadSource, bounds: RoutingPack.Bounds? = nil,
+             pinnedManifestFile: URL? = nil) {
             self.id = id
             self.region = region
             self.edition = edition
             self.byteCount = byteCount
             self.source = source
             self.bounds = bounds
+            // Without a verified manifest, the routing asset could account for the entire transfer.
+            setupStorageBytes = RegionalBundleDownload.requiredStorageBytes(
+                downloadBytes: byteCount, routingBytes: byteCount, remainingBytes: byteCount
+            ) ?? .max
+            if let pinnedManifestFile,
+               let manifest = try? RegionalBundleManifest.read(from: pinnedManifestFile, matchingSHA256: source.sha256),
+               matches(manifest) {
+                setupStorageBytes = RegionalBundleDownload.requiredStorageBytes(
+                    downloadBytes: byteCount, routingBytes: manifest.assets.routing.byteCount, remainingBytes: byteCount
+                ) ?? .max
+            }
         }
 
         func matches(_ manifest: RegionalBundleManifest) -> Bool {
@@ -90,7 +103,9 @@ enum RegionalBundleCatalog {
                                   sha256: String, bounds: RoutingPack.Bounds) -> Entry? {
         let url = "https://github.com/scottleibrand/TinFoilKit-iOS/releases/download/region-\(id)/manifest.json"
         guard let source = try? RegionalBundleDownloadSource(url: url, sha256: sha256) else { return nil }
-        return Entry(id: id, region: region, edition: edition, byteCount: byteCount, source: source, bounds: bounds)
+        let pinnedManifestFile = Bundle.main.url(forResource: id, withExtension: "json", subdirectory: "NearbyRegional")
+        return Entry(id: id, region: region, edition: edition, byteCount: byteCount, source: source, bounds: bounds,
+                     pinnedManifestFile: pinnedManifestFile)
     }
 
     #if DEBUG

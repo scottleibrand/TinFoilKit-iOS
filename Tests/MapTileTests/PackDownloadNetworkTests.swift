@@ -1,7 +1,38 @@
 import XCTest
 @testable import TinfoilKit
+import ZIMArchive
 
 final class PackDownloadNetworkTests: XCTestCase {
+    @MainActor
+    func testCapacityUsesTheInitialSearchModeAndPreservesReplacementHeadroom() throws {
+        let complete = try XCTUnwrap(PackCatalog.entries.first { $0.pack.id == "wikipedia-en-all-nopic" }).pack
+        let compact = try XCTUnwrap(PackCatalog.entries.first { $0.pack.id == "wikipedia-es-top-mini" }).pack
+
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: complete, receivedBytes: 0, repairing: false, replacing: false),
+                       complete.sizeEstimate)
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: compact, receivedBytes: 0, repairing: false, replacing: false),
+                       compact.sizeEstimate * 2)
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: complete, receivedBytes: complete.sizeEstimate,
+                                                       repairing: false, replacing: true), complete.sizeEstimate)
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: compact, receivedBytes: compact.sizeEstimate / 2,
+                                                       repairing: true, replacing: false),
+                       compact.sizeEstimate - compact.sizeEstimate / 2)
+    }
+
+    @MainActor
+    func testCapacityClampsReceivedBytesAndSaturatesWhenIndexSpaceOverflows() {
+        let pack = PublishedPack(id: "fixture", title: "Synthetic large archive", version: "2026-12",
+                                 source: URL(string: "https://example.org/archive.zim")!,
+                                 sha256: String(repeating: "0", count: 64), sizeEstimate: .max - 10,
+                                 attribution: "Synthetic fixture")
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: pack, receivedBytes: -1, repairing: false, replacing: false),
+                       .max)
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: pack, receivedBytes: .max - 15, repairing: false, replacing: false),
+                       .max - 5)
+        XCTAssertEqual(PackDownloads.estimatedCapacity(for: pack, receivedBytes: .max, repairing: false, replacing: false),
+                       pack.sizeEstimate)
+    }
+
     func testChecksumRetryKeepsSavedNetworkAndStopsAfterOneFreshTransfer() throws {
         let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
