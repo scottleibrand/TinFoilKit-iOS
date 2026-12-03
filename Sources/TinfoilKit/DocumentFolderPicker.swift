@@ -6,6 +6,11 @@ struct DocumentFolderPicker: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["TFK_TEST_FILES_START_IN_DOCUMENTS"] == "1" {
+            picker.directoryURL = .documentsDirectory
+        }
+        #endif
         picker.delegate = context.coordinator
         return picker
     }
