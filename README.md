@@ -112,7 +112,7 @@ Guests can search the shared page, ask for cited quotes from the selected public
 
 Select **Weather Safety and Radio Directory** to let guests browse the complete installed book or look up a county, transmitter, frequency, or SAME code in their browser. Book search runs on the host phone over the local connection.
 
-With an on-device model available, the host can turn on **Answer guests with the offline model** for a share. **Send question** sends the guest’s question to the host phone over the local connection. The host answers from the selected public passages and links citations back to the shared page. Tinfoil Kit keeps no question history for the share.
+With an on-device model available, the host can turn on **Answer guests with the offline model** for a share. **Send question** sends the guest’s question to the host phone over the local connection. The host can answer from the selected public passages and the complete Weather Safety book if shared. Citations open the passage or book page. Tinfoil Kit keeps no question history for the share.
 
 To let joined devices edit directly, select **Notes** or **Saved pins** and turn on **Let family edit shared notes and pins**. Guests can replace the shared notes and add, edit, or remove shared pins. Other household fields stay outside the editor. If another device saves first, the guest can copy their draft and reload the current version. Turn off editing at any time to keep the current shared information available for reading.
 

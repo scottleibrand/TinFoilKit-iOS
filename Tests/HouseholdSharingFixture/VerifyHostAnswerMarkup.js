@@ -31,6 +31,9 @@ async function verify() {
     const window = element();
     const passageID = "reference-weather-guide-2";
     const privateID = "reference-private-note-1";
+    const bookPath = "radio-wa-53033.html";
+    const longestBookPath = "a".repeat(91) + ".html";
+    let bookShared = false;
     const elements = {
         form, "#host-answer-question": field, "#host-answer-stop": stop,
         "#host-answer-status": status, "#host-answer-results": results
@@ -38,7 +41,11 @@ async function verify() {
     form.querySelector = selector => selector === 'button[type="submit"]' ? submit : null;
     panel.querySelector = selector => elements[selector] ?? null;
     const document = {
-        querySelector: selector => selector === "#household-model-answer" ? panel : null,
+        querySelector(selector) {
+            if (selector === "#household-model-answer") return panel;
+            if (selector === 'a[href="?book=index.html"]' && bookShared) return element("a");
+            return null;
+        },
         getElementById: id => ({
             [passageID]: { id: passageID, hasAttribute: name => name === "data-reference-passage" },
             [privateID]: { id: privateID, hasAttribute: () => false }
@@ -62,11 +69,21 @@ async function verify() {
                 ok: true,
                 async json() {
                     return {
-                        answer: "<img src=x onerror=alert(1)> Near the coast [1]. [2] [3]",
+                        answer: "<img src=x onerror=alert(1)> Near the coast [1]. Radio coverage [4] [5]. [2] [3] [6] [7] [8] [9] [10] [11] [12] [13]",
                         citations: [
                             { number: 1, title: "Tsunami guide", anchor: passageID },
                             { number: 2, title: "External", anchor: "https://example.invalid" },
-                            { number: 3, title: "Private note", anchor: privateID }
+                            { number: 3, title: "Private note", anchor: privateID },
+                            { number: 4, title: "King County radio record", bookPath },
+                            { number: 5, title: "Maximum length", bookPath: longestBookPath },
+                            { number: 6, title: "Ambiguous", anchor: passageID, bookPath },
+                            { number: 7, title: "Too long", bookPath: "a" + longestBookPath },
+                            { number: 8, title: "External book", bookPath: "https://example.invalid/index.html" },
+                            { number: 9, title: "Path separator", bookPath: "../index.html" },
+                            { number: 10, title: "Encoded path", bookPath: "%2e%2e%2findex.html" },
+                            { number: 11, title: "Query", bookPath: "index.html?private=1" },
+                            { number: 12, title: "Uppercase", bookPath: "Index.html" },
+                            { number: 13, title: "Trailing newline", bookPath: "index.html\n" }
                         ]
                     };
                 }
@@ -103,16 +120,24 @@ async function verify() {
     assert.deepEqual(links.map(link => link.href), ["#" + passageID]);
     assert.match(links[0]["aria-label"], /Tsunami guide/);
 
+    bookShared = true;
+    await submitForm();
+    const bookLinks = results.children[0].children.filter(child => child.tag === "a");
+    assert.deepEqual(bookLinks.map(link => link.href), [
+        "#" + passageID, "/household?book=" + bookPath, "/household?book=" + longestBookPath
+    ]);
+    assert.match(bookLinks[1]["aria-label"], /King County radio record/);
+
     waitForCancellation = true;
     const pending = submitForm();
     assert.equal(submit.disabled, true);
     assert.equal(field.readOnly, true);
     assert.equal(stop.hidden, false);
     await submitForm();
-    assert.equal(requests.length, 2, "The form sends a single request at a time");
+    assert.equal(requests.length, 3, "The form sends a single request at a time");
     stop.listeners.click();
     await pending;
-    assert.equal(requests[1].options.signal.aborted, true);
+    assert.equal(requests[2].options.signal.aborted, true);
     assert.equal(submit.disabled, false);
     assert.equal(field.readOnly, false);
     assert.equal(stop.hidden, true);

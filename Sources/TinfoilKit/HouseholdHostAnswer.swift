@@ -21,7 +21,20 @@ struct HouseholdHostAnswer: Sendable {
     struct Citation: Encodable, Sendable {
         let number: Int
         let title: String
-        let anchor: String
+        var anchor: String?
+        var bookPath: String?
+    }
+
+    struct Passage: Sendable {
+        enum Location: Sendable {
+            case anchor(String)
+            case bookPage(String)
+        }
+
+        let title: String
+        let excerpt: String
+        let location: Location
+        let score: Int
     }
 
     struct Reply: Encodable, Sendable {
@@ -31,29 +44,39 @@ struct HouseholdHostAnswer: Sendable {
     }
 
     let references: [HouseholdSharePublicReference]
+    var book: HouseholdShareBook? = nil
     let generate: @MainActor @Sendable (String, [(title: String, excerpt: String)]) async throws -> String?
 
     func respond(to question: String) async -> Reply {
         let terms = Self.words(question).subtracting(Self.filler)
         guard !terms.isEmpty else { return Reply(message: "Enter a few words about the topic.") }
-        let candidates = references.flatMap { reference in
-            reference.paragraphs.compactMap { paragraph, anchor -> (String, String, String, Int)? in
+        let excerpts = references.flatMap { reference in
+            reference.paragraphs.compactMap { paragraph, anchor -> Passage? in
                 guard let anchor else { return nil }
                 let excerpt = String(paragraph.prefix(500))
-                let score = terms.intersection(Self.words(excerpt)).count
-                return score >= min(terms.count, 2) ? (reference.title, excerpt, anchor, score) : nil
+                let count = terms.intersection(Self.words(excerpt)).count
+                guard count >= min(terms.count, 2) else { return nil }
+                let titleCount = terms.intersection(Self.words(reference.title)).count
+                return Passage(title: reference.title, excerpt: excerpt, location: .anchor(anchor),
+                               score: count * 2 + titleCount * 2)
             }
         }
-        let passages = candidates.sorted { $0.3 > $1.3 }.prefix(6)
+        let bookPassages = book?.answerPassages(terms) ?? []
+        let passages = (excerpts + bookPassages).sorted { $0.score > $1.score }.prefix(6)
         guard !passages.isEmpty else { return Reply(message: "No matching passages in the shared references.") }
         do {
-            guard let answer = try await generate(question, passages.map { ($0.0, $0.1) }),
+            guard let answer = try await generate(question, passages.map { ($0.title, $0.excerpt) }),
                   answer.utf8.count <= 8_192, AnswerCitations.isComplete(answer, sourceCount: passages.count)
             else { return Reply(message: "The shared passages did not support an answer.") }
             let indices = AnswerCitations.indices(in: answer, sourceCount: passages.count)
             let citations = indices.map { index in
                 let passage = passages[index]
-                return Citation(number: index + 1, title: passage.0, anchor: passage.2)
+                switch passage.location {
+                case .anchor(let anchor):
+                    return Citation(number: index + 1, title: passage.title, anchor: anchor)
+                case .bookPage(let path):
+                    return Citation(number: index + 1, title: passage.title, bookPath: path)
+                }
             }
             return Reply(answer: answer, citations: citations)
         } catch {
@@ -61,7 +84,7 @@ struct HouseholdHostAnswer: Sendable {
         }
     }
 
-    private static func words(_ text: String) -> Set<String> {
+    static func words(_ text: String) -> Set<String> {
         Set(text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }

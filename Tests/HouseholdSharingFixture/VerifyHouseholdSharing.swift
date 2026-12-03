@@ -268,19 +268,24 @@ enum VerifyHouseholdSharing {
             quoteParagraphs: [1])
         let page = HouseholdSharePage(snapshot: HouseholdSnapshot(notes: "The private radiator valve location"),
                                       publicReferences: [reference], offersHostAnswers: true, bookTitle: "Radio <directory>")
-        let answer = HouseholdHostAnswer(references: [reference]) { question, passages in
-            precondition(question == "Where is the radiator valve?")
-            precondition(passages.count == 1)
-            precondition(passages[0].excerpt == "The radiator valve is on the left.")
-            try await Task.sleep(for: .seconds(6))
-            return "The valve is on the left [1]."
-        }
         let (events, emitter) = AsyncStream<HouseholdShareServer.Event>.makeStream()
         let book = HouseholdShareBook(title: "Radio <directory>", render: { path in
             path == "index.html" ? Data("<h1>Radio directory</h1>".utf8) : nil
         }, search: { question in
             question == "King County 053033" ? Data("<p>King County radio result</p>".utf8) : Data()
+        }, answerPassages: { terms in
+            guard terms.contains("radiator") else { return [] }
+            return [.init(title: "Shared book page", excerpt: "The radiator valve is beside the bleeder.",
+                          location: .bookPage("index.html"), score: 2)]
         })
+        let answer = HouseholdHostAnswer(references: [reference], book: book) { question, passages in
+            precondition(question == "Where is the radiator valve?")
+            precondition(passages.map(\.excerpt) == [
+                "The radiator valve is on the left.", "The radiator valve is beside the bleeder."
+            ])
+            try await Task.sleep(for: .seconds(6))
+            return "The valve is on the left, beside the bleeder [1] [2]."
+        }
         let server = try HouseholdShareServer(address: address, page: page, hostAnswer: answer, book: book) {
             emitter.yield($0)
         }
@@ -327,8 +332,10 @@ enum VerifyHouseholdSharing {
         precondition(http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Cache-Control") == "no-store")
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let citations = json?["citations"] as? [[String: Any]]
-        precondition(json?["answer"] as? String == "The valve is on the left [1].")
+        precondition(json?["answer"] as? String == "The valve is on the left, beside the bleeder [1] [2].")
         precondition(citations?.first?["anchor"] as? String == "reference-fixture-answer-1")
+        precondition(citations?.last?["bookPath"] as? String == "index.html")
+        precondition(citations?.last?["anchor"] == nil)
         let (_, limited) = try await guest.data(for: request)
         precondition((limited as? HTTPURLResponse)?.statusCode == 429)
         server.revokeGuest(invitation.id)
