@@ -96,6 +96,8 @@ The **Seattle–Portland corridor** bundle is about 1.16 GB. It includes a basem
 
 The **Washington, DC area** bundle is about 322 MB. It includes a basemap, regional search, and walking and driving directions across DC and the nearby parts of Maryland and Virginia. [Washington, DC data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-washington-dc-2026-11-30)
 
+The **New York City area** bundle is about 627 MB. It includes all five boroughs and nearby New Jersey, with offline address and service search and walking and driving directions. [New York City data and attribution](https://github.com/scottleibrand/TinFoilKit-iOS/releases/tag/region-new-york-city-2026-12-02)
+
 To move a published regional bundle between devices without downloading it again, open **Map → + → Installed regional bundles → Export bundle to Files** and choose a destination folder. The app saves a new edition folder with verified files and the original notice. On the other device, select that folder from **Map → + → Import regional bundle**. The destination needs space for a full copy.
 
 In Map, press and hold a location to copy its coordinates, set it as home, or save a named pin. Map search accepts saved place names and coordinates such as `40.7128, -74.0060`, `40.7128 N 74.0060 W`, and `40°42′46″N 74°0′22″W`. The Household tab keeps notes, home, and pins on the device.
