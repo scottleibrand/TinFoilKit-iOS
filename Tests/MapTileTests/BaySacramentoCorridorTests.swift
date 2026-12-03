@@ -84,9 +84,13 @@ final class BaySacramentoCorridorTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(hospitals.first?.distanceMeters), 1_500)
 
         let routes = RegionalRouteStore(directory: root.appendingPathComponent("Routes"), bundleDirectory: bundles)
+        let pinnedGraph = try XCTUnwrap(NearbyRegionalCatalog.assets.first {
+            $0.pin.id == "routing-" + Self.corridorID
+        }?.routeGraphSHA256)
         for (origin, destination) in [(Self.sanFrancisco, Self.sacramento), (Self.sacramento, Self.sanFrancisco)] {
             let drive = try await routes.routeWithSource(from: origin, to: destination, mode: .driving)
             XCTAssertEqual(drive.pack.sourceSHA256, manifest.sourceSHA256)
+            XCTAssertEqual(drive.pack.graphSHA256, pinnedGraph)
             XCTAssertTrue((110_000...180_000).contains(drive.route.meters))
             XCTAssertFalse(drive.route.steps.isEmpty)
             XCTAssertTrue(drive.route.points.contains {
