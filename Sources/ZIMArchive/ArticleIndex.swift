@@ -98,7 +98,7 @@ public struct ArticleIndex: Sendable {
         return Self.defaultSearchMode(for: archive.pack)
     }
 
-    static func defaultSearchMode(for pack: PublishedPack?) -> ArchiveSearchMode {
+    public static func defaultSearchMode(for pack: PublishedPack?) -> ArchiveSearchMode {
         switch pack?.id {
         case "wikipedia-en-all-maxi", "wikipedia-en-all-nopic": .titlesOnly
         default: .fullText

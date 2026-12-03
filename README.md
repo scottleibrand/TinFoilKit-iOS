@@ -8,7 +8,7 @@ This app is based on the original desktop Tinfoil Kit by Travis Bloom and Tudor 
 
 ## Using the app
 
-Open **Library → Offline readiness → Set up offline** to choose Essentials books, a regional map with search and directions, and the optional Gemma model on supported phones. Review the combined size, then start the selected downloads on Wi-Fi. You can resume an interrupted regional download from setup. After installation, **Run offline checks** verifies what works on the phone.
+Open **Library → Offline readiness → Set up offline** to choose Essentials books, a regional map with search and directions, and the optional Gemma model on supported phones. Setup shows the download size, estimated storage needed for installation and indexing, and available storage. If the selection needs more space, setup shows how much to free before starting. New downloads use Wi‑Fi. You can resume an interrupted regional download from setup. After installation, **Run offline checks** verifies what works on the phone.
 
 In setup, open **Wikipedia editions** to pick a different edition for each language. The app shows the size beside each choice and updates the download estimate as you choose. Essentials references, including Simple English Wikipedia, are optional when choosing editions yourself.
 

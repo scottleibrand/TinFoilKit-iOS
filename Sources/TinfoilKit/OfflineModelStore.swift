@@ -67,6 +67,15 @@ final class OfflineModelStore: ObservableObject {
     var hasInstalledModelFiles: Bool { files.hasInstalledFiles }
     var canRepairInstalledModel: Bool { operation == nil && files.hasInstalledFiles }
 
+    var activeDownloadStorageBytes: Int64 {
+        let total = artifact.download.byteCount
+        switch status {
+        case let .downloading(received): return total - min(total, max(0, received))
+        case .pausing: return total
+        case .available, .paused, .verifying, .installed, .failed: return 0
+        }
+    }
+
     func verifyInstalledModel(checksums: Bool) async throws {
         let verification = Task.detached(priority: .utility) { [files] in
             try files.verifyInstalled(checksums: checksums)

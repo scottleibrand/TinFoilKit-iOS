@@ -7,6 +7,7 @@ struct OfflineSetupView: View {
     @ObservedObject private var model = OfflineModelStore.shared
     @ObservedObject private var region = RegionalDownloadController.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var includeBooks = true
     @State private var includeModel = false
     @State private var language: PackCatalog.Language?
@@ -51,11 +52,27 @@ struct OfflineSetupView: View {
         return selectedRegion.byteCount
     }
 
-    private var totalBytes: Int64 {
-        (includeBooks ? booksBytes : 0) + regionBytes + (includeModel ? modelBytes : 0)
+    private var estimate: (download: Int64, storage: Int64) {
+        let books = packs.catalogSelectionEstimate(includeBooks && !packs.restoring ? librarySelection : [])
+        let modelDownload = includeModel ? modelBytes : 0
+        let regionDownload = regionBytes
+        let regionStorage = regionDownload > 0 ? selectedRegion?.setupStorageBytes ?? 0 : 0
+        let modelStorage = modelDownload > 0 ? modelDownload : model.activeDownloadStorageBytes
+        return (sum(books.downloadBytes, regionDownload, modelDownload),
+                sum(books.storageBytes, regionStorage, modelStorage))
     }
 
-    private var fits: Bool { availableBytes.map { totalBytes <= $0 } ?? true }
+    private func shortfall(for storage: Int64) -> Int64 {
+        guard let availableBytes, storage > availableBytes else { return 0 }
+        return storage - availableBytes
+    }
+
+    private func sum(_ amounts: Int64...) -> Int64 {
+        amounts.reduce(0) { total, bytes in
+            let (sum, overflow) = total.addingReportingOverflow(bytes)
+            return overflow ? .max : sum
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -91,6 +108,9 @@ struct OfflineSetupView: View {
         .task {
             updateCapacity()
             await region.refresh()
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { updateCapacity() }
         }
     }
 
@@ -275,14 +295,23 @@ struct OfflineSetupView: View {
     }
 
     private var actions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("Download size", value: formatted(totalBytes))
+        let plan = estimate
+        let shortfall = shortfall(for: plan.storage)
+        return VStack(alignment: .leading, spacing: 5) {
+            LabeledContent("Download size", value: formatted(plan.download))
                 .accessibilityIdentifier("setup-download-size")
-            if fits {
-                Text("New downloads use Wi-Fi. Installation and indexing require additional storage.")
+            LabeledContent("Estimated storage needed", value: formatted(plan.storage))
+                .accessibilityIdentifier("setup-storage-needed")
+                .font(.footnote)
+            LabeledContent("Available storage", value: availableBytes.map(formatted) ?? "Unknown")
+                .accessibilityIdentifier("setup-storage-available")
+                .font(.footnote)
+            if plan.download > 0, shortfall > 0 {
+                Text("Free up at least \(formatted(shortfall)) or choose fewer downloads.")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("setup-storage-shortfall")
             } else {
-                Text("Free up storage or choose fewer downloads.")
+                Text("New downloads use Wi-Fi. The estimate includes room for installation and indexing.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Button(action: start) {
@@ -290,7 +319,7 @@ struct OfflineSetupView: View {
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("setup-start")
-            .disabled(totalBytes == 0 || !fits || region.isRunning)
+            .disabled(plan.download == 0 || shortfall > 0 || packs.restoring || region.isRunning)
         }
         .padding()
         .background(.regularMaterial)
@@ -298,19 +327,30 @@ struct OfflineSetupView: View {
 
     private func start() {
         updateCapacity()
-        guard totalBytes > 0, fits, !region.isRunning else { return }
+        let plan = estimate
+        guard plan.download > 0, shortfall(for: plan.storage) == 0, !packs.restoring, !region.isRunning else { return }
         if includeBooks, booksBytes > 0 {
             packs.startCatalogSelection(librarySelection)
             libraryError = packs.downloadAllError
+            if libraryError != nil { return }
         }
         if includeModel, modelBytes > 0 { model.download() }
         if regionBytes > 0, let selectedRegion { region.start(selectedRegion) }
     }
 
     private func updateCapacity() {
-        availableBytes = (try? URL.applicationSupportDirectory.resourceValues(
+        #if DEBUG && targetEnvironment(simulator)
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-offlineSetupFixtureAvailableBytes"),
+           arguments.indices.contains(index + 1), let bytes = Int64(arguments[index + 1]), bytes >= 0 {
+            availableBytes = bytes
+            return
+        }
+        #endif
+        let capacity = (try? URL.applicationSupportDirectory.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]
         ))?.volumeAvailableCapacityForImportantUsage
+        availableBytes = capacity.map { max(0, $0) }
     }
 
     private func formatted(_ bytes: Int64) -> String {

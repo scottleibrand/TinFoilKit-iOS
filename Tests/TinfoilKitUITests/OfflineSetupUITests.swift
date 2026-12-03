@@ -115,6 +115,35 @@ final class OfflineSetupUITests: XCTestCase {
         #endif
     }
 
+    func testSetupChecksInstallStorageBeforeStartingDownloads() throws {
+        #if DEBUG && targetEnvironment(simulator)
+        let fixture = RegionFixture(url: "https://127.0.0.1:9/bundle/manifest.json",
+                                    sha256: String(repeating: "0", count: 64), downloadByteCount: 4_000_000)
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments + fixture.arguments + ["-offlineSetupFixtureAvailableBytes", "8000000"]
+        app.launch()
+        openSetup(in: app)
+        set(false, on: app.switches["setup-books"])
+        setOptionalModel(false, in: app)
+        selectRegion("Synthetic region", in: app)
+
+        let download = app.descendants(matching: .any)["setup-download-size"].firstMatch
+        let needed = app.descendants(matching: .any)["setup-storage-needed"].firstMatch
+        let available = app.descendants(matching: .any)["setup-storage-available"].firstMatch
+        let shortfall = app.staticTexts["setup-storage-shortfall"]
+        XCTAssertTrue(description(of: download).contains(fixture.downloadByteCount.formatted(.byteCount(style: .file))))
+        XCTAssertTrue(description(of: needed).contains(Int64(12_000_000).formatted(.byteCount(style: .file))))
+        XCTAssertTrue(description(of: available).contains(Int64(8_000_000).formatted(.byteCount(style: .file))))
+        XCTAssertTrue(shortfall.label.contains(Int64(4_000_000).formatted(.byteCount(style: .file))))
+        XCTAssertFalse(app.buttons["setup-start"].isEnabled)
+        XCTAssertFalse(app.buttons["active-downloads-banner"].exists)
+        selectRegion("No region", in: app)
+        XCTAssertTrue(shortfall.waitForNonExistence(timeout: 5))
+        #else
+        throw XCTSkip("Run the capacity fixture on a Debug simulator.")
+        #endif
+    }
+
     func testGuidedRegionalDownloadResumesAfterRelaunchAndOpensInMap() throws {
         guard let configuration = ProcessInfo.processInfo.environment["TINFOILKIT_REGIONAL_CATALOG_FIXTURE"] else {
             throw XCTSkip("Pass the local HTTPS configuration in TEST_RUNNER_TINFOILKIT_REGIONAL_CATALOG_FIXTURE.")

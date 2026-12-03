@@ -72,6 +72,15 @@ actor RegionalBundleDownload {
         state = RegionalDownloadState(directory: directory)
     }
 
+    static func requiredStorageBytes(downloadBytes: Int64, routingBytes: Int64, remainingBytes: Int64) -> Int64? {
+        guard downloadBytes >= 0, (0...downloadBytes).contains(routingBytes),
+              (0...downloadBytes).contains(remainingBytes) else { return nil }
+        // Keep room for the staged bundle, the extracted routing graph, and any remaining transfer.
+        let (staging, stagingOverflow) = downloadBytes.addingReportingOverflow(routingBytes)
+        let (required, requiredOverflow) = staging.addingReportingOverflow(remainingBytes)
+        return stagingOverflow || requiredOverflow ? nil : required
+    }
+
     func pending() throws -> Pending? {
         guard !busy else { throw RegionalBundleDownloadError.busy }
         guard let job = try state.job() else { return nil }
@@ -159,13 +168,14 @@ actor RegionalBundleDownload {
             for asset in assets { try asset.discardInterruptedRepairSeed() }
         }
         let total = manifest.assets.downloadByteCount
-        let (stagingBytes, stagingOverflow) = total.addingReportingOverflow(manifest.assets.routing.byteCount)
         let remaining = assets.reduce(Int64(0)) { total, asset in
             let size = RegionalDownloadState.regularSize(asset.file) ?? 0
             return total + asset.expected.byteCount - min(size, asset.expected.byteCount)
         }
-        let (needed, totalOverflow) = stagingBytes.addingReportingOverflow(remaining)
-        guard !stagingOverflow, !totalOverflow else { throw RegionalBundleDownloadError.storage }
+        guard let needed = Self.requiredStorageBytes(downloadBytes: total, routingBytes: manifest.assets.routing.byteCount,
+                                                     remainingBytes: remaining) else {
+            throw RegionalBundleDownloadError.storage
+        }
         if let available = try state.directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage, available < needed { throw RegionalBundleDownloadError.storage }
 

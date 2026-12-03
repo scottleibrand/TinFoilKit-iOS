@@ -21,6 +21,51 @@ final class RegionalBundleCatalogTests: XCTestCase {
         XCTAssertFalse(entry.matches(manifest(placeBytes: .max)))
     }
 
+    func testSetupStorageUsesOnlyAPinnedMatchingManifest() throws {
+        let manifest = manifest()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let data = try JSONEncoder().encode(manifest)
+        try data.write(to: file)
+        let hash = try RegionalDownloadState.hash(file, byteCount: Int64(data.count))
+        let pin = RegionalDownloadState.hex(hash)
+
+        func entry(pin: String, edition: String = "fixture-v1", bytes: Int64 = 700) throws -> RegionalBundleCatalog.Entry {
+            let source = try RegionalBundleDownloadSource(
+                url: base.appendingPathComponent("manifest.json").absoluteString, sha256: pin
+            )
+            return .init(id: "fixture", region: manifest.region, edition: edition, byteCount: bytes,
+                         source: source, pinnedManifestFile: file)
+        }
+
+        XCTAssertEqual(try entry(pin: pin).setupStorageBytes, 1_600)
+        XCTAssertEqual(try entry(pin: digest).setupStorageBytes, 2_100)
+        XCTAssertEqual(try entry(pin: pin, edition: "wrong-edition").setupStorageBytes, 2_100)
+        XCTAssertEqual(try entry(pin: pin, bytes: .max).setupStorageBytes, .max)
+    }
+
+    func testPublishedSetupStorageUsesPackagedRoutingSizes() throws {
+        for entry in RegionalBundleCatalog.publishedEntries {
+            let file = try XCTUnwrap(Bundle.main.url(forResource: entry.id, withExtension: "json",
+                                                     subdirectory: "NearbyRegional"))
+            let manifest = try RegionalBundleManifest.read(from: file, matchingSHA256: entry.source.sha256)
+            XCTAssertEqual(entry.setupStorageBytes, 2 * entry.byteCount + manifest.assets.routing.byteCount, entry.id)
+        }
+    }
+
+    func testInstallerReservationAccountsForBytesStillToDownloadAndRejectsOverflow() {
+        XCTAssertEqual(RegionalBundleDownload.requiredStorageBytes(downloadBytes: 700, routingBytes: 200,
+                                                                   remainingBytes: 500), 1_400)
+        XCTAssertEqual(RegionalBundleDownload.requiredStorageBytes(downloadBytes: 700, routingBytes: 200,
+                                                                   remainingBytes: 0), 900)
+        XCTAssertNil(RegionalBundleDownload.requiredStorageBytes(downloadBytes: .max, routingBytes: 1,
+                                                                 remainingBytes: 0))
+        XCTAssertNil(RegionalBundleDownload.requiredStorageBytes(downloadBytes: .max, routingBytes: 0,
+                                                                 remainingBytes: 1))
+        XCTAssertNil(RegionalBundleDownload.requiredStorageBytes(downloadBytes: -1, routingBytes: 0,
+                                                                 remainingBytes: 0))
+    }
+
     func testRouteOffersOnlyBundlesCoveringBothEndpointsInSizeOrder() throws {
         let releases = RegionalBundleCatalog.publishedEntries
         let portland = try XCTUnwrap(releases.first { $0.id == "portland-2026-11-21" })

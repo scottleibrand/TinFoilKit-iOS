@@ -464,6 +464,13 @@ final class PackDownloads: ObservableObject {
         eligibleCatalogSelection(catalogSelection).reduce(0) { Self.addingCapacity($0, $1.sizeEstimate) }
     }
 
+    // Share the queue's capacity check without starting downloads or changing their state.
+    func catalogSelectionEstimate(_ catalogSelection: [PublishedPack]) -> (downloadBytes: Int64, storageBytes: Int64) {
+        let selected = eligibleCatalogSelection(catalogSelection)
+        let downloadBytes = selected.reduce(0) { Self.addingCapacity($0, $1.sizeEstimate) }
+        return (downloadBytes, requiredStorageBytes(for: selected))
+    }
+
     func startCatalogSelection(_ packs: [PublishedPack]) {
         guard !restoring else { return }
         let eligible = eligibleCatalogSelection(packs)
@@ -668,20 +675,7 @@ final class PackDownloads: ObservableObject {
         values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
         let available = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        let downloadAndIndexBytes = packs.reduce(Int64.zero) { $0 + capacityEstimate(for: $1) }
-        let reservedBytes = knownPacks.reduce(Int64.zero) { total, pack in
-            let key = pack.editionKey
-            switch statuses[key] {
-            case .downloading, .retrying:
-                let received = max(0, tasks[key]?.task.countOfBytesReceived ?? 0)
-                return Self.addingCapacity(total, capacityEstimate(for: pack) - min(received, pack.sizeEstimate))
-            case .verifying:
-                return Self.addingCapacity(total, capacityEstimate(for: pack) - pack.sizeEstimate)
-            default:
-                return total
-            }
-        }
-        let required = Self.addingCapacity(Self.addingCapacity(downloadAndIndexBytes, reservedBytes), 64 * 1024 * 1024)
+        let required = requiredStorageBytes(for: packs)
         if let bytes = available.volumeAvailableCapacityForImportantUsage, bytes < required {
             throw InsufficientStorage(shortfall: required - bytes)
         }
@@ -696,6 +690,23 @@ final class PackDownloads: ObservableObject {
             let attempt = PackDownloadAttempt(key: key, usesMirror: usesMirror, retriedChecksum: resumedChecksumRetry)
             beginDownload(pack, network: network, attempt: attempt)
         }
+    }
+
+    private func requiredStorageBytes(for packs: [PublishedPack]) -> Int64 {
+        let selected = packs.reduce(Int64.zero) { Self.addingCapacity($0, capacityEstimate(for: $1)) }
+        let needed = knownPacks.reduce(selected) { total, pack in
+            let key = pack.editionKey
+            switch statuses[key] {
+            case .downloading, .retrying:
+                let received = tasks[key]?.task.countOfBytesReceived ?? 0
+                return Self.addingCapacity(total, capacityEstimate(for: pack, receivedBytes: received))
+            case .verifying:
+                return Self.addingCapacity(total, capacityEstimate(for: pack, receivedBytes: pack.sizeEstimate))
+            default:
+                return total
+            }
+        }
+        return needed > 0 ? Self.addingCapacity(needed, 64 * 1024 * 1024) : 0
     }
 
     private static func addingCapacity(_ lhs: Int64, _ rhs: Int64) -> Int64 {
@@ -733,9 +744,20 @@ final class PackDownloads: ObservableObject {
         task.resume()
     }
 
-    private func capacityEstimate(for pack: PublishedPack) -> Int64 {
-        // Downloads move into the library. Only a new edition needs room for another index.
-        repairTarget(pack.editionKey) == nil ? pack.sizeEstimate * 2 : pack.sizeEstimate
+    private func capacityEstimate(for pack: PublishedPack, receivedBytes: Int64 = 0) -> Int64 {
+        let key = pack.editionKey
+        return Self.estimatedCapacity(for: pack, receivedBytes: receivedBytes,
+                                      repairing: repairTarget(key) != nil, replacing: updateTarget(key) != nil)
+    }
+
+    static func estimatedCapacity(for pack: PublishedPack, receivedBytes: Int64,
+                                  repairing: Bool, replacing: Bool) -> Int64 {
+        let size = max(0, pack.sizeEstimate)
+        let remaining = size - min(max(0, receivedBytes), size)
+        // Downloads move into the library. Reserve another archive's size for full-text indexing.
+        // A replacement can inherit a full-text preference even when its default is titles only.
+        let needsIndex = !repairing && (replacing || ArticleIndex.defaultSearchMode(for: pack) == .fullText)
+        return needsIndex ? addingCapacity(remaining, size) : remaining
     }
 
     private struct InsufficientStorage: LocalizedError {
