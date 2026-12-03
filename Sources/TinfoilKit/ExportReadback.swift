@@ -4,7 +4,8 @@ import Foundation
 
 enum ExportReadback {
     struct ChecksumMismatch: LocalizedError {
-        let filename: String
+        let file: URL
+        var filename: String { file.lastPathComponent }
 
         var errorDescription: String? {
             "The saved copy of \(filename) did not match its checksum. Try another destination."
@@ -13,7 +14,7 @@ enum ExportReadback {
 
     static func verify(_ file: URL, byteCount: Int64, sha256: String, advance: (Int) -> Void) throws {
         try Task.checkCancellation()
-        let mismatch = ChecksumMismatch(filename: file.lastPathComponent)
+        let mismatch = ChecksumMismatch(file: file)
         guard RegionalDownloadState.regularSize(file) == byteCount else { throw mismatch }
         let input = try FileHandle(forReadingFrom: file)
         defer { try? input.close() }

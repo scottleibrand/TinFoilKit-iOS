@@ -36,7 +36,7 @@ final class PortableKitExportTests: XCTestCase {
         XCTAssertGreaterThan(zim.entryCount, 0)
     }
 
-    func testCancellationAndTamperedArchiveLeaveNoKit() async throws {
+    func testTamperedSourceLeavesNoPublishedKit() async throws {
         let pack = try starter()
         let source = try bundledStarter(pack)
         let root = try temporaryFolder()
@@ -50,18 +50,6 @@ final class PortableKitExportTests: XCTestCase {
         let options = try await exporter.available()
         XCTAssertEqual(options.packs, [installed])
 
-        let task = Task {
-            try await exporter.export(options, to: destination) { fraction in
-                if fraction > 0 { withUnsafeCurrentTask { $0?.cancel() } }
-            }
-        }
-        do {
-            _ = try await task.value
-            XCTFail("Expected export cancellation")
-        } catch is CancellationError {
-            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
-        }
-
         let installedFile = await library.fileURL(for: installed.id)
         let output = try FileHandle(forUpdating: installedFile)
         let first = try XCTUnwrap(output.read(upToCount: 1)?.first)
@@ -73,7 +61,8 @@ final class PortableKitExportTests: XCTestCase {
             XCTFail("Expected checksum failure")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("checksum"))
-            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+            let content = try checkpointContent(in: destination)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: content.appendingPathComponent(pack.source.lastPathComponent).path))
         }
     }
 
@@ -95,7 +84,7 @@ final class PortableKitExportTests: XCTestCase {
                       let names = try? FileManager.default.contentsOfDirectory(atPath: destination.path),
                       let stage = names.first(where: { $0.hasPrefix(".tinfoilkit-portable-") }),
                       let file = try? FileHandle(forUpdating: destination.appendingPathComponent(stage)
-                        .appendingPathComponent(filename)) else { return }
+                        .appendingPathComponent("content").appendingPathComponent(filename)) else { return }
                 defer { try? file.close() }
                 guard let first = (try? file.read(upToCount: 1))?.first else { return }
                 try? file.seek(toOffset: 0)
@@ -105,14 +94,17 @@ final class PortableKitExportTests: XCTestCase {
         } catch let failure as ExportReadback.ChecksumMismatch {
             XCTAssertEqual(failure.filename, filename)
         }
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
-        let retry = try await exporter.export(options, to: destination) { _ in }
+        let content = try checkpointContent(in: destination)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: content.appendingPathComponent(filename).path))
+        let retry = try await PortableKitExport(library: library, regions: regions)
+            .export(options, to: destination) { _ in }
         XCTAssertEqual(try Data(contentsOf: retry.appendingPathComponent(filename)), try Data(contentsOf: source))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [retry.lastPathComponent])
     }
 
-    func testCancellationDuringDestinationVerificationLeavesNoKit() async throws {
+    func testCancellationDuringVerificationResumesWithoutRewritingTheCompletedPack() async throws {
         let pack = try starter()
-        _ = try bundledStarter(pack)
+        let source = try bundledStarter(pack)
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = InstalledLibrary(directory: root.appendingPathComponent("Library", isDirectory: true))
@@ -121,17 +113,83 @@ final class PortableKitExportTests: XCTestCase {
         let destination = root.appendingPathComponent("Files", isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
         let options = try await exporter.available()
-        let task = Task {
-            try await exporter.export(options, to: destination) { fraction in
-                if fraction > 0.5 && fraction < 1 { withUnsafeCurrentTask { $0?.cancel() } }
-            }
-        }
+        try await pauseAfterCopying(exporter, options: options, destination: destination)
+        let filename = pack.source.lastPathComponent
+        let staged = try checkpointContent(in: destination).appendingPathComponent(filename)
+        XCTAssertEqual(try Data(contentsOf: staged), try Data(contentsOf: source))
+        let date = try markStagedFile(staged)
+
+        let result = try await PortableKitExport(library: library, regions: regions)
+            .export(options, to: destination) { _ in }
+        let final = result.appendingPathComponent(filename)
+        XCTAssertEqual(try fileModificationDate(final), date)
+        XCTAssertEqual(try Data(contentsOf: final), try Data(contentsOf: source))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [result.lastPathComponent])
+    }
+
+    func testCheckpointDoesNotOverwriteUnknownFilesOrFollowSymlinks() async throws {
+        let pack = try starter()
+        let source = try bundledStarter(pack)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = InstalledLibrary(directory: root.appendingPathComponent("Library", isDirectory: true))
+        let regions = RegionalBundleStorage(directory: root.appendingPathComponent("Maps", isDirectory: true))
+        let exporter = PortableKitExport(library: library, regions: regions)
+        let destination = root.appendingPathComponent("Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let options = try await exporter.available()
+        try await pauseAfterCopying(exporter, options: options, destination: destination)
+
+        let content = try checkpointContent(in: destination)
+        let extra = content.appendingPathComponent("unrelated.txt")
+        let marker = Data("Unrelated file".utf8)
+        try marker.write(to: extra)
         do {
-            _ = try await task.value
-            XCTFail("Expected cancellation during destination verification.")
-        } catch is CancellationError {
-            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+            _ = try await exporter.export(options, to: destination) { _ in }
+            XCTFail("Expected export to reject unknown checkpoint contents.")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: extra), marker)
+            XCTAssertEqual(try checkpointContent(in: destination), content)
         }
+        try FileManager.default.removeItem(at: extra)
+
+        let expected = content.appendingPathComponent(pack.source.lastPathComponent)
+        try FileManager.default.removeItem(at: expected)
+        let original = root.appendingPathComponent("Unrelated archive.zim")
+        try FileManager.default.copyItem(at: source, to: original)
+        try FileManager.default.createSymbolicLink(at: expected, withDestinationURL: original)
+        do {
+            _ = try await exporter.export(options, to: destination) { _ in }
+            XCTFail("Expected export to reject a checkpoint symlink.")
+        } catch {
+            XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: expected.path), original.path)
+            XCTAssertEqual(try Data(contentsOf: original), try Data(contentsOf: source))
+            XCTAssertEqual(try checkpointContent(in: destination), content)
+        }
+    }
+
+    func testRetryReplacesAnIncompleteStagedFile() async throws {
+        let pack = try starter()
+        let source = try bundledStarter(pack)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = InstalledLibrary(directory: root.appendingPathComponent("Library", isDirectory: true))
+        let regions = RegionalBundleStorage(directory: root.appendingPathComponent("Maps", isDirectory: true))
+        let exporter = PortableKitExport(library: library, regions: regions)
+        let destination = root.appendingPathComponent("Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let options = try await exporter.available()
+        try await pauseAfterCopying(exporter, options: options, destination: destination)
+
+        let filename = pack.source.lastPathComponent
+        let staged = try checkpointContent(in: destination).appendingPathComponent(filename)
+        let partial = try FileHandle(forWritingTo: staged)
+        try partial.truncate(atOffset: 128)
+        try partial.close()
+        let final = try await PortableKitExport(library: library, regions: regions)
+            .export(options, to: destination) { _ in }
+        XCTAssertEqual(try Data(contentsOf: final.appendingPathComponent(filename)), try Data(contentsOf: source))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [final.lastPathComponent])
     }
 
     func testStarterAndPortlandExportIntoOneFolder() async throws {
@@ -152,9 +210,17 @@ final class PortableKitExportTests: XCTestCase {
 
         let destination = root.appendingPathComponent("Files", isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-        let result = try await exporter.export(options, to: destination) { _ in }
+        try await pauseAfterCopying(exporter, options: options, destination: destination)
+        let regionalFilename = installed.manifest.assets.places.filename
+        let stage = try checkpointContent(in: destination)
+        let places = stage.appendingPathComponent("portland-2026-11-21").appendingPathComponent(regionalFilename)
+        let date = try markStagedFile(places)
+        let result = try await PortableKitExport(library: library, regions: regions)
+            .export(options, to: destination) { _ in }
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: result.path)),
                        Set([pack.source.lastPathComponent, "portland-2026-11-21"]))
+        XCTAssertEqual(try fileModificationDate(result.appendingPathComponent("portland-2026-11-21")
+            .appendingPathComponent(regionalFilename)), date)
         let scan = try PortableLibraryFolder.scan(result, catalog: [pack])
         let book = try XCTUnwrap(scan.packs.first)
         let region = try XCTUnwrap(scan.regions.first)
@@ -181,6 +247,39 @@ final class PortableKitExportTests: XCTestCase {
         let indexes = try await RegionalPlaceStorage(bundleDirectory: receivedMapDirectory).installedIndexes()
         let search = RegionalPlaceSearch(regions: indexes)
         XCTAssertFalse(try search.search("Vancouver City Hall", near: nil).isEmpty)
+    }
+
+    private func pauseAfterCopying(_ exporter: PortableKitExport, options: PortableKitExport.Options,
+                                   destination: URL) async throws {
+        let task = Task {
+            try await exporter.export(options, to: destination) { fraction in
+                if fraction > 0.5 && fraction < 1 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation during destination verification.")
+        } catch is CancellationError {
+            _ = try checkpointContent(in: destination)
+        }
+    }
+
+    private func checkpointContent(in destination: URL) throws -> URL {
+        let names = try FileManager.default.contentsOfDirectory(atPath: destination.path)
+        XCTAssertEqual(names.count, 1, "Only an unpublished checkpoint should be present.")
+        let name = try XCTUnwrap(names.first { $0.hasPrefix(".tinfoilkit-portable-") })
+        return destination.appendingPathComponent(name).appendingPathComponent("content")
+    }
+
+    private func markStagedFile(_ file: URL) throws -> Date {
+        let oldDate = Date(timeIntervalSince1970: 1_600_000_000)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: file.path)
+        return try fileModificationDate(file)
+    }
+
+    private func fileModificationDate(_ file: URL) throws -> Date {
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        return try XCTUnwrap(attributes[.modificationDate] as? Date)
     }
 
     private func starter() throws -> PublishedPack {
