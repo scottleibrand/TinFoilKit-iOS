@@ -113,13 +113,38 @@ struct HouseholdShareDirections: Sendable {
 }
 
 struct HouseholdShareBook: Sendable {
+    let id: String
     let title: String
     let render: @Sendable (String) -> Data?
     let search: @Sendable (String) -> Data
-    var answerPassages: @Sendable (Set<String>) -> [HouseholdHostAnswer.Passage] = { _ in [] }
+    let answerPassages: @Sendable (Set<String>) -> [HouseholdHostAnswer.Passage]
+
+    init(id: String = "weather", title: String, render: @escaping @Sendable (String) -> Data?,
+         search: @escaping @Sendable (String) -> Data,
+         answerPassages: @escaping @Sendable (Set<String>) -> [HouseholdHostAnswer.Passage] = { _ in [] }) {
+        self.id = id
+        self.title = title
+        self.render = render
+        self.search = search
+        self.answerPassages = answerPassages
+    }
+
+    static func pageURL(_ path: String, bookID: String = "weather") -> String? {
+        guard isPagePath(path), let prefix = queryPrefix(bookID) else { return nil }
+        return "/household?\(prefix)book=\(path)"
+    }
+
+    private static func queryPrefix(_ bookID: String) -> String? {
+        switch bookID {
+        case "weather": ""
+        case "offline-starter": "book-id=offline-starter&"
+        default: nil
+        }
+    }
 
     func response(for query: Substring) -> Data? {
-        let fields = query.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let prefix = Self.queryPrefix(id), query.hasPrefix(prefix) else { return nil }
+        let fields = query.dropFirst(prefix.count).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
         guard fields.count == 2, !fields[1].contains("&") else { return nil }
         switch fields[0] {
         case "book":
@@ -158,7 +183,7 @@ struct HouseholdSharePage: Sendable {
     init(snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference] = [],
          directions: [HouseholdShareDirections] = [],
          acceptsNotes: Bool = false, acceptsPins: Bool = false, familyForm: HouseholdFamilyEditForm? = nil,
-         offersHostAnswers: Bool = false, bookTitle: String? = nil) {
+         offersHostAnswers: Bool = false, books: [HouseholdShareBook] = []) {
         self.acceptsNotes = acceptsNotes
         self.acceptsPins = acceptsPins
         let sharedPlaces = [snapshot.home].compactMap { $0 } + snapshot.pins
@@ -179,8 +204,10 @@ struct HouseholdSharePage: Sendable {
         for reference in publicReferences {
             content += Self.publicReference(reference)
         }
-        if let bookTitle {
-            content += "<p><a href=\"?book=index.html\">Read \(Self.escape(bookTitle))</a></p>"
+        for book in books {
+            if let url = HouseholdShareBook.pageURL("index.html", bookID: book.id) {
+                content += "<p><a data-household-book=\"\(Self.escape(book.id))\" href=\"\(Self.escape(url))\">Read \(Self.escape(book.title))</a></p>"
+            }
         }
         let nonce = UUID().uuidString
         let submissions = acceptsNotes || acceptsPins
@@ -492,7 +519,7 @@ final class HouseholdShareServer: @unchecked Sendable {
     private let page: HouseholdSharePage
     private let familyEditing: FamilyEditing?
     private let hostAnswer: HouseholdHostAnswer?
-    private let book: HouseholdShareBook?
+    private let books: [HouseholdShareBook]
     private let lifetime: TimeInterval
     private let deadline: ContinuousClock.Instant
     private var connections: [UUID: NWConnection] = [:]
@@ -503,13 +530,13 @@ final class HouseholdShareServer: @unchecked Sendable {
     private var nextAnswerTime: ContinuousClock.Instant?
 
     init(address: HouseholdShareAddress, page: HouseholdSharePage, lifetime: TimeInterval = defaultLifetime,
-         familyEditing: FamilyEditing? = nil, hostAnswer: HouseholdHostAnswer? = nil, book: HouseholdShareBook? = nil,
+         familyEditing: FamilyEditing? = nil, hostAnswer: HouseholdHostAnswer? = nil, books: [HouseholdShareBook] = [],
          event: @escaping @Sendable (Event) -> Void) throws {
         self.address = address
         self.page = page
         self.familyEditing = familyEditing
         self.hostAnswer = hostAnswer
-        self.book = book
+        self.books = books
         self.event = event
         self.lifetime = lifetime
         self.deadline = ContinuousClock.now + .seconds(lifetime)
@@ -682,7 +709,8 @@ final class HouseholdShareServer: @unchecked Sendable {
                     status: "200 OK", type: "application/gpx+xml", body: waypoints,
                     headOnly: request[0] == "HEAD", attachment: "household-waypoints.gpx"
                 ))
-            } else if (method == "GET" || method == "HEAD"), let bookPage = book?.response(for: target[1]) {
+            } else if (method == "GET" || method == "HEAD"),
+                      let bookPage = books.lazy.compactMap({ $0.response(for: target[1]) }).first {
                 send(connection, id: id, data: response(
                     status: "200 OK", type: "text/html; charset=utf-8", body: bookPage, headOnly: method == "HEAD",
                     contentSecurityPolicy: HouseholdSharePage.basePolicy + "; form-action 'self'"

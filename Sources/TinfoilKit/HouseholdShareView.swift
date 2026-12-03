@@ -18,6 +18,8 @@ struct HouseholdShareView: View {
     @State private var includePins = false
     @State private var includeDirections = false
     @State private var selectedReferenceIDs: Set<String> = []
+    @State private var starterBookAvailable = false
+    @State private var includeStarterBook = false
     @State private var weatherBookAvailable = false
     @State private var includeWeatherBook = false
     @State private var hostAnswersEnabled = false
@@ -72,12 +74,20 @@ struct HouseholdShareView: View {
                     }
                 }
             }
-            if weatherBookAvailable {
+            if starterBookAvailable || weatherBookAvailable {
                 Section {
-                    Toggle("Weather Safety and Radio Directory", isOn: $includeWeatherBook)
-                        .disabled(session.running)
+                    if starterBookAvailable {
+                        Toggle("Tinfoil Kit Offline Starter", isOn: $includeStarterBook)
+                            .disabled(session.running)
+                    }
+                    if weatherBookAvailable {
+                        Toggle("Weather Safety and Radio Directory", isOn: $includeWeatherBook)
+                            .disabled(session.running)
+                    }
+                } header: {
+                    Text("Complete books")
                 } footer: {
-                    Text("Guests can browse the full book and search for local radio frequencies and alert codes.")
+                    Text("Guests can browse and search the selected books in their browser.")
                 }
             }
             if LibraryAnswer.isAvailable {
@@ -85,7 +95,7 @@ struct HouseholdShareView: View {
                     Toggle("Answer guests with the offline model", isOn: $hostAnswersEnabled)
                         .disabled(session.running || !hasAnswerSources)
                 } footer: {
-                    Text("Guests can choose to send a question to this phone. Answers use the public references and book you share. Questions aren’t saved.")
+                    Text("Guests can choose to send a question to this phone. Answers use the public references and books you share. Questions aren’t saved.")
                 }
             }
             Section {
@@ -183,6 +193,8 @@ struct HouseholdShareView: View {
             let weather = await Self.weatherReferences()
             guard !Task.isCancelled else { return }
             publicReferences = verified + starter + weather
+            starterBookAvailable = !starter.isEmpty
+            if !starterBookAvailable { includeStarterBook = false }
             weatherBookAvailable = !weather.isEmpty
             if !weatherBookAvailable { includeWeatherBook = false }
         }
@@ -194,6 +206,7 @@ struct HouseholdShareView: View {
         .onChange(of: session.running) {
             if !session.running {
                 hostAnswersEnabled = false
+                includeStarterBook = false
                 includeWeatherBook = false
             }
         }
@@ -352,8 +365,11 @@ struct HouseholdShareView: View {
     }
 
     private var hasAnswerSources: Bool {
-        !selectedReferences.isEmpty || (includeWeatherBook && weatherBookAvailable)
+        !selectedReferences.isEmpty || sharesStarterBook || sharesWeatherBook
     }
+
+    private var sharesStarterBook: Bool { includeStarterBook && starterBookAvailable }
+    private var sharesWeatherBook: Bool { includeWeatherBook && weatherBookAvailable }
 
     private var startSharing: some View {
         Button("Start sharing", systemImage: "person.2") {
@@ -384,11 +400,10 @@ struct HouseholdShareView: View {
                acceptsNotes: acceptGuestNotes && canAcceptGuestProposals,
                acceptsPins: acceptGuestPins && canAcceptGuestProposals, editor: editor,
                offersHostAnswers: hostAnswersEnabled && LibraryAnswer.isAvailable && hasAnswerSources,
-               sharesWeatherBook: includeWeatherBook && weatherBookAvailable)
+               sharesStarterBook: sharesStarterBook, sharesWeatherBook: sharesWeatherBook)
         }
         .disabled(!((includeNotes && hasNotes) || (includeHome && snapshot.home != nil) ||
-                    (includePins && !snapshot.pins.isEmpty) || !selectedReferences.isEmpty ||
-                    (includeWeatherBook && weatherBookAvailable) ||
+                    (includePins && !snapshot.pins.isEmpty) || hasAnswerSources ||
                     ((acceptGuestNotes || acceptGuestPins) && canAcceptGuestProposals) ||
                     (allowFamilyEditing && canEditSharedFields)))
     }
@@ -432,7 +447,7 @@ private final class HouseholdShareSession: ObservableObject {
 
     func start(_ snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference],
                includesDirections: Bool, acceptsNotes: Bool, acceptsPins: Bool, editor: HouseholdFamilyEditing?,
-               offersHostAnswers: Bool, sharesWeatherBook: Bool) {
+               offersHostAnswers: Bool, sharesStarterBook: Bool, sharesWeatherBook: Bool) {
         guard attempt == nil else { return }
         let id = UUID()
         attempt = id
@@ -441,19 +456,21 @@ private final class HouseholdShareSession: ObservableObject {
         familyEditingEnabled = editor?.enabled == true
         startup = Task { [weak self] in
             let directions = includesDirections ? await HouseholdShareDirections.prepare(for: snapshot) : []
-            let book = sharesWeatherBook ? await HouseholdWeatherGuestBook.prepare() : nil
+            let starter = sharesStarterBook ? await HouseholdGuestBookReader.prepareStarter() : nil
+            let weather = sharesWeatherBook ? await HouseholdGuestBookReader.prepare() : nil
             guard let self, self.attempt == id, !Task.isCancelled else { return }
-            if sharesWeatherBook && book == nil {
-                self.end(.message("Could not open the verified Weather Safety and Radio Directory."))
+            if (sharesStarterBook && starter == nil) || (sharesWeatherBook && weather == nil) {
+                self.end(.message("Could not open all selected books. Check the verified editions in Library."))
                 return
             }
+            let books = [starter, weather].compactMap { $0 }
             self.foundDirections = includesDirections ? !directions.isEmpty : nil
-            let hostAnswer = offersHostAnswers ? HouseholdHostAnswer(references: publicReferences, book: book) { question, passages in
+            let hostAnswer = offersHostAnswers ? HouseholdHostAnswer(references: publicReferences, books: books) { question, passages in
                 try await LibraryAnswer.stream(question: question, passages: passages) { _ in }
             } : nil
             let page = HouseholdSharePage(snapshot: snapshot, publicReferences: publicReferences, directions: directions,
                                          acceptsNotes: acceptsNotes, acceptsPins: acceptsPins,
-                                         offersHostAnswers: offersHostAnswers, bookTitle: book?.title)
+                                         offersHostAnswers: offersHostAnswers, books: books)
             let initialPins = Dictionary(uniqueKeysWithValues: snapshot.pins.map { ($0.id, $0) })
             let familyEditing = editor.map { editor in
                 HouseholdShareServer.FamilyEditing(page: {
@@ -466,10 +483,10 @@ private final class HouseholdShareSession: ObservableObject {
                     return HouseholdSharePage(snapshot: current.snapshot, publicReferences: publicReferences,
                                               directions: directions.filter { unchangedPositions.contains($0.pinID) },
                                               acceptsNotes: acceptsNotes, acceptsPins: acceptsPins, familyForm: current.form,
-                                              offersHostAnswers: offersHostAnswers, bookTitle: book?.title)
+                                              offersHostAnswers: offersHostAnswers, books: books)
                 }, apply: { editor.apply($0) })
             }
-            self.publish(page, familyEditing: familyEditing, hostAnswer: hostAnswer, book: book, attempt: id)
+            self.publish(page, familyEditing: familyEditing, hostAnswer: hostAnswer, books: books, attempt: id)
         }
     }
 
@@ -480,11 +497,11 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     private func publish(_ page: HouseholdSharePage, familyEditing: HouseholdShareServer.FamilyEditing?,
-                         hostAnswer: HouseholdHostAnswer?, book: HouseholdShareBook?, attempt id: UUID) {
+                         hostAnswer: HouseholdHostAnswer?, books: [HouseholdShareBook], attempt id: UUID) {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["TFK_TEST_HOUSEHOLD_LOOPBACK"] == "1" {
             pathChanged(HouseholdShareAddress(interface: "lo0", host: "127.0.0.1", address: 0x7f000001, mask: .max),
-                        page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, book: book, attempt: id)
+                        page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, books: books, attempt: id)
             return
         }
         #endif
@@ -501,7 +518,7 @@ private final class HouseholdShareSession: ObservableObject {
             let localAddress = HouseholdShareAddress.local(in: path.availableInterfaces)
             Task { @MainActor in
                 self?.pathChanged(localAddress, page: page, familyEditing: familyEditing, hostAnswer: hostAnswer,
-                                  book: book, attempt: id)
+                                  books: books, attempt: id)
             }
         }
         monitor.start(queue: DispatchQueue(label: "org.tinfoilkit.share-path"))
@@ -558,7 +575,7 @@ private final class HouseholdShareSession: ObservableObject {
 
     private func pathChanged(_ next: HouseholdShareAddress?, page: HouseholdSharePage,
                              familyEditing: HouseholdShareServer.FamilyEditing?, hostAnswer: HouseholdHostAnswer?,
-                             book: HouseholdShareBook?, attempt: UUID) {
+                             books: [HouseholdShareBook], attempt: UUID) {
         guard self.attempt == attempt else { return }
         if let address {
             if next != address {
@@ -569,7 +586,7 @@ private final class HouseholdShareSession: ObservableObject {
         guard let next else { return }
         do {
             let server = try HouseholdShareServer(address: next, page: page, familyEditing: familyEditing,
-                                                  hostAnswer: hostAnswer, book: book) { [weak self] event in
+                                                  hostAnswer: hostAnswer, books: books) { [weak self] event in
                 DispatchQueue.main.async { [weak self] in self?.receive(event, attempt: attempt) }
             }
             address = next

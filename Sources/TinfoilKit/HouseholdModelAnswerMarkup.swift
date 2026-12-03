@@ -2,7 +2,7 @@ enum HouseholdModelAnswerMarkup {
     static let html = """
         <div id="household-model-answer" hidden>
         <h2>Ask the host’s offline model</h2>
-        <p>Your question goes to the host phone. Its offline model uses the public references and book you can access in this share.</p>
+        <p>Your question goes to the host phone. Its offline model uses the public references and books you can access in this share.</p>
         <form method="post" autocomplete="off">
         <label for="host-answer-question">Question for the host’s model</label>
         <input id="host-answer-question" maxlength="240" aria-describedby="host-answer-status" required>
@@ -30,7 +30,6 @@ enum HouseholdModelAnswerMarkup {
                     return false;
                 }
                 const sources = new Map();
-                const bookShared = document.querySelector('a[href="?book=index.html"]') !== null;
                 for (const source of payload.citations) {
                     if (!Number.isSafeInteger(source?.number) || source.number < 1 || typeof source.title !== "string"
                         || (source.anchor == null) === (source.bookPath == null)) {
@@ -41,9 +40,14 @@ enum HouseholdModelAnswerMarkup {
                         if (target?.hasAttribute("data-reference-passage")) {
                             sources.set(source.number, { source, href: "#" + target.id, target });
                         }
-                    } else if (bookShared && typeof source.bookPath === "string" && source.bookPath.length <= 96
+                    } else if (typeof source.bookPath === "string" && source.bookPath.length <= 96
                         && source.bookPath.endsWith(".html") && /^[a-z0-9-]+\.html$/.test(source.bookPath)) {
-                        sources.set(source.number, { source, href: "/household?book=" + source.bookPath });
+                        const id = source.bookID;
+                        if ((id === "weather" || id === "offline-starter")
+                            && document.querySelector('a[data-household-book="' + id + '"]')) {
+                            const prefix = id === "weather" ? "" : "book-id=offline-starter&";
+                            sources.set(source.number, { source, href: "/household?" + prefix + "book=" + source.bookPath });
+                        }
                     }
                 }
 

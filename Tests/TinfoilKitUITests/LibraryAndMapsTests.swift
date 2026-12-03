@@ -169,6 +169,14 @@ final class LibraryAndMapsTests: XCTestCase {
     }
 
     func testHouseholdHostCanShareTheWeatherDirectoryWithoutSelectingChapters() throws {
+        try verifyHouseholdHostCanShareCompleteBook("Weather Safety and Radio Directory", requiresInstalledBook: true)
+    }
+
+    func testHouseholdHostCanShareOfflineStarterWithoutSelectingChapters() throws {
+        try verifyHouseholdHostCanShareCompleteBook("Tinfoil Kit Offline Starter", requiresInstalledBook: false)
+    }
+
+    private func verifyHouseholdHostCanShareCompleteBook(_ title: String, requiresInstalledBook: Bool) throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")
         #else
@@ -176,9 +184,8 @@ final class LibraryAndMapsTests: XCTestCase {
         app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
         app.launchEnvironment["TFK_TEST_HOUSEHOLD_LOOPBACK"] = "1"
         app.launch()
-        let title = "Weather Safety and Radio Directory"
-        guard app.staticTexts[title].waitForExistence(timeout: 8) else {
-            throw XCTSkip("Install the published Weather Safety book in the dedicated simulator.")
+        if requiresInstalledBook, !app.staticTexts[title].waitForExistence(timeout: 8) {
+            throw XCTSkip("Install the published book in the dedicated simulator.")
         }
         app.tabBars.buttons["Household"].tap()
         let sharing = app.buttons["Share on local network"]
