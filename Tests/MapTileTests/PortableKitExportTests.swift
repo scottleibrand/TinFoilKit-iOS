@@ -144,6 +144,46 @@ final class PortableKitExportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [result.lastPathComponent])
     }
 
+    func testSpaceReviewLeavesFreshAndInterruptedExportsUntouched() async throws {
+        let pack = try starter()
+        _ = try bundledStarter(pack)
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryDirectory = root.appendingPathComponent("Library", isDirectory: true)
+        let library = InstalledLibrary(directory: libraryDirectory)
+        let regions = RegionalBundleStorage(directory: root.appendingPathComponent("Maps", isDirectory: true))
+        let exporter = PortableKitExport(library: library, regions: regions)
+        let destination = root.appendingPathComponent("Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let options = try await exporter.available()
+
+        let fresh = try await exporter.review(options, at: destination)
+        XCTAssertEqual(fresh.totalBytes, fresh.remainingBytes)
+        XCTAssertGreaterThan(fresh.totalBytes, pack.sizeEstimate, "The inventory and setup card also need space.")
+        XCTAssertEqual(fresh.reclaimableBytes, 0)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: libraryDirectory.path))
+
+        try await pauseAfterCopying(exporter, options: options, destination: destination)
+        let content = try checkpointContent(in: destination)
+        let staged = content.appendingPathComponent(pack.source.lastPathComponent)
+        let date = try markStagedFile(staged)
+        let completed = try await exporter.review(options, at: destination)
+        XCTAssertEqual(completed.totalBytes, fresh.totalBytes)
+        XCTAssertEqual(completed.remainingBytes, 0)
+        XCTAssertEqual(completed.reclaimableBytes, 0)
+        XCTAssertEqual(try fileModificationDate(staged), date)
+
+        let partial = Data(repeating: 42, count: 128)
+        try partial.write(to: staged)
+        let interrupted = try await exporter.review(options, at: destination)
+        XCTAssertEqual(interrupted.totalBytes, fresh.totalBytes)
+        XCTAssertEqual(interrupted.remainingBytes, pack.sizeEstimate)
+        XCTAssertTrue((0...Int64(partial.count)).contains(interrupted.reclaimableBytes))
+        XCTAssertEqual(try Data(contentsOf: staged), partial, "Only a real retry may remove a partial file.")
+        XCTAssertEqual(try checkpointContent(in: destination), content)
+    }
+
     func testAddsGuidesWhenResumingAnExportStartedBeforeGuidesWereAvailable() async throws {
         let pack = try starter()
         let source = try bundledStarter(pack)
@@ -164,6 +204,9 @@ final class PortableKitExportTests: XCTestCase {
 
         let exporter = PortableKitExport(library: library, regions: regions)
         let options = try await exporter.available()
+        let review = try await exporter.review(options, at: destination)
+        XCTAssertEqual(review.remainingBytes, review.totalBytes - pack.sizeEstimate)
+        XCTAssertGreaterThan(review.remainingBytes, 0, "The guide files are still needed.")
         let result = try await exporter.export(options, to: destination) { _ in }
         XCTAssertEqual(try fileModificationDate(result.appendingPathComponent(filename)), originalDate)
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: result.path)),
@@ -188,6 +231,12 @@ final class PortableKitExportTests: XCTestCase {
         let extra = content.appendingPathComponent("unrelated.txt")
         let marker = Data("Unrelated file".utf8)
         try marker.write(to: extra)
+        do {
+            _ = try await exporter.review(options, at: destination)
+            XCTFail("Expected review to reject unknown checkpoint contents.")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: extra), marker)
+        }
         do {
             _ = try await exporter.export(options, to: destination) { _ in }
             XCTFail("Expected export to reject unknown checkpoint contents.")

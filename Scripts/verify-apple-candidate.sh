@@ -5,12 +5,14 @@ usage() {
     cat <<'EOF'
 Usage: Scripts/verify-apple-candidate.sh SIMULATOR_UDID NEW_OUTPUT_DIR
        [--ui-test TinfoilKitUITests/TEST] [--device IDENTIFIER --team TEAM_ID]
-       [--install] [--lightweight]
+       [--portable-files] [--install] [--lightweight]
 
 Run the app and reader unit suites on the named simulator. Prepare any selected
-UI test fixtures on that simulator first. A device and team request a signed
-standard build. --install installs that build after verification. --lightweight
-also builds an unsigned lightweight release and measures its ZIP.
+UI test fixtures on that simulator first. --portable-files stages a verified
+fixture and exercises the portable kit workflow through Files. A device and
+team request a signed standard build. --install installs that build after
+verification. --lightweight also builds an unsigned lightweight release and
+measures its ZIP.
 EOF
 }
 
@@ -29,6 +31,7 @@ team=
 install=false
 lightweight=false
 verify_ui=false
+portable_files=false
 ui_tests=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -37,6 +40,10 @@ while [[ $# -gt 0 ]]; do
             ui_tests+=("-only-testing:$2")
             verify_ui=true
             shift 2 ;;
+        --portable-files)
+            portable_files=true
+            verify_ui=true
+            shift ;;
         --device|--team)
             [[ -n "${2:-}" && "$2" != --* ]] || fail "Provide a value for $1."
             if [[ "$1" == --device ]]; then device=$2; else team=$2; fi
@@ -68,6 +75,21 @@ run_logged() {
     "$@" 2>&1 | tee "$output/$step.log"
 }
 
+# The PR workflow checks out a shallow merge commit. Read its base parent and
+# fetch that object only, so changes can select the heavier Files smoke test.
+if [[ "$portable_files" == false && "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+    base=$(git cat-file -p HEAD | awk '$1 == "parent" && !printed { print $2; printed = 1 }')
+    [[ "$base" =~ ^[a-f0-9]{40}$ ]] || fail 'Could not identify the pull request base commit.'
+    if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        run_logged portable-files-base git fetch --no-tags --depth=1 origin "$base"
+    fi
+    if ! git diff --quiet "$base" HEAD -- 'Sources/TinfoilKit/PortableKit*.swift' \
+        Sources/TinfoilKit/DocumentFolderPicker.swift Tests/PortableKitFilesFixture; then
+        portable_files=true
+        verify_ui=true
+    fi
+fi
+
 run_logged xcode-version xcodebuild -version
 run_logged simulator xcrun simctl bootstatus "$simulator" -b
 run_logged map-assets bash Scripts/prepare-map-assets.sh
@@ -83,9 +105,21 @@ run_logged app-unit-tests xcodebuild test "${simulator_build[@]}" -scheme Tinfoi
 run_logged archive-unit-tests xcodebuild test "${simulator_build[@]}" -scheme ZIMArchive \
     -derivedDataPath "$output/archive-simulator" -resultBundlePath "$output/archive-unit-tests.xcresult" \
     -only-testing:ZIMArchiveTests
+if [[ "$portable_files" == true ]]; then
+    fixture=Tests/PortableKitFilesFixture/stage.sh
+    fixture_cache="$output/portable-files-fixture"
+    fixture_app="$output/app-simulator/Build/Products/Debug-iphonesimulator/TinfoilKit.app"
+    run_logged portable-files-fixture bash "$fixture" "$simulator" "$fixture_app" "$fixture_cache"
+    trap 'bash "$fixture" --cleanup "$simulator" "$fixture_cache"' EXIT
+    export TEST_RUNNER_TFK_TEST_PORTABLE_KIT_FILES=1
+    ui_tests+=("-only-testing:TinfoilKitUITests/LibraryAndMapsTests/testImportsAndExportsOfflineKitThroughFiles")
+fi
 if [[ "$verify_ui" == true ]]; then
     run_logged app-ui-tests xcodebuild test "${simulator_build[@]}" -scheme TinfoilKit \
         -derivedDataPath "$output/ui-simulator" -resultBundlePath "$output/app-ui-tests.xcresult" "${ui_tests[@]}"
+    if [[ "$portable_files" == true ]] && ! grep -Eq 'Test Case .*testImportsAndExportsOfflineKitThroughFiles.* passed' "$output/app-ui-tests.log"; then
+        fail 'The portable Files test did not run to completion.'
+    fi
 fi
 
 if [[ -n "$device" || "$lightweight" == true ]]; then

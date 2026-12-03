@@ -9,6 +9,17 @@ struct PortableKitExport: Sendable {
         let regions: [RegionalBundleStorage.Installed]
     }
 
+    struct Review: Sendable {
+        let totalBytes: Int64
+        let remainingBytes: Int64
+        let availableBytes: Int64?
+        let reclaimableBytes: Int64
+
+        var shortfall: Int64? {
+            availableBytes.map { max(0, max(0, remainingBytes - max(0, $0)) - reclaimableBytes) }
+        }
+    }
+
     private struct PackSource {
         let archive: InstalledArchive
         let pack: PublishedPack
@@ -16,6 +27,21 @@ struct PortableKitExport: Sendable {
         let termsURL: URL?
 
         var filename: String { pack.source.lastPathComponent }
+    }
+
+    private struct BundleSource {
+        let region: RegionalBundleStorage.Installed
+        let id: String
+        let filenames: [String]
+        let guide: PortableKitGuides.Entry
+    }
+
+    private struct Plan {
+        let packs: [PackSource]
+        let bundles: [BundleSource]
+        let items: [PortableKitCheckpoint.Item]
+        let guides: [(item: PortableKitCheckpoint.Item, data: Data)]
+        let transferBytes: Int64
     }
 
     private let library: InstalledLibrary
@@ -33,6 +59,17 @@ struct PortableKitExport: Sendable {
         return Options(packs: packs.map(\.archive), regions: installed)
     }
 
+    func review(_ options: Options, at destination: URL) async throws -> Review {
+        guard destination.isFileURL else { throw ExportError.invalidDestination }
+        let accessed = destination.startAccessingSecurityScopedResource()
+        defer { if accessed { destination.stopAccessingSecurityScopedResource() } }
+        let plan = try await plan(options)
+        try Task.checkCancellation()
+        return try Self.withDirectory(destination, coordinate: accessed, reading: true) { folder in
+            try PortableKitCheckpoint.review(destination: folder, items: plan.items, generated: plan.guides.map(\.item))
+        }
+    }
+
     func export(_ options: Options, to destination: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard !options.packs.isEmpty || !options.regions.isEmpty else { throw ExportError.noSelection }
         guard destination.isFileURL else { throw ExportError.invalidDestination }
@@ -44,6 +81,88 @@ struct PortableKitExport: Sendable {
         }
         defer { Self.activeDestinations.withLock { _ = $0.remove(directoryKey) } }
 
+        let plan = try await plan(options)
+        try Task.checkCancellation()
+        let checkpoint = try Self.withDirectory(destination, coordinate: accessed) { folder in
+            try PortableKitCheckpoint(destination: folder, items: plan.items, generated: plan.guides.map(\.item))
+        }
+
+        // Keep the Files scope open across writes and verification. Coordinate the final move
+        // separately from the regional actor's writes.
+        let totalWork = 2 * Double(plan.transferBytes)
+        var completed = 0.0
+        func advance(_ count: Int) {
+            completed += Double(count)
+            progress(min(completed / totalWork, 0.9999))
+        }
+        progress(0)
+        for pack in plan.packs {
+            let start = completed
+            let length = Double(pack.pack.sizeEstimate)
+            if checkpoint.missing.contains(pack.filename) {
+                try Self.copy(pack, into: checkpoint.content) { fraction in
+                    progress((start + fraction * length) / totalWork)
+                }
+            } else {
+                progress((start + length) / totalWork)
+            }
+            completed += length
+        }
+        for bundle in plan.bundles {
+            let start = completed
+            let length = Double(bundle.region.manifest.assets.downloadByteCount)
+            let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
+            let missing = Set(bundle.filenames.filter { checkpoint.missing.contains("\(bundle.id)/\($0)") })
+            try await regions.writePortableExport(bundle.region, into: folder, replacingFiles: missing) { fraction in
+                progress((start + fraction * length) / totalWork)
+            }
+            completed += length
+        }
+
+        for guide in plan.guides {
+            try Task.checkCancellation()
+            let file = checkpoint.content.appendingPathComponent(guide.item.filename)
+            if !checkpoint.missing.contains(guide.item.filename) {
+                do {
+                    try ExportReadback.verify(file, byteCount: guide.item.byteCount, sha256: guide.item.sha256) { _ in }
+                    continue
+                } catch let error as ExportReadback.ChecksumMismatch {
+                    // A resumed export may already contain an earlier edition of our instructions.
+                    try checkpoint.removeDamagedFile(error.file)
+                }
+            }
+            try guide.data.write(to: file, options: .withoutOverwriting)
+        }
+
+        do {
+            for pack in plan.packs {
+                try ExportReadback.verify(checkpoint.content.appendingPathComponent(pack.filename),
+                                          byteCount: pack.pack.sizeEstimate,
+                                          sha256: pack.pack.sha256, advance: advance)
+            }
+            for bundle in plan.bundles {
+                let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
+                try RegionalBundleStorage.verifyExport(bundle.region, at: folder, advance: advance)
+            }
+            for guide in plan.guides {
+                let file = checkpoint.content.appendingPathComponent(guide.item.filename)
+                try ExportReadback.verify(file, byteCount: guide.item.byteCount, sha256: guide.item.sha256) { _ in }
+            }
+        } catch let error as ExportReadback.ChecksumMismatch {
+            try checkpoint.removeDamagedFile(error.file)
+            throw error
+        }
+        try Task.checkCancellation()
+        let result = try Self.withDirectory(destination, coordinate: accessed) { folder in
+            try checkpoint.publish(in: folder)
+        }
+        progress(1)
+        return result
+    }
+
+
+    private func plan(_ options: Options) async throws -> Plan {
+        guard !options.packs.isEmpty || !options.regions.isEmpty else { throw ExportError.noSelection }
         let sources = try await packSources()
         let packs = try options.packs.map { archive in
             guard let source = sources.first(where: { $0.archive == archive }) else {
@@ -69,7 +188,7 @@ struct PortableKitExport: Sendable {
             let guide = PortableKitGuides.Entry(title: manifest.region, edition: manifest.dataVersion, location: id,
                                                 byteCount: files.reduce(0) { $0 + $1.byteCount },
                                                 attribution: manifest.attribution, terms: manifest.licenseURL.absoluteString)
-            return (region: region, id: id, filenames: files.map(\.filename), guide: guide)
+            return BundleSource(region: region, id: id, filenames: files.map(\.filename), guide: guide)
         }
         guard Set(bundles.map(\.id)).count == bundles.count else { throw ExportError.duplicateSelection }
         let bookEntries = packs.map {
@@ -90,86 +209,11 @@ struct PortableKitExport: Sendable {
             total = sum
         }
 
-        try Task.checkCancellation()
-        let checkpoint = try Self.withDirectory(destination, coordinate: accessed) { folder in
-            try PortableKitCheckpoint(destination: folder, items: items, generated: guides.map(\.item))
-        }
-
-        // Keep the Files scope open across writes and verification. Coordinate the final move
-        // separately from the regional actor's writes.
-        let totalWork = 2 * Double(total)
-        var completed = 0.0
-        func advance(_ count: Int) {
-            completed += Double(count)
-            progress(min(completed / totalWork, 0.9999))
-        }
-        progress(0)
-        for pack in packs {
-            let start = completed
-            let length = Double(pack.pack.sizeEstimate)
-            if checkpoint.missing.contains(pack.filename) {
-                try Self.copy(pack, into: checkpoint.content) { fraction in
-                    progress((start + fraction * length) / totalWork)
-                }
-            } else {
-                progress((start + length) / totalWork)
-            }
-            completed += length
-        }
-        for bundle in bundles {
-            let start = completed
-            let length = Double(bundle.region.manifest.assets.downloadByteCount)
-            let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
-            let missing = Set(bundle.filenames.filter { checkpoint.missing.contains("\(bundle.id)/\($0)") })
-            try await regions.writePortableExport(bundle.region, into: folder, replacingFiles: missing) { fraction in
-                progress((start + fraction * length) / totalWork)
-            }
-            completed += length
-        }
-
-        for guide in guides {
-            try Task.checkCancellation()
-            let file = checkpoint.content.appendingPathComponent(guide.item.filename)
-            if !checkpoint.missing.contains(guide.item.filename) {
-                do {
-                    try ExportReadback.verify(file, byteCount: guide.item.byteCount, sha256: guide.item.sha256) { _ in }
-                    continue
-                } catch let error as ExportReadback.ChecksumMismatch {
-                    // A resumed export may already contain an earlier edition of our instructions.
-                    try checkpoint.removeDamagedFile(error.file)
-                }
-            }
-            try guide.data.write(to: file, options: .withoutOverwriting)
-        }
-
-        do {
-            for pack in packs {
-                try ExportReadback.verify(checkpoint.content.appendingPathComponent(pack.filename),
-                                          byteCount: pack.pack.sizeEstimate,
-                                          sha256: pack.pack.sha256, advance: advance)
-            }
-            for bundle in bundles {
-                let folder = checkpoint.content.appendingPathComponent(bundle.id, isDirectory: true)
-                try RegionalBundleStorage.verifyExport(bundle.region, at: folder, advance: advance)
-            }
-            for guide in guides {
-                let file = checkpoint.content.appendingPathComponent(guide.item.filename)
-                try ExportReadback.verify(file, byteCount: guide.item.byteCount, sha256: guide.item.sha256) { _ in }
-            }
-        } catch let error as ExportReadback.ChecksumMismatch {
-            try checkpoint.removeDamagedFile(error.file)
-            throw error
-        }
-        try Task.checkCancellation()
-        let result = try Self.withDirectory(destination, coordinate: accessed) { folder in
-            try checkpoint.publish(in: folder)
-        }
-        progress(1)
-        return result
+        return Plan(packs: packs, bundles: bundles, items: items, guides: guides, transferBytes: total)
     }
 
     private func packSources() async throws -> [PackSource] {
-        let installed = try await library.archives()
+        let installed = try await library.verificationInventory().archives
         var sources: [PackSource] = []
         for entry in PackCatalog.entries where entry.allowsArchiveSharing {
             try Task.checkCancellation()
@@ -231,12 +275,20 @@ struct PortableKitExport: Sendable {
         try output.close()
     }
 
-    private static func withDirectory<Value>(_ url: URL, coordinate: Bool, operation: (URL) throws -> Value) throws -> Value {
+    private static func withDirectory<Value>(_ url: URL, coordinate: Bool, reading: Bool = false,
+                                             operation: (URL) throws -> Value) throws -> Value {
         guard coordinate else { return try operation(url) }
         var coordinationError: NSError?
         var result: Result<Value, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { folder in
-            result = Result { try operation(folder) }
+        let coordinator = NSFileCoordinator()
+        if reading {
+            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { folder in
+                result = Result { try operation(folder) }
+            }
+        } else {
+            coordinator.coordinate(writingItemAt: url, options: [], error: &coordinationError) { folder in
+                result = Result { try operation(folder) }
+            }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw ExportError.invalidDestination }

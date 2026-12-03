@@ -24,71 +24,105 @@ struct PortableKitCheckpoint {
         }
     }
 
-    private let directory: URL
-    private let receipt: URL
-    let content: URL
-    private let expectedReceipt: Data
-    private let items: [Item]
+    private struct Target {
+        let directory: URL
+        let expectedReceipt: Data
+        let items: [Item]
+        let folders: Set<String>
+
+        var receipt: URL { directory.appendingPathComponent("receipt.json") }
+        var content: URL { directory.appendingPathComponent("content", isDirectory: true) }
+
+        init(destination: URL, items: [Item], generated: [Item]) throws {
+            try PortableKitCheckpoint.requireDirectory(destination)
+            let allItems = items + generated
+            let folders = Set(allItems.compactMap(\.folder))
+            guard !items.isEmpty, Set(allItems.map { $0.path.lowercased() }).count == allItems.count,
+                  Set(folders.map { $0.lowercased() }).count == folders.count,
+                  Set(allItems.filter { $0.folder == nil }.map { $0.filename.lowercased() })
+                    .isDisjoint(with: folders.map { $0.lowercased() }),
+                  allItems.allSatisfy({ PortableKitCheckpoint.isComponent($0.filename) && $0.byteCount > 0 }),
+                  folders.allSatisfy(PortableKitCheckpoint.isComponent) else { throw Failure.invalidCheckpoint }
+            self.items = allItems
+            self.folders = folders
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            // Changes to generated instructions must not invalidate previously copied publisher files.
+            let receipt = try encoder.encode(items.sorted { $0.path < $1.path })
+            expectedReceipt = receipt
+            let key = SHA256.hash(data: receipt).map { String(format: "%02x", $0) }.joined()
+            directory = destination.appendingPathComponent(".tinfoilkit-portable-\(key)", isDirectory: true)
+        }
+
+        func inspect() throws -> Layout? {
+            let siblings = try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path)
+            guard siblings.contains(where: { $0.lowercased() == directory.lastPathComponent }) else { return nil }
+            let names = try PortableKitCheckpoint.verifyReceipt(receipt, in: directory, expected: expectedReceipt)
+            return try names.contains("content") ? PortableKitCheckpoint.checkContent(content, items: items) : Layout()
+        }
+    }
+
+    private struct Layout {
+        var complete: Set<String> = []
+        var partial: [URL] = []
+    }
+
+    private let target: Target
     let missing: Set<String>
+    var content: URL { target.content }
+
+    static func review(destination: URL, items: [Item], generated: [Item]) throws -> PortableKitExport.Review {
+        let target = try Target(destination: destination, items: items, generated: generated)
+        let layout = try target.inspect() ?? Layout()
+        let total = try byteCount(of: target.items)
+        let remaining = try byteCount(of: target.items.filter { !layout.complete.contains($0.path) })
+        let partial = layout.partial.reduce(into: Int64(0)) { result, file in
+            // A sparse or hard-linked file may reclaim fewer bytes than its logical length.
+            var info = stat()
+            guard lstat(file.path, &info) == 0, info.st_nlink == 1,
+                  let allocated = (try? file.resourceValues(forKeys: [.fileAllocatedSizeKey]))?.fileAllocatedSize
+            else { return }
+            let reclaimable = min(Int64(max(0, allocated)), Int64(max(0, info.st_size)))
+            result += min(Int64.max - result, reclaimable)
+        }
+        return PortableKitExport.Review(totalBytes: total, remainingBytes: remaining,
+                                        availableBytes: try availableBytes(at: destination), reclaimableBytes: partial)
+    }
 
     init(destination: URL, items: [Item], generated: [Item] = []) throws {
         let files = FileManager.default
-        try Self.requireDirectory(destination)
-        let allItems = items + generated
-        let directories = Set(allItems.compactMap(\.folder))
-        guard !items.isEmpty, Set(allItems.map { $0.path.lowercased() }).count == allItems.count,
-              Set(directories.map { $0.lowercased() }).count == directories.count,
-              Set(allItems.filter { $0.folder == nil }.map { $0.filename.lowercased() })
-                .isDisjoint(with: directories.map { $0.lowercased() }),
-              allItems.allSatisfy({ Self.isComponent($0.filename) && $0.byteCount > 0 }),
-              directories.allSatisfy(Self.isComponent) else { throw Failure.invalidCheckpoint }
-        self.items = allItems
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        // Changes to generated instructions must not invalidate previously copied publisher files.
-        let expectedReceipt = try encoder.encode(items.sorted { $0.path < $1.path })
-        self.expectedReceipt = expectedReceipt
-        let key = SHA256.hash(data: expectedReceipt).map { String(format: "%02x", $0) }.joined()
-        let name = ".tinfoilkit-portable-\(key)"
-        directory = destination.appendingPathComponent(name, isDirectory: true)
-        receipt = directory.appendingPathComponent("receipt.json")
-        content = directory.appendingPathComponent("content", isDirectory: true)
-
-        if try !files.contentsOfDirectory(atPath: destination.path).contains(where: { $0.lowercased() == name }) {
-            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        let target = try Target(destination: destination, items: items, generated: generated)
+        self.target = target
+        let existing = try target.inspect()
+        if existing == nil {
+            try files.createDirectory(at: target.directory, withIntermediateDirectories: false)
             do {
-                try expectedReceipt.write(to: receipt, options: .withoutOverwriting)
+                try target.expectedReceipt.write(to: target.receipt, options: .withoutOverwriting)
             } catch {
-                _ = unlink(receipt.path)
-                _ = rmdir(directory.path)
+                _ = unlink(target.receipt.path)
+                _ = rmdir(target.directory.path)
                 throw error
             }
+            try Self.verifyReceipt(target.receipt, in: target.directory, expected: target.expectedReceipt)
         }
-        try Self.verifyReceipt(receipt, in: directory, expected: expectedReceipt)
-        try Self.ensureDirectory(content)
-        let layout = try Self.checkContent(content, items: allItems)
-        var bytesNeeded: Int64 = 0
-        for item in allItems where !layout.complete.contains(item.path) {
-            let (sum, overflow) = bytesNeeded.addingReportingOverflow(item.byteCount)
-            guard !overflow else { throw Failure.insufficientStorage }
-            bytesNeeded = sum
-        }
+        try Self.ensureDirectory(target.content)
+        let layout = try existing ?? Self.checkContent(target.content, items: target.items)
+        let bytesNeeded = try Self.byteCount(of: target.items.filter { !layout.complete.contains($0.path) })
         for partial in layout.partial { try Self.removeFile(partial) }
-        if let available = try destination.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, available < bytesNeeded {
+        if let available = try Self.availableBytes(at: destination), available < bytesNeeded {
             throw Failure.insufficientStorage
         }
-        for name in directories {
-            try Self.ensureDirectory(content.appendingPathComponent(name, isDirectory: true))
+        for name in target.folders {
+            try Self.ensureDirectory(target.content.appendingPathComponent(name, isDirectory: true))
         }
-        missing = Set(allItems.map(\.path)).subtracting(layout.complete)
+        missing = Set(target.items.map(\.path)).subtracting(layout.complete)
     }
 
     func removeDamagedFile(_ file: URL) throws {
         let path = file.standardizedFileURL.path
-        guard let item = items.first(where: { content.appendingPathComponent($0.path).standardizedFileURL.path == path })
+        guard let item = target.items.first(where: { content.appendingPathComponent($0.path).standardizedFileURL.path == path })
         else { throw Failure.invalidCheckpoint }
-        try Self.verifyReceipt(receipt, in: directory, expected: expectedReceipt)
+        try Self.verifyReceipt(target.receipt, in: target.directory, expected: target.expectedReceipt)
         try Self.requireDirectory(content)
         if let folder = item.folder {
             try Self.requireDirectory(content.appendingPathComponent(folder, isDirectory: true))
@@ -97,12 +131,12 @@ struct PortableKitCheckpoint {
     }
 
     func publish(in destination: URL) throws -> URL {
-        guard destination.standardizedFileURL.path == directory.deletingLastPathComponent().standardizedFileURL.path else {
+        guard destination.standardizedFileURL.path == target.directory.deletingLastPathComponent().standardizedFileURL.path else {
             throw Failure.invalidCheckpoint
         }
-        try Self.verifyReceipt(receipt, in: directory, expected: expectedReceipt)
-        let layout = try Self.checkContent(content, items: items)
-        guard layout.complete.count == items.count else { throw Failure.invalidCheckpoint }
+        try Self.verifyReceipt(target.receipt, in: target.directory, expected: target.expectedReceipt)
+        let layout = try Self.checkContent(content, items: target.items)
+        guard layout.complete.count == target.items.count else { throw Failure.invalidCheckpoint }
         let files = FileManager.default
         let name = "Tinfoil Kit Offline Kit"
         let occupied = Set(try files.contentsOfDirectory(atPath: destination.path).map { $0.lowercased() })
@@ -115,25 +149,26 @@ struct PortableKitCheckpoint {
         let ready = destination.appendingPathComponent(candidate, isDirectory: true)
         try Task.checkCancellation()
         try files.moveItem(at: content, to: ready)
-        _ = unlink(receipt.path)
-        _ = rmdir(directory.path)
+        _ = unlink(target.receipt.path)
+        _ = rmdir(target.directory.path)
         return ready
     }
 
-    private static func verifyReceipt(_ receipt: URL, in directory: URL, expected: Data) throws {
+    @discardableResult
+    private static func verifyReceipt(_ receipt: URL, in directory: URL, expected: Data) throws -> Set<String> {
         try requireDirectory(directory)
-        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        guard Set(names).isSubset(of: ["receipt.json", "content"]),
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+        guard names.isSubset(of: ["receipt.json", "content"]),
               RegionalDownloadState.regularSize(receipt) == Int64(expected.count),
               let input = try? FileHandle(forReadingFrom: receipt) else { throw Failure.invalidCheckpoint }
         defer { try? input.close() }
         guard try input.read(upToCount: expected.count + 1) == expected else { throw Failure.invalidCheckpoint }
+        return names
     }
 
-    private static func checkContent(_ content: URL, items: [Item]) throws -> (complete: Set<String>, partial: [URL]) {
+    private static func checkContent(_ content: URL, items: [Item]) throws -> Layout {
         let groups = Dictionary(grouping: items, by: \.folder)
-        var complete: Set<String> = []
-        var partial: [URL] = []
+        var layout = Layout()
         func check(_ folder: URL, group: String?) throws {
             try requireDirectory(folder)
             let expected = Dictionary(uniqueKeysWithValues: (groups[group] ?? []).map { ($0.filename, $0) })
@@ -145,15 +180,28 @@ struct PortableKitCheckpoint {
                     guard let item = expected[name], let size = RegionalDownloadState.regularSize(file)
                     else { throw Failure.invalidCheckpoint }
                     if size == item.byteCount {
-                        complete.insert(item.path)
+                        layout.complete.insert(item.path)
                     } else {
-                        partial.append(file)
+                        layout.partial.append(file)
                     }
                 }
             }
         }
         try check(content, group: nil)
-        return (complete, partial)
+        return layout
+    }
+
+    private static func byteCount(of items: [Item]) throws -> Int64 {
+        try items.reduce(Int64(0)) { total, item in
+            let (sum, overflow) = total.addingReportingOverflow(item.byteCount)
+            guard !overflow else { throw Failure.insufficientStorage }
+            return sum
+        }
+    }
+
+    private static func availableBytes(at destination: URL) throws -> Int64? {
+        try destination.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage.map { max(0, $0) }
     }
 
     private static func ensureDirectory(_ directory: URL) throws {
