@@ -164,6 +164,7 @@ struct DesktopPlaceEditForm: View {
                         .autocorrectionDisabled()
                     if edit.kind == .pin {
                         TextField("Note", text: tracked($draft.note), axis: .vertical)
+                            .accessibilityIdentifier("desktop-place-note")
                     } else if let phoneHome {
                         Button("Use iPhone Home") {
                             draft.name = phoneHome.name

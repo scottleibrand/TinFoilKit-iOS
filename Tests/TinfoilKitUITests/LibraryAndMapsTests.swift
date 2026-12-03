@@ -458,16 +458,12 @@ final class LibraryAndMapsTests: XCTestCase {
         let save = editor.buttons["Save"]
         let nameField = app.textFields["Name"]
         let coordinates = app.textFields["Latitude and longitude"]
+        let note = app.descendants(matching: .any)["desktop-place-note"].firstMatch
         let name = "UI draft pin " + String(UUID().uuidString.prefix(8))
         let coordinateText = "47.61, -122.33"
         let noteText = "Use the north entrance."
         let pinRows = app.staticTexts.matching(identifier: name)
         let pin = pinRows.firstMatch
-
-        func noteField() -> XCUIElement {
-            let multiline = app.textViews["Note"].firstMatch
-            return multiline.exists ? multiline : app.textFields["Note"].firstMatch
-        }
 
         func openDesktop() {
             let entry = app.buttons["Desktop kit"]
@@ -508,7 +504,6 @@ final class LibraryAndMapsTests: XCTestCase {
         nameField.typeText(name)
         coordinates.tap()
         coordinates.typeText(coordinateText)
-        let note = noteField()
         note.tap()
         note.typeText(noteText)
         editor.buttons["Done"].tap()
@@ -521,7 +516,7 @@ final class LibraryAndMapsTests: XCTestCase {
         resumeDraft()
         XCTAssertEqual(nameField.value as? String, name)
         XCTAssertEqual(coordinates.value as? String, coordinateText)
-        XCTAssertEqual(noteField().value as? String, noteText)
+        XCTAssertEqual(note.value as? String, noteText)
         XCTAssertFalse(save.isEnabled)
         editor.buttons["Done"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
@@ -542,7 +537,7 @@ final class LibraryAndMapsTests: XCTestCase {
         XCTAssertEqual(pinRows.count, 1)
         pin.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertEqual(noteField().value as? String, noteText)
+        XCTAssertEqual(note.value as? String, noteText)
         let delete = app.buttons["Delete desktop pin"]
         if !delete.isHittable { app.swipeUp() }
         delete.tap()
