@@ -268,18 +268,32 @@ enum VerifyHouseholdSharing {
             quoteParagraphs: [1])
         let (events, emitter) = AsyncStream<HouseholdShareServer.Event>.makeStream()
         let book = HouseholdShareBook(title: "Radio <directory>", render: { path in
-            path == "index.html" ? Data("<h1>Radio directory</h1>".utf8) : nil
+            switch path {
+            case "index.html": Data("<h1>Radio directory</h1>".utf8)
+            case "radio-fixture.html": Data("<h1>Radio fixture chapter</h1>".utf8)
+            default: nil
+            }
         }, search: { question in
             question == "King County 053033" ? Data("<p>King County radio result</p>".utf8) : Data()
+        }, matches: { query in
+            guard query == "radiator valve" else { return [] }
+            return [.init(path: "radio-fixture.html", title: "Radio <fixture>", excerpt: "Radiator & valve")]
         }, answerPassages: { terms in
             guard terms.contains("radiator") else { return [] }
             return [.init(title: "Shared book page", excerpt: "The radiator valve is beside the bleeder.",
                           location: .bookPage("index.html"), score: 2)]
         })
         let starter = HouseholdShareBook(id: "offline-starter", title: "Offline Starter", render: { path in
-            path == "index.html" ? Data("<h1>Starter contents</h1>".utf8) : nil
+            switch path {
+            case "index.html": Data("<h1>Starter contents</h1>".utf8)
+            case "starter-fixture.html": Data("<h1>Starter fixture chapter</h1>".utf8)
+            default: nil
+            }
         }, search: { question in
             question == "Heating supplies" ? Data("<p>Heating supplies result</p>".utf8) : Data()
+        }, matches: { query in
+            guard query == "radiator valve" else { return [] }
+            return [.init(path: "starter-fixture.html", title: "Starter fixture", excerpt: "Label the radiator valve.")]
         }, answerPassages: { terms in
             guard terms.contains("radiator") else { return [] }
             return [.init(title: "Starter page", excerpt: "Label the radiator valve.",
@@ -318,8 +332,10 @@ enum VerifyHouseholdSharing {
                                                        .init(name: "book-search", value: "Heating supplies")])
         guard let searchURL = URL(string: "?book-search=King+County+053033", relativeTo: link)?.absoluteURL
         else { fatalError("Invalid book search URL") }
+        let sharedSearch = link.appending(queryItems: [.init(name: "books-search", value: "radiator valve")])
         try await assertDenied(outsider, at: bookURL)
         try await assertDenied(outsider, at: starterURL)
+        try await assertDenied(outsider, at: sharedSearch)
         let (_, denied) = try await outsider.data(for: request)
         precondition((denied as? HTTPURLResponse)?.statusCode == 404)
         server.invite(name: "Answer guest")
@@ -329,6 +345,7 @@ enum VerifyHouseholdSharing {
         let (home, _) = try await guest.data(from: link)
         precondition(String(decoding: home, as: UTF8.self).contains("Read Radio &lt;directory&gt;"))
         precondition(String(decoding: home, as: UTF8.self).contains("Read Offline Starter"))
+        precondition(String(decoding: home, as: UTF8.self).contains("Search shared books"))
         let (bookBytes, bookResponse) = try await guest.data(from: bookURL)
         precondition(String(decoding: bookBytes, as: UTF8.self).contains("Radio directory"))
         let bookHTTP = bookResponse as? HTTPURLResponse
@@ -345,6 +362,7 @@ enum VerifyHouseholdSharing {
         let (starterMatches, starterSearchResponse) = try await guest.data(from: starterSearch)
         precondition((starterSearchResponse as? HTTPURLResponse)?.statusCode == 200)
         precondition(String(decoding: starterMatches, as: UTF8.self).contains("Heating supplies result"))
+        try await verifySharedBookSearch(guest, at: link, search: sharedSearch)
         try await assertDenied(guest, at: link.appending(queryItems: [
             .init(name: "book-id", value: "offline-starter"), .init(name: "book", value: "../index.html")
         ]))
@@ -374,8 +392,46 @@ enum VerifyHouseholdSharing {
         try await assertDenied(guest, at: searchURL)
         try await assertDenied(guest, at: starterURL)
         try await assertDenied(guest, at: starterSearch)
+        try await assertDenied(guest, at: sharedSearch)
         print("Verified authenticated book reading, search decoding, restrictive page policy, and revocation.")
         print("Verified opted-in host answers, public passage scope, cited response, cooldown, and guest revocation.")
+    }
+
+    private static func verifySharedBookSearch(_ browser: URLSession, at link: URL, search: URL) async throws {
+        let (bytes, response) = try await browser.data(from: search)
+        let http = response as? HTTPURLResponse
+        let html = String(decoding: bytes, as: UTF8.self)
+        precondition(http?.statusCode == 200 && http?.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        precondition(http?.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("form-action 'self'") == true)
+        precondition(html.contains("Radio &lt;directory&gt;") && html.contains("Offline Starter"))
+        precondition(html.contains("Radio &lt;fixture&gt;") && html.contains("Radiator &amp; valve"))
+        precondition(html.contains("Starter fixture") && html.contains("Label the radiator valve."))
+        precondition(!html.contains("The private radiator valve location") && !html.contains("Fixture guide"))
+
+        let pages = [
+            ("/household?book=radio-fixture.html", "Radio fixture chapter"),
+            ("/household?book-id=offline-starter&book=starter-fixture.html", "Starter fixture chapter")
+        ]
+        for (path, title) in pages {
+            precondition(html.contains("href=\"\(path.replacingOccurrences(of: "&", with: "&amp;"))\""))
+            guard let url = URL(string: path, relativeTo: link)?.absoluteURL else { fatalError("Invalid result URL") }
+            let (page, result) = try await browser.data(from: url)
+            precondition((result as? HTTPURLResponse)?.statusCode == 200)
+            precondition(String(decoding: page, as: UTF8.self).contains(title))
+        }
+
+        let emptySearch = link.appending(queryItems: [.init(name: "books-search", value: "unavailable phrase")])
+        let (emptyBytes, emptyResponse) = try await browser.data(from: emptySearch)
+        precondition((emptyResponse as? HTTPURLResponse)?.statusCode == 200)
+        let empty = String(decoding: emptyBytes, as: UTF8.self)
+        precondition(empty.localizedCaseInsensitiveContains("no matching"))
+        precondition(!empty.contains("radio-fixture.html") && !empty.contains("starter-fixture.html"))
+
+        for query in ["?books-search=%FF", "?books-search=radiator%0Avalve", "?books-search=radiator&book=index.html",
+                      "?books-search=" + String(repeating: "a", count: 481)] {
+            guard let url = URL(string: query, relativeTo: link)?.absoluteURL else { fatalError("Invalid test URL") }
+            try await assertDenied(browser, at: url)
+        }
     }
 
     private static func answerRequest(at url: URL) -> URLRequest {

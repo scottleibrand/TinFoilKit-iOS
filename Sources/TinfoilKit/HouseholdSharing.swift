@@ -113,19 +113,28 @@ struct HouseholdShareDirections: Sendable {
 }
 
 struct HouseholdShareBook: Sendable {
+    struct Match: Sendable {
+        let path: String
+        let title: String
+        let excerpt: String
+    }
+
     let id: String
     let title: String
     let render: @Sendable (String) -> Data?
     let search: @Sendable (String) -> Data
+    let matches: @Sendable (String) -> [Match]
     let answerPassages: @Sendable (Set<String>) -> [HouseholdHostAnswer.Passage]
 
     init(id: String = "weather", title: String, render: @escaping @Sendable (String) -> Data?,
          search: @escaping @Sendable (String) -> Data,
+         matches: @escaping @Sendable (String) -> [Match] = { _ in [] },
          answerPassages: @escaping @Sendable (Set<String>) -> [HouseholdHostAnswer.Passage] = { _ in [] }) {
         self.id = id
         self.title = title
         self.render = render
         self.search = search
+        self.matches = matches
         self.answerPassages = answerPassages
     }
 
@@ -152,15 +161,19 @@ struct HouseholdShareBook: Sendable {
             guard Self.isPagePath(path) else { return nil }
             return render(String(path))
         case "book-search":
-            guard fields[1].utf8.count <= 1_440,
-                  let decoded = fields[1].replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
-                  decoded.utf8.count <= 480,
-                  decoded.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control })
-            else { return nil }
-            return search(decoded.trimmingCharacters(in: .whitespacesAndNewlines))
+            return Self.decodeSearch(fields[1]).map(search)
         default:
             return nil
         }
+    }
+
+    static func decodeSearch(_ value: Substring) -> String? {
+        guard value.utf8.count <= 1_440, !value.contains("&"),
+              let decoded = value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
+              decoded.count <= 120, decoded.utf8.count <= 480,
+              decoded.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control })
+        else { return nil }
+        return decoded.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func isPagePath(_ path: some StringProtocol) -> Bool {
@@ -174,6 +187,7 @@ struct HouseholdSharePage: Sendable {
     // Keep the browser's same-origin POST origin so the server can validate it.
     static let referrerPolicy = "same-origin"
     static let waypointQuery = "download=waypoints"
+    private static let bookSearchQuery = "books-search"
     let body: Data
     let waypointDownload: Data?
     let contentSecurityPolicy: String
@@ -204,6 +218,7 @@ struct HouseholdSharePage: Sendable {
         for reference in publicReferences {
             content += Self.publicReference(reference)
         }
+        if !books.isEmpty { content += Self.bookSearchForm() }
         for book in books {
             if let url = HouseholdShareBook.pageURL("index.html", bookID: book.id) {
                 content += "<p><a data-household-book=\"\(Self.escape(book.id))\" href=\"\(Self.escape(url))\">Read \(Self.escape(book.title))</a></p>"
@@ -212,7 +227,8 @@ struct HouseholdSharePage: Sendable {
         let nonce = UUID().uuidString
         let submissions = acceptsNotes || acceptsPins
         let requestPolicy = submissions || familyForm != nil || offersHostAnswers ? "; connect-src 'self'" : ""
-        contentSecurityPolicy = "\(Self.basePolicy); script-src 'nonce-\(nonce)'; form-action 'none'\(requestPolicy)"
+        let formAction = books.isEmpty ? "'none'" : "'self'"
+        contentSecurityPolicy = "\(Self.basePolicy); script-src 'nonce-\(nonce)'; form-action \(formAction)\(requestPolicy)"
         let html = """
         <!doctype html>
         <html lang="en">
@@ -247,6 +263,46 @@ struct HouseholdSharePage: Sendable {
         </html>
         """
         body = Data(html.utf8)
+    }
+
+    static func bookSearchResponse(for query: Substring, books: [HouseholdShareBook]) -> Data? {
+        let prefix = bookSearchQuery + "="
+        guard !books.isEmpty, query.hasPrefix(prefix),
+              let term = HouseholdShareBook.decodeSearch(query.dropFirst(prefix.count)) else { return nil }
+        let sections = term.isEmpty ? [] : books.compactMap { book -> String? in
+            let rows = book.matches(term).prefix(20).compactMap { match -> String? in
+                guard let href = HouseholdShareBook.pageURL(match.path, bookID: book.id) else { return nil }
+                return "<li><a href=\"\(escape(href))\">\(escape(match.title))</a><p>\(escape(match.excerpt))</p></li>"
+            }
+            guard !rows.isEmpty else { return nil }
+            return "<section><h2>\(escape(book.title))</h2><ol>\(rows.joined())</ol></section>"
+        }
+        let results = sections.isEmpty
+            ? (term.isEmpty ? "<p>Enter a word or topic.</p>" : "<p>No matching pages in the shared books.</p>")
+            : sections.joined()
+        return Data("""
+        <!doctype html>
+        <html lang="en"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Shared book search</title>
+        <style>
+        :root{color-scheme:light dark}body{margin:2rem auto;padding:0 1.25rem;max-width:42rem;font:1rem/1.55 system-ui,sans-serif}
+        input,button{font:inherit}li>p{margin-top:0;overflow-wrap:anywhere}
+        </style>
+        <nav><a href="/household">Household</a></nav>
+        <main><h1>Shared book search</h1>\(bookSearchForm(query: term))\(results)</main>
+        </html>
+        """.utf8)
+    }
+
+    private static func bookSearchForm(query: String = "") -> String {
+        """
+        <form action="/household" method="get" role="search">
+        <label for="books-query">Search shared books</label>
+        <input id="books-query" name="\(bookSearchQuery)" type="search" maxlength="120" value="\(escape(query))">
+        <button type="submit">Search</button>
+        </form>
+        """
     }
 
     private static func publicReference(_ reference: HouseholdSharePublicReference) -> String {
@@ -710,7 +766,8 @@ final class HouseholdShareServer: @unchecked Sendable {
                     headOnly: request[0] == "HEAD", attachment: "household-waypoints.gpx"
                 ))
             } else if (method == "GET" || method == "HEAD"),
-                      let bookPage = books.lazy.compactMap({ $0.response(for: target[1]) }).first {
+                      let bookPage = HouseholdSharePage.bookSearchResponse(for: target[1], books: books)
+                        ?? books.lazy.compactMap({ $0.response(for: target[1]) }).first {
                 send(connection, id: id, data: response(
                     status: "200 OK", type: "text/html; charset=utf-8", body: bookPage, headOnly: method == "HEAD",
                     contentSecurityPolicy: HouseholdSharePage.basePolicy + "; form-action 'self'"
