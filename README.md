@@ -84,6 +84,8 @@ The Map tab saves tiles as you pan, zoom, or follow your location. Saved tiles s
 
 Open **Map → + → Map downloads** to limit automatic downloads to Wi-Fi or turn them off. The tile provider receives requests for the areas you view. You can check how much space saved tiles use or clear them. Clearing turns automatic downloads off and leaves bundled and imported maps available.
 
+To save an area before a trip, frame it on Map and open **Map downloads → Save an offline area**. Choose the detail level and tap **Save visible area**. The save uses a non-cellular connection and remembers its selection and completed tiles if interrupted. Reopen **Map downloads** to resume. These tiles provide the basemap. Install a regional bundle for offline address search and directions.
+
 Zoom in to see service symbols from saved tiles. **Map → + → Map symbols** shows the legend for medical care, pharmacies, police, fire stations, fuel, charging, groceries, drinking water, mapped shelters, and restrooms. Tap a symbol to open location actions and directions where offline routing is available. Shelter markers describe mapped structures. Look to local authorities for current emergency shelter status.
 
 With regional place data installed, touch and hold a point on the map, then choose **Find services near here** and a service category. You can also use it from the actions for the map center or a selected place. Results are sorted by straight-line distance from that point. Tap a result to show it on the map.
