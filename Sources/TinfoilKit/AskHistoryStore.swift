@@ -46,22 +46,25 @@ struct AskHistoryTurn: Codable, Equatable, Identifiable, Sendable {
     let answer: String?
     let quoteIndices: [Int]
     let includedHouseholdNotes: Bool?
+    let modelTitle: String?
     let sources: [AskHistorySource]
 
     init(id: UUID = UUID(), date: Date = Date(), question: String, answer: String?,
-         quoteIndices: [Int], sources: [AskHistorySource], includedHouseholdNotes: Bool? = nil) {
+         quoteIndices: [Int], sources: [AskHistorySource], includedHouseholdNotes: Bool? = nil, modelTitle: String? = nil) {
         self.id = id
         self.date = date
         self.question = question
         self.answer = answer
         self.quoteIndices = quoteIndices
         self.includedHouseholdNotes = includedHouseholdNotes
+        self.modelTitle = modelTitle
         self.sources = sources
     }
 
     fileprivate var isValid: Bool {
         guard date.timeIntervalSinceReferenceDate.isFinite, question.utf8.count <= 8_192,
               !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (modelTitle?.utf8.count ?? 0) <= 80,
               (1...64).contains(sources.count), sources.allSatisfy(\.isValid),
               Set(sources.map(\.id)).count == sources.count,
               quoteIndices.count <= sources.count, Set(quoteIndices).count == quoteIndices.count,

@@ -4,7 +4,7 @@ struct OfflineModelDownloadView: View {
     @ObservedObject private var store: OfflineModelStore
     private let removalDisabled: Bool
     @AppStorage("offlineModelAllowsCellular") private var cellular = false
-    @AppStorage("preferDownloadedOfflineModel") private var preferGemma = false
+    @AppStorage(LibraryAnswer.preferDownloadedModelKey) private var preferGemma = false
     @State private var confirmingRemoval = false
 
     @MainActor

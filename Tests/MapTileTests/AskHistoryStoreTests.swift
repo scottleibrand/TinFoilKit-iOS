@@ -18,7 +18,7 @@ final class AskHistoryStoreTests: XCTestCase {
         ]
         let first = AskHistoryTurn(date: Date(timeIntervalSinceReferenceDate: 1),
                                    question: "  Water safety\nreference", answer: "Start here [2]. See the manual [1].",
-                                   quoteIndices: [1, 0], sources: sources)
+                                   quoteIndices: [1, 0], sources: sources, modelTitle: "Apple Intelligence")
         let second = AskHistoryTurn(date: Date(timeIntervalSinceReferenceDate: 2), question: "Is there a newer edition?",
                                     answer: nil, quoteIndices: [0], sources: sources)
         let store = AskHistoryStore(directory: directory)
@@ -51,6 +51,10 @@ final class AskHistoryStoreTests: XCTestCase {
         XCTAssertEqual(replaced.turns, [initial, answered])
         let retried = try await store.append(answered, to: threadID, replacingLastQuote: true)
         XCTAssertEqual(retried, replaced)
+        let secondOpinion = AskHistoryTurn(question: "Follow-up", answer: "The guide explains it [1].",
+                                           quoteIndices: [], sources: [source], modelTitle: "Gemma 4 E2B")
+        let compared = try await store.append(secondOpinion, to: threadID, replacingLastQuote: true)
+        XCTAssertEqual(compared.turns, [initial, answered, secondOpinion])
     }
 
     func testMalformedSiblingDoesNotPreventListingOrAppendingAndCanBeCleared() async throws {
