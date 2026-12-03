@@ -83,9 +83,9 @@ struct HouseholdShareView: View {
             if LibraryAnswer.isAvailable {
                 Section {
                     Toggle("Answer guests with the offline model", isOn: $hostAnswersEnabled)
-                        .disabled(session.running || selectedReferences.isEmpty)
+                        .disabled(session.running || !hasAnswerSources)
                 } footer: {
-                    Text("Guests can choose to send a question to this phone. Answers use the selected public references, and questions aren’t saved.")
+                    Text("Guests can choose to send a question to this phone. Answers use the public references and book you share. Questions aren’t saved.")
                 }
             }
             Section {
@@ -351,6 +351,10 @@ struct HouseholdShareView: View {
         publicReferences.filter { selectedReferenceIDs.contains($0.id) }
     }
 
+    private var hasAnswerSources: Bool {
+        !selectedReferences.isEmpty || (includeWeatherBook && weatherBookAvailable)
+    }
+
     private var startSharing: some View {
         Button("Start sharing", systemImage: "person.2") {
             proposalError = nil
@@ -379,7 +383,7 @@ struct HouseholdShareView: View {
                includesDirections: includeHome && includePins && includeDirections,
                acceptsNotes: acceptGuestNotes && canAcceptGuestProposals,
                acceptsPins: acceptGuestPins && canAcceptGuestProposals, editor: editor,
-               offersHostAnswers: hostAnswersEnabled && LibraryAnswer.isAvailable && !selectedReferences.isEmpty,
+               offersHostAnswers: hostAnswersEnabled && LibraryAnswer.isAvailable && hasAnswerSources,
                sharesWeatherBook: includeWeatherBook && weatherBookAvailable)
         }
         .disabled(!((includeNotes && hasNotes) || (includeHome && snapshot.home != nil) ||
@@ -444,7 +448,7 @@ private final class HouseholdShareSession: ObservableObject {
                 return
             }
             self.foundDirections = includesDirections ? !directions.isEmpty : nil
-            let hostAnswer = offersHostAnswers ? HouseholdHostAnswer(references: publicReferences) { question, passages in
+            let hostAnswer = offersHostAnswers ? HouseholdHostAnswer(references: publicReferences, book: book) { question, passages in
                 try await LibraryAnswer.stream(question: question, passages: passages) { _ in }
             } : nil
             let page = HouseholdSharePage(snapshot: snapshot, publicReferences: publicReferences, directions: directions,

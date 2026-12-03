@@ -38,11 +38,13 @@ enum HouseholdWeatherGuestBook {
             render(path: path, from: snapshot)
         }, search: { query in
             search(query: query, entries: entries)
+        }, answerPassages: { terms in
+            answerPassages(for: terms, entries: entries)
         })
     }
 
     private static func render(path: String, from snapshot: Snapshot) -> Data? {
-        guard isBookPath(path), let archive = try? ZIMArchive(fileURL: snapshot.file),
+        guard HouseholdShareBook.isPagePath(path), let archive = try? ZIMArchive(fileURL: snapshot.file),
               let resource = try? archive.resource(at: path), resource.path == path,
               let main = try? mainContent(of: resource) else { return nil }
         let content = main.getChildNodes().map { render($0, depth: 0) }.joined()
@@ -55,6 +57,11 @@ enum HouseholdWeatherGuestBook {
         let excerpt: String
         let titleWords: Set<String>
         let words: Set<String>
+        let answerSections: [String]
+
+        var isCounty: Bool {
+            isCountyPage(path)
+        }
 
         func score(for query: Set<String>) -> Int? {
             var score = 0
@@ -79,11 +86,13 @@ enum HouseholdWeatherGuestBook {
         guard archive.entryCount <= maximumEntries else { return [] }
         return try (0..<archive.entryCount).compactMap { index in
             try Task.checkCancellation()
-            guard let resource = try archive.article(at: index), isBookPath(resource.path),
+            guard let resource = try archive.article(at: index), HouseholdShareBook.isPagePath(resource.path),
                   resource.path != "credits.html", let main = try mainContent(of: resource) else { return nil }
             let text = try main.text()
+            let answerSections = try answerSections(in: main, path: resource.path)
             return SearchEntry(path: resource.path, title: resource.title, excerpt: String(text.prefix(240)),
-                               titleWords: words(in: resource.title), words: words(in: text))
+                               titleWords: HouseholdHostAnswer.words(resource.title), words: HouseholdHostAnswer.words(text),
+                               answerSections: answerSections)
         }
     }
 
@@ -95,7 +104,7 @@ enum HouseholdWeatherGuestBook {
 
     private static func search(query: String, entries: [SearchEntry]) -> Data {
         let query = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
-        let terms = words(in: query)
+        let terms = HouseholdHostAnswer.words(query)
         guard !terms.isEmpty else {
             return page(title: "Search weather references", content: "<p>Enter a county, alert code, or topic.</p>")
         }
@@ -117,10 +126,51 @@ enum HouseholdWeatherGuestBook {
         return page(title: "Search weather references", content: content, query: query)
     }
 
-    private static func words(in text: String) -> Set<String> {
-        let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        return Set(plain.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+    private static func answerSections(in main: Element, path: String) throws -> [String] {
+        if path.hasPrefix("radio-") {
+            guard isCountyPage(path) else { return [] }
+            return try main.select("li").array().map { try $0.text() }
+        }
+        guard path != "index.html" else { return [] }
+        return try main.children().array()
+            .prefix(while: { (try? $0.text()) != "Original agency sources" })
+            .filter { $0.tagName() == "p" && $0.children().isEmpty() }
+            .map { try $0.text() }
     }
+
+    private static func isCountyPage(_ path: String) -> Bool {
+        let parts = path.dropLast(5).split(separator: "-")
+        return parts.count == 3 && parts[0] == "radio" && parts[2].count == 5 && parts[2].allSatisfy(\.isNumber)
+    }
+
+    private static func answerPassages(for terms: Set<String>, entries: [SearchEntry]) -> [HouseholdHostAnswer.Passage] {
+        let locationTerms = terms.subtracting(genericRadioTerms)
+        let candidates = entries.compactMap { entry -> HouseholdHostAnswer.Passage? in
+            guard !entry.answerSections.isEmpty else { return nil }
+            let matching = terms.intersection(entry.words)
+            let titleMatch = terms.intersection(entry.titleWords)
+            let identifiers = matching.filter { term in
+                (term.count == 6 && term.allSatisfy(\.isNumber))
+                    || (term.count >= 4 && term.contains(where: \.isNumber) && term.contains(where: \.isLetter))
+            }
+            guard matching.count >= min(terms.count, 2) || (entry.isCounty && !identifiers.isEmpty)
+            else { return nil }
+            if entry.isCounty, identifiers.isEmpty, locationTerms.isDisjoint(with: entry.titleWords) { return nil }
+            let ranked = entry.answerSections.map { text in
+                (text, terms.intersection(HouseholdHostAnswer.words(text)).count)
+            }.sorted { $0.1 > $1.1 }
+            let text = ranked.prefix(4).map(\.0).joined(separator: " ")
+            return HouseholdHostAnswer.Passage(title: entry.title, excerpt: String(text.prefix(500)),
+                                               location: .bookPage(entry.path),
+                                               score: matching.count * 2 + titleMatch.count * 2 + identifiers.count * 8)
+        }
+        return Array(candidates.sorted { $0.score > $1.score }.prefix(6))
+    }
+
+    private static let genericRadioTerms: Set<String> = [
+        "area", "band", "code", "codes", "coverage", "county", "frequencies", "frequency", "mhz",
+        "near", "noaa", "radio", "same", "station", "stations", "transmitter", "tune", "use", "weather"
+    ]
 
     private static func render(_ node: Node, depth: Int) -> String {
         guard depth <= 16 else { return "" }
@@ -161,12 +211,7 @@ enum HouseholdWeatherGuestBook {
     }
 
     private static func bookLink(_ path: String) -> String? {
-        isBookPath(path) ? "/household?book=" + path : nil
-    }
-
-    private static func isBookPath(_ path: String) -> Bool {
-        guard (6...96).contains(path.utf8.count), path.hasSuffix(".html") else { return false }
-        return path.dropLast(5).utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+        HouseholdShareBook.isPagePath(path) ? "/household?book=" + path : nil
     }
 
     private static func sourceLink(_ target: String) -> String? {

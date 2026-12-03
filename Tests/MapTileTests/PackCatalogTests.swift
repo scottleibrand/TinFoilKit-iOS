@@ -120,6 +120,14 @@ final class PackCatalogTests: XCTestCase {
         XCTAssertTrue(html.contains("https://www.weather.gov/dsb/county_coverage?State=WA"))
         XCTAssertFalse(html.contains("<script"))
         XCTAssertNil(book.response(for: "book=../index.html"))
+        let host = HouseholdHostAnswer(references: [], book: book) { _, passages in
+            XCTAssertTrue(passages.first?.excerpt.contains("KHB60") == true)
+            XCTAssertTrue(passages.first?.excerpt.contains("053033") == true)
+            return "The directory lists KHB60 [1]."
+        }
+        let answer = await host.respond(to: "What serves 053033?")
+        XCTAssertEqual(answer.citations?.first?.bookPath, "radio-wa-53033.html")
+        XCTAssertNil(answer.citations?.first?.anchor)
     }
 
     @MainActor

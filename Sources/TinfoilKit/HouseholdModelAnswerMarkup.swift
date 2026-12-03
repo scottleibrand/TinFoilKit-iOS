@@ -2,7 +2,7 @@ enum HouseholdModelAnswerMarkup {
     static let html = """
         <div id="household-model-answer" hidden>
         <h2>Ask the host’s offline model</h2>
-        <p>Your question goes to the host phone. Its offline model uses the public references shared on this page.</p>
+        <p>Your question goes to the host phone. Its offline model uses the public references and book you can access in this share.</p>
         <form method="post" autocomplete="off">
         <label for="host-answer-question">Question for the host’s model</label>
         <input id="host-answer-question" maxlength="240" aria-describedby="host-answer-status" required>
@@ -30,14 +30,20 @@ enum HouseholdModelAnswerMarkup {
                     return false;
                 }
                 const sources = new Map();
+                const bookShared = document.querySelector('a[href="?book=index.html"]') !== null;
                 for (const source of payload.citations) {
                     if (!Number.isSafeInteger(source?.number) || source.number < 1 || typeof source.title !== "string"
-                        || typeof source.anchor !== "string" || !/^reference-[A-Za-z0-9_-]+$/.test(source.anchor)) {
+                        || (source.anchor == null) === (source.bookPath == null)) {
                         continue;
                     }
-                    const target = document.getElementById(source.anchor);
-                    if (target?.hasAttribute("data-reference-passage")) {
-                        sources.set(source.number, { source, target });
+                    if (typeof source.anchor === "string" && /^reference-[A-Za-z0-9_-]+$/.test(source.anchor)) {
+                        const target = document.getElementById(source.anchor);
+                        if (target?.hasAttribute("data-reference-passage")) {
+                            sources.set(source.number, { source, href: "#" + target.id, target });
+                        }
+                    } else if (bookShared && typeof source.bookPath === "string" && source.bookPath.length <= 96
+                        && source.bookPath.endsWith(".html") && /^[a-z0-9-]+\.html$/.test(source.bookPath)) {
+                        sources.set(source.number, { source, href: "/household?book=" + source.bookPath });
                     }
                 }
 
@@ -52,16 +58,18 @@ enum HouseholdModelAnswerMarkup {
                             continue;
                         }
                         const link = document.createElement("a");
-                        link.href = "#" + entry.target.id;
+                        link.href = entry.href;
                         link.textContent = part;
                         link.setAttribute("aria-label", "Source " + match[1] + " " + entry.source.title);
-                        link.addEventListener("click", () => {
-                            const search = document.querySelector("#query");
-                            if (search && entry.target.closest("section")?.hidden) {
-                                search.value = "";
-                                search.dispatchEvent(new Event("input"));
-                            }
-                        });
+                        if (entry.target) {
+                            link.addEventListener("click", () => {
+                                const search = document.querySelector("#query");
+                                if (search && entry.target.closest("section")?.hidden) {
+                                    search.value = "";
+                                    search.dispatchEvent(new Event("input"));
+                                }
+                            });
+                        }
                         paragraph.append(link);
                         cited = true;
                     }

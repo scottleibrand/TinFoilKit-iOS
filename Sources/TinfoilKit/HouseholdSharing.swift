@@ -116,6 +116,7 @@ struct HouseholdShareBook: Sendable {
     let title: String
     let render: @Sendable (String) -> Data?
     let search: @Sendable (String) -> Data
+    var answerPassages: @Sendable (Set<String>) -> [HouseholdHostAnswer.Passage] = { _ in [] }
 
     func response(for query: Substring) -> Data? {
         let fields = query.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -123,11 +124,7 @@ struct HouseholdShareBook: Sendable {
         switch fields[0] {
         case "book":
             let path = fields[1]
-            guard path.utf8.count <= 96, path.hasSuffix(".html"), !path.dropLast(5).isEmpty,
-                  path.dropLast(5).utf8.allSatisfy({
-                      (97...122).contains($0) || (48...57).contains($0) || $0 == 45
-                  })
-            else { return nil }
+            guard Self.isPagePath(path) else { return nil }
             return render(String(path))
         case "book-search":
             guard fields[1].utf8.count <= 1_440,
@@ -139,6 +136,11 @@ struct HouseholdShareBook: Sendable {
         default:
             return nil
         }
+    }
+
+    static func isPagePath(_ path: some StringProtocol) -> Bool {
+        (6...96).contains(path.utf8.count) && path.hasSuffix(".html") &&
+            path.dropLast(5).utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
     }
 }
 
