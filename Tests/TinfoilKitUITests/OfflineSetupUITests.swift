@@ -235,7 +235,10 @@ final class OfflineSetupUITests: XCTestCase {
         app.buttons["Import map data"].tap()
         app.buttons["Installed regional bundles"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic region"].firstMatch.waitForExistence(timeout: 5))
-        app.buttons["Remove regional bundle"].tap()
+        let remove = app.buttons["remove-regional-bundle-Synthetic region"]
+        for _ in 0..<4 where !remove.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(remove.isHittable)
+        remove.tap()
         app.buttons["Remove Synthetic region"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic region"].firstMatch.waitForNonExistence(timeout: 5))
     }
