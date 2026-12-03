@@ -25,6 +25,8 @@ final class RegionalBundleExportTests: XCTestCase {
         let samples = progress.samples
         XCTAssertTrue(samples.allSatisfy { (0...1).contains($0) })
         XCTAssertTrue(zip(samples, samples.dropFirst()).allSatisfy { $0.0 <= $0.1 })
+        XCTAssertTrue(samples.contains(0.5), "All files must be written before destination verification starts.")
+        XCTAssertTrue(samples.contains { $0 > 0.5 && $0 < 1 }, "Reading the staged assets advances progress.")
         XCTAssertEqual(samples.last, 1)
 
         let catalog = try XCTUnwrap(RegionalBundleCatalog.publishedEntries.first { $0.id == "seattle-portland-2026-11-29" })
@@ -114,6 +116,36 @@ final class RegionalBundleExportTests: XCTestCase {
             XCTFail("Expected export of an unapproved manifest to fail.")
         } catch {
             XCTAssertTrue(try children(destination).isEmpty)
+        }
+    }
+
+    func testReadBackRejectsSameSizeChangesToRegionalMetadata() throws {
+        let pinned = try XCTUnwrap(Bundle.main.url(forResource: "seattle-portland-2026-11-29", withExtension: "json",
+                                                   subdirectory: "NearbyRegional"))
+        let originalNotice = try XCTUnwrap(Bundle.main.url(forResource: "seattle-portland-NOTICE", withExtension: "md",
+                                                           subdirectory: "NearbyRegional"))
+        let installed = RegionalBundleStorage.Installed(id: UUID(), manifest: try RegionalBundleManifest.read(from: pinned),
+                                                        isUsable: true)
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = root.appendingPathComponent("manifest.json")
+        let notice = root.appendingPathComponent("NOTICE.md")
+        try Data(contentsOf: pinned).write(to: manifest)
+        try Data(contentsOf: originalNotice).write(to: notice)
+
+        try corruptFirstByte(of: notice)
+        XCTAssertThrowsError(try RegionalBundleStorage.verifyExport(installed, at: root) { _ in
+            XCTFail("Changed notices must be rejected before checking assets.")
+        }) { error in
+            XCTAssertTrue(error.localizedDescription.contains(notice.lastPathComponent))
+        }
+
+        try corruptFirstByte(of: notice)
+        try corruptFirstByte(of: manifest)
+        XCTAssertThrowsError(try RegionalBundleStorage.verifyExport(installed, at: root) { _ in
+            XCTFail("Changed manifests must be rejected before checking assets.")
+        }) { error in
+            XCTAssertTrue(error.localizedDescription.contains(manifest.lastPathComponent))
         }
     }
 

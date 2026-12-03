@@ -97,6 +97,7 @@ Review of the working tree on 2026-11-24. **Beta** items block the first beta. T
 ### Household
 
 - Household notes, home and pins can move through an iPhone backup file or the desktop kit's notes and places files. Roundtrips preserve desktop pin IDs and saved Home zoom. Importing the same Home location also keeps its iPhone note. Verify Files import, export and damaged-data recovery on a device.
+- Portable kit and standalone regional exports reopen their staged destination files and check the contents before publishing the folder. The checks include books, map assets, original manifests and notices. The simulator tests cover destination corruption and cancellation. Verify the write and read-back on a physical USB drive. [Desktop copy design](https://github.com/tudor-city-ventures/tinfoil-kit/blob/84406b2e6ba089076e8793be1272469bea9d3cce/docs/DESIGN.md#copies)
 - Printable references match verified catalog installations by the exact archive edition filename. Recheck paths and page ranges whenever a catalog edition changes. [Print reference definitions](Sources/TinfoilKit/HouseholdPrinting.swift)
 
 #### Print reference checks

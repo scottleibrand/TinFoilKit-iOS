@@ -1257,21 +1257,7 @@ final class LibraryAndMapsTests: XCTestCase {
         app.buttons["Installed regional bundles"].tap()
         let installed = app.staticTexts["Portland area"]
         XCTAssertTrue(installed.waitForExistence(timeout: 8))
-        let removeButtons = app.buttons.matching(identifier: "Remove regional bundle")
-        for index in 0..<removeButtons.count {
-            let remove = removeButtons.element(boundBy: index)
-            for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
-            guard remove.isHittable else { continue }
-            remove.tap()
-            let confirm = app.buttons["Remove Portland area"]
-            if confirm.waitForExistence(timeout: 2) {
-                confirm.tap()
-                XCTAssertTrue(installed.waitForNonExistence(timeout: 8))
-                return
-            }
-            app.buttons["Cancel"].tap()
-        }
-        XCTFail("No removal action matched the installed Portland fixture.")
+        removeRegionalBundle("Portland area", in: app)
     }
 
     func testImportsAndRemovesRegionalBasemapFromFiles() throws {
@@ -1569,9 +1555,9 @@ final class LibraryAndMapsTests: XCTestCase {
         let installed = app.staticTexts[region]
         XCTAssertTrue(installed.waitForExistence(timeout: 5))
         if let export {
-            let button = app.buttons["Export bundle to Files"]
-            for _ in 0..<3 where !button.isHittable { app.swipeUp() }
-            XCTAssertTrue(button.exists)
+            let button = app.buttons["export-regional-bundle-\(region)"]
+            for _ in 0..<5 where !button.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(button.isHittable)
             button.tap()
             try pickRegionalFolder(export.destination, marker: "keep", requiresFixture: true, in: app)
             let result = app.alerts["Bundle saved to Files"]
@@ -1579,14 +1565,20 @@ final class LibraryAndMapsTests: XCTestCase {
             XCTAssertTrue(result.staticTexts.allElementsBoundByIndex.contains { $0.label.contains(export.edition) })
             result.buttons["OK"].tap()
         }
-        app.buttons["Remove regional bundle"].tap()
-        app.buttons["Remove \(region)"].tap()
-        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: installed)
-        wait(for: [removed], timeout: 5)
+        removeRegionalBundle(region, in: app)
         if let attribution {
             app.buttons["Done"].tap()
             XCTAssertFalse(app.descendants(matching: .any)[attribution].firstMatch.exists)
         }
+    }
+
+    private func removeRegionalBundle(_ region: String, in app: XCUIApplication) {
+        let remove = app.buttons["remove-regional-bundle-\(region)"]
+        for _ in 0..<5 where !remove.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(remove.isHittable)
+        remove.tap()
+        app.buttons["Remove \(region)"].tap()
+        XCTAssertTrue(app.staticTexts[region].waitForNonExistence(timeout: 8))
     }
 
     private func pickRegionalFolder(

@@ -46,7 +46,9 @@ struct PortableKitExportView: View {
 
                 Section {
                     if exportTask != nil {
-                        ProgressView(value: progress) { Text("Saving offline kit") }
+                        ProgressView(value: progress) {
+                            Text(progress < 0.5 ? "Saving offline kit" : "Checking saved files")
+                        }
                         Button("Cancel export", role: .cancel) { exportTask?.cancel() }
                     } else if options.packs.isEmpty && options.regions.isEmpty {
                         Text("Install Offline Starter or a published regional bundle to export a kit.")

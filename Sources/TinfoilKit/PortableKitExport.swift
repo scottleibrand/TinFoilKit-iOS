@@ -74,24 +74,38 @@ struct PortableKitExport: Sendable {
 
         // The unique staging directory is app-owned. Hold the security scope while writing to it,
         // then coordinate the final move separately from the regional actor's own writes.
-        let totalBytes = Double(total)
-        var copied: Int64 = 0
+        let totalWork = 2 * Double(total)
+        var completed = 0.0
+        var savedRegions: [(RegionalBundleStorage.Installed, URL)] = []
+        func advance(_ count: Int) {
+            completed += Double(count)
+            progress(min(completed / totalWork, 0.9999))
+        }
         progress(0)
         for pack in packs {
-            let start = Double(copied)
+            let start = completed
             let length = Double(pack.pack.sizeEstimate)
             try Self.copy(pack, into: stage) { fraction in
-                progress(min((start + fraction * length) / totalBytes, 0.9999))
+                progress((start + fraction * length) / totalWork)
             }
-            copied += pack.pack.sizeEstimate
+            completed += length
         }
         for region in options.regions {
-            let start = Double(copied)
+            let start = completed
             let length = Double(region.manifest.assets.downloadByteCount)
-            _ = try await regions.export(region, to: stage) { fraction in
-                progress(min((start + fraction * length) / totalBytes, 0.9999))
+            let folder = try await regions.export(region, to: stage, verifyDestination: false) { fraction in
+                progress((start + fraction * length) / totalWork)
             }
-            copied += region.manifest.assets.downloadByteCount
+            completed += length
+            savedRegions.append((region, folder))
+        }
+
+        for pack in packs {
+            try ExportReadback.verify(stage.appendingPathComponent(pack.filename), byteCount: pack.pack.sizeEstimate,
+                                      sha256: pack.pack.sha256, advance: advance)
+        }
+        for (region, folder) in savedRegions {
+            try RegionalBundleStorage.verifyExport(region, at: folder, advance: advance)
         }
         try Task.checkCancellation()
         let result = try Self.withDirectory(destination, coordinate: accessed) { folder in
