@@ -72,6 +72,7 @@ enum VerifyHouseholdSharing {
         precondition((disabledPin as? HTTPURLResponse)?.statusCode == 404)
         let (_, disabledAnswer) = try await browser.data(for: answerRequest(at: link))
         precondition((disabledAnswer as? HTTPURLResponse)?.statusCode == 404)
+        try await assertDenied(browser, at: link.appending(queryItems: [.init(name: "book", value: "index.html")]))
 
         let (body, response) = try await browser.data(from: link)
         let received = String(decoding: body, as: UTF8.self)
@@ -266,7 +267,7 @@ enum VerifyHouseholdSharing {
             text: "Guide\n\nThe radiator valve is on the left.\n\nRadiator valve is named in the credits.",
             quoteParagraphs: [1])
         let page = HouseholdSharePage(snapshot: HouseholdSnapshot(notes: "The private radiator valve location"),
-                                      publicReferences: [reference], offersHostAnswers: true)
+                                      publicReferences: [reference], offersHostAnswers: true, bookTitle: "Radio <directory>")
         let answer = HouseholdHostAnswer(references: [reference]) { question, passages in
             precondition(question == "Where is the radiator valve?")
             precondition(passages.count == 1)
@@ -275,7 +276,12 @@ enum VerifyHouseholdSharing {
             return "The valve is on the left [1]."
         }
         let (events, emitter) = AsyncStream<HouseholdShareServer.Event>.makeStream()
-        let server = try HouseholdShareServer(address: address, page: page, hostAnswer: answer) {
+        let book = HouseholdShareBook(title: "Radio <directory>", render: { path in
+            path == "index.html" ? Data("<h1>Radio directory</h1>".utf8) : nil
+        }, search: { question in
+            question == "King County 053033" ? Data("<p>King County radio result</p>".utf8) : Data()
+        })
+        let server = try HouseholdShareServer(address: address, page: page, hostAnswer: answer, book: book) {
             emitter.yield($0)
         }
         var iterator = events.makeAsyncIterator()
@@ -289,12 +295,29 @@ enum VerifyHouseholdSharing {
             outsider.invalidateAndCancel()
         }
         let request = answerRequest(at: link)
+        let bookURL = link.appending(queryItems: [.init(name: "book", value: "index.html")])
+        guard let searchURL = URL(string: "?book-search=King+County+053033", relativeTo: link)?.absoluteURL
+        else { fatalError("Invalid book search URL") }
+        try await assertDenied(outsider, at: bookURL)
         let (_, denied) = try await outsider.data(for: request)
         precondition((denied as? HTTPURLResponse)?.statusCode == 404)
         server.invite(name: "Answer guest")
         let invitation = await nextInvitation(&iterator, named: "Answer guest")
         _ = try await redeem(requiredInvitation(invitation), in: guest, at: link)
         _ = await nextRoster(&iterator)
+        let (home, _) = try await guest.data(from: link)
+        precondition(String(decoding: home, as: UTF8.self).contains("Read Radio &lt;directory&gt;"))
+        let (bookBytes, bookResponse) = try await guest.data(from: bookURL)
+        precondition(String(decoding: bookBytes, as: UTF8.self).contains("Radio directory"))
+        let bookHTTP = bookResponse as? HTTPURLResponse
+        precondition(bookHTTP?.statusCode == 200)
+        precondition(bookHTTP?.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+        precondition(bookHTTP?.value(forHTTPHeaderField: "Content-Security-Policy")?
+            .contains("form-action 'self'") == true)
+        let (searchBytes, searchResponse) = try await guest.data(from: searchURL)
+        precondition((searchResponse as? HTTPURLResponse)?.statusCode == 200)
+        precondition(String(decoding: searchBytes, as: UTF8.self).contains("King County radio result"))
+        try await assertDenied(guest, at: link.appending(queryItems: [.init(name: "book", value: "../index.html")]))
         var crossOrigin = request
         crossOrigin.setValue("https://outside.example", forHTTPHeaderField: "Origin")
         let (_, crossOriginResponse) = try await guest.data(for: crossOrigin)
@@ -312,6 +335,9 @@ enum VerifyHouseholdSharing {
         _ = await nextRoster(&iterator)
         let (_, revoked) = try await guest.data(for: request)
         precondition((revoked as? HTTPURLResponse)?.statusCode == 404)
+        try await assertDenied(guest, at: bookURL)
+        try await assertDenied(guest, at: searchURL)
+        print("Verified authenticated book reading, search decoding, restrictive page policy, and revocation.")
         print("Verified opted-in host answers, public passage scope, cited response, cooldown, and guest revocation.")
     }
 

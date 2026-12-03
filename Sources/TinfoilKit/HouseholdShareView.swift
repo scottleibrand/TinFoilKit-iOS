@@ -18,6 +18,8 @@ struct HouseholdShareView: View {
     @State private var includePins = false
     @State private var includeDirections = false
     @State private var selectedReferenceIDs: Set<String> = []
+    @State private var weatherBookAvailable = false
+    @State private var includeWeatherBook = false
     @State private var hostAnswersEnabled = false
     @State private var acceptGuestNotes = false
     @State private var acceptGuestPins = false
@@ -68,6 +70,14 @@ struct HouseholdShareView: View {
                         ))
                         .disabled(session.running)
                     }
+                }
+            }
+            if weatherBookAvailable {
+                Section {
+                    Toggle("Weather Safety and Radio Directory", isOn: $includeWeatherBook)
+                        .disabled(session.running)
+                } footer: {
+                    Text("Guests can browse the full book and search for local radio frequencies and alert codes.")
                 }
             }
             if LibraryAnswer.isAvailable {
@@ -173,6 +183,8 @@ struct HouseholdShareView: View {
             let weather = await Self.weatherReferences()
             guard !Task.isCancelled else { return }
             publicReferences = verified + starter + weather
+            weatherBookAvailable = !weather.isEmpty
+            if !weatherBookAvailable { includeWeatherBook = false }
         }
         .onReceive(PackDownloads.shared.$installedRevision) { _ in referenceRevision += 1 }
         .onReceive(NotificationCenter.default.publisher(for: .nearbyPublicWebChanged)) { _ in
@@ -180,7 +192,10 @@ struct HouseholdShareView: View {
         }
         .onDisappear { session.stop() }
         .onChange(of: session.running) {
-            if !session.running { hostAnswersEnabled = false }
+            if !session.running {
+                hostAnswersEnabled = false
+                includeWeatherBook = false
+            }
         }
         .onChange(of: scenePhase) {
             if scenePhase == .background { session.stop() }
@@ -364,10 +379,12 @@ struct HouseholdShareView: View {
                includesDirections: includeHome && includePins && includeDirections,
                acceptsNotes: acceptGuestNotes && canAcceptGuestProposals,
                acceptsPins: acceptGuestPins && canAcceptGuestProposals, editor: editor,
-               offersHostAnswers: hostAnswersEnabled && LibraryAnswer.isAvailable && !selectedReferences.isEmpty)
+               offersHostAnswers: hostAnswersEnabled && LibraryAnswer.isAvailable && !selectedReferences.isEmpty,
+               sharesWeatherBook: includeWeatherBook && weatherBookAvailable)
         }
         .disabled(!((includeNotes && hasNotes) || (includeHome && snapshot.home != nil) ||
                     (includePins && !snapshot.pins.isEmpty) || !selectedReferences.isEmpty ||
+                    (includeWeatherBook && weatherBookAvailable) ||
                     ((acceptGuestNotes || acceptGuestPins) && canAcceptGuestProposals) ||
                     (allowFamilyEditing && canEditSharedFields)))
     }
@@ -411,7 +428,7 @@ private final class HouseholdShareSession: ObservableObject {
 
     func start(_ snapshot: HouseholdSnapshot, publicReferences: [HouseholdSharePublicReference],
                includesDirections: Bool, acceptsNotes: Bool, acceptsPins: Bool, editor: HouseholdFamilyEditing?,
-               offersHostAnswers: Bool) {
+               offersHostAnswers: Bool, sharesWeatherBook: Bool) {
         guard attempt == nil else { return }
         let id = UUID()
         attempt = id
@@ -420,14 +437,19 @@ private final class HouseholdShareSession: ObservableObject {
         familyEditingEnabled = editor?.enabled == true
         startup = Task { [weak self] in
             let directions = includesDirections ? await HouseholdShareDirections.prepare(for: snapshot) : []
+            let book = sharesWeatherBook ? await HouseholdWeatherGuestBook.prepare() : nil
             guard let self, self.attempt == id, !Task.isCancelled else { return }
+            if sharesWeatherBook && book == nil {
+                self.end(.message("Could not open the verified Weather Safety and Radio Directory."))
+                return
+            }
             self.foundDirections = includesDirections ? !directions.isEmpty : nil
             let hostAnswer = offersHostAnswers ? HouseholdHostAnswer(references: publicReferences) { question, passages in
                 try await LibraryAnswer.stream(question: question, passages: passages) { _ in }
             } : nil
             let page = HouseholdSharePage(snapshot: snapshot, publicReferences: publicReferences, directions: directions,
                                          acceptsNotes: acceptsNotes, acceptsPins: acceptsPins,
-                                         offersHostAnswers: offersHostAnswers)
+                                         offersHostAnswers: offersHostAnswers, bookTitle: book?.title)
             let initialPins = Dictionary(uniqueKeysWithValues: snapshot.pins.map { ($0.id, $0) })
             let familyEditing = editor.map { editor in
                 HouseholdShareServer.FamilyEditing(page: {
@@ -440,10 +462,10 @@ private final class HouseholdShareSession: ObservableObject {
                     return HouseholdSharePage(snapshot: current.snapshot, publicReferences: publicReferences,
                                               directions: directions.filter { unchangedPositions.contains($0.pinID) },
                                               acceptsNotes: acceptsNotes, acceptsPins: acceptsPins, familyForm: current.form,
-                                              offersHostAnswers: offersHostAnswers)
+                                              offersHostAnswers: offersHostAnswers, bookTitle: book?.title)
                 }, apply: { editor.apply($0) })
             }
-            self.publish(page, familyEditing: familyEditing, hostAnswer: hostAnswer, attempt: id)
+            self.publish(page, familyEditing: familyEditing, hostAnswer: hostAnswer, book: book, attempt: id)
         }
     }
 
@@ -454,11 +476,11 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     private func publish(_ page: HouseholdSharePage, familyEditing: HouseholdShareServer.FamilyEditing?,
-                         hostAnswer: HouseholdHostAnswer?, attempt id: UUID) {
+                         hostAnswer: HouseholdHostAnswer?, book: HouseholdShareBook?, attempt id: UUID) {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["TFK_TEST_HOUSEHOLD_LOOPBACK"] == "1" {
             pathChanged(HouseholdShareAddress(interface: "lo0", host: "127.0.0.1", address: 0x7f000001, mask: .max),
-                        page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, attempt: id)
+                        page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, book: book, attempt: id)
             return
         }
         #endif
@@ -474,7 +496,8 @@ private final class HouseholdShareSession: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let localAddress = HouseholdShareAddress.local(in: path.availableInterfaces)
             Task { @MainActor in
-                self?.pathChanged(localAddress, page: page, familyEditing: familyEditing, hostAnswer: hostAnswer, attempt: id)
+                self?.pathChanged(localAddress, page: page, familyEditing: familyEditing, hostAnswer: hostAnswer,
+                                  book: book, attempt: id)
             }
         }
         monitor.start(queue: DispatchQueue(label: "org.tinfoilkit.share-path"))
@@ -530,7 +553,8 @@ private final class HouseholdShareSession: ObservableObject {
     }
 
     private func pathChanged(_ next: HouseholdShareAddress?, page: HouseholdSharePage,
-                             familyEditing: HouseholdShareServer.FamilyEditing?, hostAnswer: HouseholdHostAnswer?, attempt: UUID) {
+                             familyEditing: HouseholdShareServer.FamilyEditing?, hostAnswer: HouseholdHostAnswer?,
+                             book: HouseholdShareBook?, attempt: UUID) {
         guard self.attempt == attempt else { return }
         if let address {
             if next != address {
@@ -541,7 +565,7 @@ private final class HouseholdShareSession: ObservableObject {
         guard let next else { return }
         do {
             let server = try HouseholdShareServer(address: next, page: page, familyEditing: familyEditing,
-                                                  hostAnswer: hostAnswer) { [weak self] event in
+                                                  hostAnswer: hostAnswer, book: book) { [weak self] event in
                 DispatchQueue.main.async { [weak self] in self?.receive(event, attempt: attempt) }
             }
             address = next

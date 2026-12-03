@@ -168,6 +168,38 @@ final class LibraryAndMapsTests: XCTestCase {
         #endif
     }
 
+    func testHouseholdHostCanShareTheWeatherDirectoryWithoutSelectingChapters() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Run the loopback host fixture on a dedicated simulator.")
+        #else
+        let app = XCUIApplication()
+        app.launchArguments = ["-hasSeenOfflineStarterGuide", "YES"]
+        app.launchEnvironment["TFK_TEST_HOUSEHOLD_LOOPBACK"] = "1"
+        app.launch()
+        let title = "Weather Safety and Radio Directory"
+        guard app.staticTexts[title].waitForExistence(timeout: 8) else {
+            throw XCTSkip("Install the published Weather Safety book in the dedicated simulator.")
+        }
+        app.tabBars.buttons["Household"].tap()
+        let sharing = app.buttons["Share on local network"]
+        for _ in 0..<4 where !sharing.isHittable { app.swipeUp() }
+        sharing.tap()
+        let directory = app.switches[title]
+        for _ in 0..<6 where !directory.isHittable { app.swipeUp() }
+        XCTAssertTrue(directory.waitForExistence(timeout: 8))
+        XCTAssertEqual(directory.value as? String, "0")
+        directory.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+        XCTAssertEqual(directory.value as? String, "1")
+        let start = app.buttons["Start sharing"]
+        for _ in 0..<6 where !start.isHittable { app.swipeUp() }
+        XCTAssertTrue(start.isEnabled)
+        start.tap()
+        let stop = app.buttons["Stop sharing"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 22))
+        stop.tap()
+        #endif
+    }
+
     func testDeferredQuestionSurvivesRelaunchWithoutAProviderKey() {
         let app = XCUIApplication()
         app.launchArguments = ["-askUsesOnDeviceModel", "NO"]
